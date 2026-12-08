@@ -1,0 +1,157 @@
+//! The header row: the tabs (when they are on top) and the toolbar, in one row.
+
+use crate::app::{Action, App, Tab, Zoom};
+use crate::doc::Edit;
+use crate::settings::TabsAt;
+use crate::theme::{Palette, icon};
+use crate::ui_tabs;
+use crate::widgets::{icon_button, separator};
+use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Ui};
+
+enum Item {
+    Tool {
+        icon: &'static str,
+        label: String,
+        enabled: bool,
+        action: Action,
+    },
+    Text(String),
+    Separator,
+}
+
+fn tool(icon: &'static str, label: &str, enabled: bool, action: Action) -> Item {
+    Item::Tool {
+        icon,
+        label: label.to_string(),
+        enabled,
+        action,
+    }
+}
+
+/// Undo, redo, and the tools that act on selected pages.
+fn edit_tools(tab: &Tab) -> Vec<Item> {
+    let selected = tab.selected();
+    let has_selection = !selected.is_empty();
+    // Buttons that act on selected pages say why they are unavailable.
+    let page_tool = |icon, label: &str, action| {
+        let label = if has_selection {
+            label.to_string()
+        } else {
+            format!("{label}: select pages first")
+        };
+        tool(icon, &label, has_selection, action)
+    };
+    let rotate = |turns| {
+        Action::Edit(Edit::Rotate {
+            pages: selected.clone(),
+            turns,
+        })
+    };
+    vec![
+        tool(icon::SAVE, "Save (Ctrl+S). Save as: Ctrl+Shift+S", true, Action::Save),
+        Item::Separator,
+        tool(icon::UNDO, "Undo (Ctrl+Z)", tab.doc.can_undo(), Action::Undo),
+        tool(icon::REDO, "Redo (Ctrl+Y)", tab.doc.can_redo(), Action::Redo),
+        Item::Separator,
+        page_tool(icon::ROTATE_LEFT, "Rotate left 90° (Ctrl+Shift+R)", rotate(-1)),
+        page_tool(icon::ROTATE_RIGHT, "Rotate right 90° (Ctrl+R)", rotate(1)),
+        page_tool(
+            icon::DELETE,
+            "Delete pages (Delete)",
+            Action::Edit(Edit::Delete {
+                pages: selected.clone(),
+            }),
+        ),
+        page_tool(
+            icon::COPY,
+            "Copy pages to a new document (Ctrl+N)",
+            Action::CopyToNewTab,
+        ),
+    ]
+}
+
+/// Zoom, and where the tabs are shown.
+fn view_tools(tab: &Tab, tabs_at: TabsAt) -> Vec<Item> {
+    let scale = match tab.zoom {
+        Zoom::FitWidth => tab.shown_scale,
+        Zoom::Scale(s) => s,
+    };
+    let toggle = match tabs_at {
+        TabsAt::Top => "Show tabs on the right",
+        TabsAt::Right => "Show tabs on top",
+    };
+    vec![
+        tool(icon::ZOOM_OUT, "Zoom out (Ctrl+Minus)", true, Action::ZoomBy(0.8)),
+        Item::Text(format!("{:.0}%", scale * 100.0)),
+        tool(icon::ZOOM_IN, "Zoom in (Ctrl+Plus)", true, Action::ZoomBy(1.25)),
+        tool(
+            icon::FIT_WIDTH,
+            "Fit width (Ctrl+0)",
+            true,
+            Action::SetZoom(Zoom::FitWidth),
+        ),
+        Item::Separator,
+        tool(icon::TABS_RIGHT, toggle, true, Action::ToggleTabsAt),
+    ]
+}
+
+fn draw(ui: &mut Ui, p: &Palette, items: impl Iterator<Item = Item>, actions: &mut Vec<Action>) {
+    for item in items {
+        match item {
+            Item::Tool {
+                icon,
+                label,
+                enabled,
+                action,
+            } => {
+                if icon_button(ui, icon, &label, enabled).clicked() {
+                    actions.push(action);
+                }
+            }
+            Item::Text(text) => {
+                ui.add_sized([48.0, 32.0], egui::Label::new(RichText::new(text).color(p.text_weak)));
+            }
+            Item::Separator => separator(ui, p),
+        }
+    }
+}
+
+pub fn header(app: &mut App, ui: &mut Ui, p: &Palette) {
+    let Some(tab) = app.tab() else { return };
+    let tabs_at = app.settings.tabs_at;
+    let (edit, view) = (edit_tools(tab), view_tools(tab, tabs_at));
+    let mut actions = Vec::new();
+    egui::Panel::top("header")
+        .frame(
+            Frame::new()
+                .fill(p.surface)
+                .inner_margin(Margin::symmetric(8, 4))
+                .stroke(egui::Stroke::new(1.0, p.border)),
+        )
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            match tabs_at {
+                // Tools on the right; the tabs share what is left.
+                TabsAt::Top => {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        draw(ui, p, view.into_iter().rev(), &mut actions);
+                        separator(ui, p);
+                        draw(ui, p, edit.into_iter().rev(), &mut actions);
+                        separator(ui, p);
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui_tabs::tab_strip(app, ui, p);
+                        });
+                    });
+                }
+                TabsAt::Right => {
+                    ui.horizontal(|ui| {
+                        draw(ui, p, edit.into_iter(), &mut actions);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            draw(ui, p, view.into_iter().rev(), &mut actions);
+                        });
+                    });
+                }
+            }
+        });
+    app.actions.extend(actions);
+}

@@ -1,0 +1,28 @@
+[package]
+name = "folio"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "A fast, simple PDF viewer and page editor for Windows"
+license = "MIT"
+publish = false
+
+[dependencies]
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
+egui = { version = "0.37", default-features = false }
+# The pdfium_<n> feature must match the PDFium build that scripts/get-pdfium.ps1 fetches.
+pdfium-render = { version = "=0.9.6", default-features = false, features = ["pdfium_8125", "thread_safe"] }
+rfd = { version = "0.18", default-features = false }
+
+[dev-dependencies]
+egui_kittest = { version = "0.37", features = ["eframe"] }
+
+[lints.clippy]
+too_many_lines = "deny"
+cognitive_complexity = "deny"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

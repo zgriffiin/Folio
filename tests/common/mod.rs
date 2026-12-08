@@ -1,0 +1,92 @@
+//! Helpers shared by the end-to-end tests: test PDFs, starting the app, and pointer input.
+#![allow(dead_code)] // Each test file uses some of them.
+
+use egui::Pos2;
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use folio::app::App;
+use folio::engine::{Library, PageSize};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+fn test_dir(test: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("folio-e2e-{}-{test}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Writes PDFs of blank pages, one file per list of page widths.
+pub fn make_pdfs(test: &str, files: &[(&str, &[f32])]) -> Vec<PathBuf> {
+    let dir = test_dir(test);
+    let lib = Library::new().unwrap();
+    files
+        .iter()
+        .map(|(name, widths)| {
+            let sizes: Vec<PageSize> = widths.iter().map(|&width| PageSize { width, height: 200.0 }).collect();
+            let path = dir.join(name);
+            std::fs::write(&path, lib.blank_pdf(&sizes).unwrap()).unwrap();
+            path
+        })
+        .collect()
+}
+
+/// Writes a PDF with text: one page of `size` per list of `(x, y, font size, text)` items.
+pub fn make_text_pdf(test: &str, size: PageSize, pages: &[&[(f32, f32, f32, &str)]]) -> PathBuf {
+    let path = test_dir(test).join("text.pdf");
+    let lib = Library::new().unwrap();
+    std::fs::write(&path, lib.text_pdf(size, 0, pages).unwrap()).unwrap();
+    path
+}
+
+pub fn widths_on_disk(path: &Path) -> Vec<f32> {
+    let mut lib = Library::new().unwrap();
+    lib.open(path).unwrap().sizes.iter().map(|s| s.width).collect()
+}
+
+pub const WIDTH: f32 = 1100.0;
+
+/// Starts the app with settings kept in `settings`, or in memory only, never the user's own file.
+pub fn start_with(files: Vec<PathBuf>, settings: Option<PathBuf>) -> Harness<'static, App> {
+    // Frames 1/30 s apart, so two clicks in successive frames are a double click.
+    Harness::builder()
+        .with_size([WIDTH, 800.0])
+        .with_step_dt(1.0 / 30.0)
+        .build_eframe(move |cc| App::with_settings(cc, files, settings).unwrap())
+}
+
+pub fn start(files: Vec<PathBuf>) -> Harness<'static, App> {
+    start_with(files, None)
+}
+
+/// Steps the app until `done` is true; the PDF worker runs on its own thread.
+pub fn wait_until(harness: &mut Harness<'_, App>, what: &str, done: impl Fn(&Harness<'_, App>) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done(harness) {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    harness.run_steps(2);
+}
+
+pub fn wait_for(harness: &mut Harness<'_, App>, label: &str) {
+    wait_until(harness, label, |h| h.query_by_label(label).is_some());
+}
+
+pub fn center(harness: &Harness<'_, App>, label: &str) -> Pos2 {
+    harness.get_by_label(label).rect().center()
+}
+
+/// Presses on `from`, moves in steps to `to`, and releases there.
+pub fn drag(harness: &mut Harness<'_, App>, from: Pos2, to: Pos2) {
+    harness.hover_at(from);
+    harness.step();
+    harness.drag_at(from);
+    harness.step();
+    for i in 1..=10 {
+        harness.hover_at(from + (to - from) * (i as f32 / 10.0));
+        harness.step();
+    }
+    harness.drop_at(to);
+    harness.run_steps(3);
+}

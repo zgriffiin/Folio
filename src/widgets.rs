@@ -1,0 +1,145 @@
+//! Small custom-painted widgets used across the UI.
+
+use crate::theme::{self, Palette};
+use eframe::egui::{
+    self, Color32, CornerRadius, FontId, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, vec2,
+};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Primary,
+    Secondary,
+}
+
+/// A text button. `label` is also its accessible name.
+pub fn button(ui: &mut Ui, label: &str, kind: Kind) -> Response {
+    let p = theme::palette(ui);
+    let font = if kind == Kind::Secondary {
+        FontId::proportional(14.0)
+    } else {
+        theme::bold(14.0)
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 32.0, 34.0), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    if ui.is_rect_visible(rect) {
+        let hot = resp.hovered() || resp.is_pointer_button_down_on();
+        let (fill, stroke, fg) = match kind {
+            Kind::Primary => (
+                if hot { p.accent_hover } else { p.accent },
+                Stroke::NONE,
+                Color32::WHITE,
+            ),
+            Kind::Secondary => (
+                if hot { p.surface_hover } else { p.surface },
+                Stroke::new(1.0, p.border),
+                p.text,
+            ),
+        };
+        ui.painter()
+            .rect(rect, CornerRadius::same(7), fill, stroke, StrokeKind::Inside);
+        focus_ring(ui, &resp, rect, &p);
+        ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
+    }
+    resp
+}
+
+/// A square icon button. `label` is its tooltip and accessible name.
+pub fn icon_button(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> Response {
+    let p = theme::palette(ui);
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), sense);
+    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    if ui.is_rect_visible(rect) {
+        if enabled && (resp.hovered() || resp.is_pointer_button_down_on()) {
+            ui.painter().rect_filled(rect, CornerRadius::same(6), p.surface_hover);
+        }
+        focus_ring(ui, &resp, rect, &p);
+        let color = if enabled {
+            p.text
+        } else {
+            p.text_weak.gamma_multiply(0.5)
+        };
+        match icon {
+            theme::icon::ROTATE_LEFT => rotate_icon(ui, rect.center(), color, false),
+            theme::icon::ROTATE_RIGHT => rotate_icon(ui, rect.center(), color, true),
+            _ => {
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    icon,
+                    theme::icons(16.0),
+                    color,
+                );
+            }
+        }
+    }
+    resp.on_hover_text(label)
+}
+
+/// An open circle with an arrowhead, drawn because the icon fonts have no clear
+/// rotate-left and rotate-right pair.
+fn rotate_icon(ui: &Ui, center: egui::Pos2, color: Color32, clockwise: bool) {
+    let radius = 6.5;
+    let flip = |v: egui::Vec2| if clockwise { v } else { vec2(-v.x, v.y) };
+    let (start, end) = (-50f32.to_radians(), 220f32.to_radians());
+    let points: Vec<egui::Pos2> = (0..=24)
+        .map(|i| start + (end - start) * i as f32 / 24.0)
+        .map(|a| center + flip(vec2(a.cos(), a.sin()) * radius))
+        .collect();
+    ui.painter().add(Shape::line(points, Stroke::new(1.5, color)));
+    // The arrowhead points along the arc at its end, in the turning direction.
+    let tip = center + flip(vec2(end.cos(), end.sin()) * radius);
+    let along = flip(vec2(-end.sin(), end.cos()));
+    let out = flip(vec2(end.cos(), end.sin()));
+    let head = vec![
+        tip + along * 3.5,
+        tip + out * 3.2 - along * 0.8,
+        tip - out * 3.2 - along * 0.8,
+    ];
+    ui.painter().add(Shape::convex_polygon(head, color, Stroke::NONE));
+}
+
+fn focus_ring(ui: &Ui, resp: &Response, rect: Rect, p: &Palette) {
+    if resp.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(8),
+            Stroke::new(2.0, p.accent),
+            StrokeKind::Outside,
+        );
+    }
+}
+
+/// A soft drop shadow under a page.
+pub fn page_shadow(ui: &Ui, rect: Rect, dark: bool) {
+    let shadow = egui::epaint::Shadow {
+        offset: [0, 2],
+        blur: 10,
+        spread: 0,
+        color: Color32::from_black_alpha(if dark { 120 } else { 40 }),
+    };
+    ui.painter()
+        .add(Shape::from(shadow.as_shape(rect, CornerRadius::same(2))));
+}
+
+/// One line of text, shortened with an ellipsis to fit `max_width`.
+pub fn one_line(ui: &Ui, text: &str, font: FontId, color: Color32, max_width: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping {
+        max_width,
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    ui.painter().layout_job(job)
+}
+
+/// A thin vertical separator between toolbar groups.
+pub fn separator(ui: &mut Ui, p: &Palette) {
+    let (rect, _) = ui.allocate_exact_size(vec2(9.0, 20.0), Sense::hover());
+    ui.painter()
+        .vline(rect.center().x, rect.y_range(), Stroke::new(1.0, p.border));
+}
