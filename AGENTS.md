@@ -10,9 +10,9 @@ Folio is a Windows-only PDF viewer and page editor in Rust: egui/eframe for the 
 
 ## Gate and tests
 
-- Gate (CI runs the same): `powershell -NoProfile -File scripts/check.ps1`. It runs `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, a 500-line file limit, and `cargo test`.
+- Gate (CI runs the same, and weekly): `powershell -NoProfile -File scripts/check.ps1`. It runs the dependency checks (`scripts/check-deps.ps1`: cargo-deny for vulnerable crates, and how far the pinned PDFium trails the newest release), `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, a 500-line file limit, and `cargo test`.
 - Limits: 100 lines per function and cognitive complexity 10 (`clippy.toml`, `[lints.clippy]` in `Cargo.toml`), 500 lines per file (`scripts/check.ps1`).
-- `cargo test` runs the page-model unit tests (`src/doc.rs`), engine tests against real PDFium (`tests/engine.rs`), and end-to-end UI tests (`tests/app.rs`, egui_kittest). End-to-end tests find widgets by their accessible label, so give every interactive widget a `widget_info` label.
+- `cargo test` runs the page-model unit tests (`src/doc.rs`), property tests that run random edit, undo and redo sequences (`tests/doc_props.rs`, fixed seed), engine tests against real PDFium (`tests/engine.rs`), and end-to-end UI tests (`tests/app.rs`, egui_kittest). End-to-end tests find widgets by their accessible label, so give every interactive widget a `widget_info` label.
 
 ## Design rules
 
