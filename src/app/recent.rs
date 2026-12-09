@@ -4,6 +4,7 @@
 //! a slow or unreachable network drive never freezes the window.
 
 use super::App;
+use crate::settings::Change;
 use eframe::egui;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -58,7 +59,7 @@ impl App {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         self.recent.missing.remove(&path);
         self.settings.add_recent(&path);
-        self.save_settings();
+        self.persist(Change::AddRecent(path));
     }
 
     /// A file failed to open: remember it as missing, when that is why.

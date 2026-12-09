@@ -1,9 +1,10 @@
 //! The settings file and the Settings window: tab position and the Claude API key.
 
 use super::App;
+use super::settings_writer::SettingsWriter;
 use crate::api_key::{self, ApiKey, ApiKeyError};
 use crate::protect::DpapiProtector;
-use crate::settings::TabsAt;
+use crate::settings::{Change, TabsAt};
 
 /// What Settings knows about the saved API key. It never holds the key itself.
 #[derive(Default)]
@@ -32,15 +33,33 @@ impl App {
     pub(super) fn set_tabs_at(&mut self, tabs_at: TabsAt) {
         if self.settings.tabs_at != tabs_at {
             self.settings.tabs_at = tabs_at;
-            self.save_settings();
+            self.persist(Change::SetTabs(tabs_at));
         }
     }
 
-    /// Writes the settings file, when this run keeps one. A failure is shown.
-    pub(super) fn save_settings(&mut self) {
-        let result = self.settings_path.as_deref().map(|path| self.settings.save(path));
-        if let Some(Err(error)) = result {
-            self.tell(format!("Could not save your settings. {error}"), true);
+    /// Writes a settings change in the background, when this run keeps a settings file. The file
+    /// is read again and only this change is applied, so other windows' changes are kept.
+    pub(super) fn persist(&mut self, change: Change) {
+        let Some(path) = self.settings_path.clone() else { return };
+        if self.settings_writer.is_none() {
+            match SettingsWriter::start(path) {
+                Ok(writer) => self.settings_writer = Some(writer),
+                Err(error) => {
+                    self.tell(format!("Could not save your settings. {error}"), true);
+                    return;
+                }
+            }
+        }
+        if let Some(writer) = &self.settings_writer {
+            writer.send(change);
+        }
+    }
+
+    /// Shows a settings change that could not be written.
+    pub(super) fn poll_settings_writer(&mut self) {
+        let problems: Vec<String> = self.settings_writer.iter().flat_map(SettingsWriter::problems).collect();
+        for problem in problems {
+            self.tell(problem, true);
         }
     }
 

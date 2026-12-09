@@ -1,5 +1,6 @@
 //! User preferences, kept in a small text file of `key=value` lines.
 
+use crate::fsutil::{same_path, write_atomically};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -13,6 +14,14 @@ pub enum TabsAt {
 
 /// How many recently opened files are kept.
 pub const MAX_RECENT: usize = 10;
+
+/// One change to the settings. It is applied to what the file holds when it is written, so two
+/// Folio windows do not undo each other's changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    AddRecent(PathBuf),
+    SetTabs(TabsAt),
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
@@ -57,6 +66,13 @@ impl Settings {
         self.recent.truncate(MAX_RECENT);
     }
 
+    pub fn apply(&mut self, change: &Change) {
+        match change {
+            Change::AddRecent(path) => self.add_recent(path),
+            Change::SetTabs(tabs_at) => self.tabs_at = *tabs_at,
+        }
+    }
+
     pub fn to_text(&self) -> String {
         let tabs = match self.tabs_at {
             TabsAt::Top => "top",
@@ -74,17 +90,26 @@ impl Settings {
         std::fs::read_to_string(path).map_or_else(|_| Self::default(), |text| Self::parse(&text))
     }
 
+    /// Writes the file through a temporary file, so a failure never leaves it empty or half written.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(path, self.to_text())
+        write_atomically(path, self.to_text().as_bytes())
     }
 }
 
-/// Windows file names are not case sensitive.
-fn same_path(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+/// Applies one change to the settings file: reads the file again, changes only that, and writes
+/// it back. A file that is not there starts from the defaults; one that cannot be read is left
+/// alone, so a read failure never turns into a file that has lost its other settings.
+pub fn update_file(path: &Path, change: &Change) -> std::io::Result<()> {
+    let mut settings = match std::fs::read_to_string(path) {
+        Ok(text) => Settings::parse(&text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Settings::default(),
+        Err(error) => return Err(error),
+    };
+    settings.apply(change);
+    settings.save(path)
 }
 
 /// `%APPDATA%\Folio\settings.txt`.
@@ -95,6 +120,7 @@ pub fn default_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fsutil::TempDir;
 
     #[test]
     fn parses_settings_text() {
@@ -152,15 +178,33 @@ mod tests {
 
     #[test]
     fn settings_survive_a_save_and_load() {
-        let path = std::env::temp_dir()
-            .join(format!("folio-settings-{}", std::process::id()))
-            .join("settings.txt");
+        let dir = TempDir::new("settings-save");
+        let path = dir.path().join("settings.txt");
         let settings = Settings {
             tabs_at: TabsAt::Right,
-            recent: paths(&["C:\\a=b.pdf", "C:\\c.pdf"]),
+            recent: paths(&[r"C:\a=b.pdf", r"C:\c.pdf"]),
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
         assert_eq!(Settings::load(&path.with_file_name("missing.txt")), Settings::default());
+    }
+
+    #[test]
+    fn a_change_is_applied_to_what_the_file_holds_now() {
+        let dir = TempDir::new("settings-update");
+        let path = dir.path().join("settings.txt");
+        // A window that read the file long ago still changes only its own setting.
+        update_file(&path, &Change::SetTabs(TabsAt::Right)).unwrap();
+        update_file(&path, &Change::AddRecent(PathBuf::from(r"C:\a.pdf"))).unwrap();
+        update_file(&path, &Change::AddRecent(PathBuf::from(r"C:\b.pdf"))).unwrap();
+        let settings = Settings::load(&path);
+        assert_eq!(settings.tabs_at, TabsAt::Right);
+        assert_eq!(settings.recent, paths(&[r"C:\b.pdf", r"C:\a.pdf"]));
+
+        // A file that cannot be read is left as it is, not replaced by the one change.
+        let unreadable = dir.path().join("a-folder");
+        std::fs::create_dir(&unreadable).unwrap();
+        assert!(update_file(&unreadable, &Change::SetTabs(TabsAt::Top)).is_err());
+        assert!(unreadable.is_dir());
     }
 }

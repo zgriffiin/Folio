@@ -9,6 +9,7 @@ use std::path::PathBuf;
 impl App {
     pub(crate) fn poll(&mut self, ctx: &egui::Context) {
         self.poll_recent();
+        self.poll_settings_writer();
         let replies: Vec<Reply> = self.worker.replies().collect();
         for reply in replies {
             match reply {

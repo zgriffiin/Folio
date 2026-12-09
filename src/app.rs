@@ -6,6 +6,7 @@ mod goto;
 mod prefs;
 mod recent;
 mod replies;
+mod settings_writer;
 mod tabs;
 mod text;
 
@@ -152,6 +153,8 @@ pub struct App {
     pub(crate) settings: Settings,
     /// Where settings are saved; `None` keeps them for this run only.
     settings_path: Option<PathBuf>,
+    /// Writes settings changes in the background; started with the first change.
+    settings_writer: Option<settings_writer::SettingsWriter>,
     /// Where the encrypted API key is kept; `None` keeps no key.
     key_path: Option<PathBuf>,
     pub(crate) settings_window: prefs::SettingsWindow,
@@ -217,6 +220,7 @@ impl App {
             recent: recent::Recent::default(),
             settings: settings_path.as_deref().map(Settings::load).unwrap_or_default(),
             settings_path,
+            settings_writer: None,
             key_path,
             settings_window: prefs::SettingsWindow::default(),
             texts: HashMap::new(),

@@ -3,6 +3,13 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+/// True when two paths are the same text: Windows file names are not case sensitive, and `/`
+/// and `\` mean the same. It never touches the file system.
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    let text = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
+    text(a) == text(b)
+}
+
 /// Writes to a new temporary file in the same folder, flushes it to disk, then replaces the
 /// target with it.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -135,6 +142,30 @@ fn verbatim(path: &Path) -> io::Result<Vec<u16>> {
         .chain(wide[skip..].iter().copied())
         .chain([0])
         .collect())
+}
+
+/// A folder in the temporary folder that is deleted when the test ends.
+#[cfg(test)]
+pub struct TempDir(PathBuf);
+
+#[cfg(test)]
+impl TempDir {
+    pub fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("folio-unit-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 #[cfg(test)]
