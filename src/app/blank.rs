@@ -67,13 +67,11 @@ impl App {
     }
 }
 
-/// Which pages are in the list, in order. Turns do not count: they do not move pages.
+/// Which pages are in the list, in order, with their turns, which tell copies apart.
 fn fingerprint(pages: &[PageRef]) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
-    for page in pages {
-        (page.source, page.index).hash(&mut hasher);
-    }
+    pages.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -103,6 +101,7 @@ mod tests {
         turned.turns = 1;
         let one = vec![page(1, 0), page(1, 1), page(1, 2)];
         let copies = vec![page(1, 0), page(1, 1), page(1, 1), page(1, 1)];
+        let turned_copies = vec![page(1, 0), page(1, 1), turned];
         // Page (1, 1) was selected at position 1 of the list `before`.
         let place = |before: &[PageRef], after| Placement {
             source: 1,
@@ -127,6 +126,8 @@ mod tests {
             (&copies, copies.clone(), false, Some(1)),
             // The selected copy was deleted, and another slid into its place.
             (&copies, vec![page(1, 0), page(1, 1), page(1, 1)], true, None),
+            // Copies with different turns swapped places: which one was selected is unknown.
+            (&turned_copies, vec![page(1, 0), turned, page(1, 1)], true, None),
             // Copies moved: which one was selected is unknown.
             (&one, vec![page(1, 1), page(2, 0), page(1, 1)], true, None),
         ];
