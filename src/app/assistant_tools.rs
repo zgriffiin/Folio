@@ -4,6 +4,7 @@
 //! the text cache, and renders from the worker at a lower priority than the pages in view.
 
 use super::assistant::{Entry, Pending, Work};
+use super::blank::fingerprint;
 use super::tabs::apply_edit;
 use super::{App, plural};
 use crate::assistant::describe::{describe, past};
@@ -142,12 +143,15 @@ impl App {
             return self.answer(tab, id, ToolAnswer::Text("Copied to the clipboard.".into()));
         }
         if let ToolCall::InsertBlank { page, after } = *call {
-            let page = self.tabs[index].doc.pages()[page - 1];
+            let pages = self.tabs[index].doc.pages();
             let place = Placement {
-                source: page.source,
-                index: page.index,
+                source: pages[page - 1].source,
+                index: pages[page - 1].index,
+                position: page - 1,
+                list: fingerprint(pages),
                 after,
             };
+            let page = pages[page - 1];
             let size = self.page_size(page);
             let ticket = self.ticket();
             self.blanking += 1;

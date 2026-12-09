@@ -186,6 +186,34 @@ fn the_panel_works_with_tabs_on_the_right_and_inserts_a_blank_page() {
 }
 
 #[test]
+fn a_blank_page_goes_next_to_the_copy_of_a_page_that_claude_named() {
+    let fake = FakeClaude::new(vec![
+        calls("t1", "insert_blank_page", json!({"page": 3, "side": "after"})),
+        says("Added a blank page."),
+    ]);
+    let files = make_pdfs("ai-copies", &[("h.pdf", &[100.0, 110.0]), ("i.pdf", &[300.0])]);
+    let mut harness = start_assistant(files, &fake, true);
+    wait_for(&mut harness, "i.pdf");
+    // Two copies of page 2 of h.pdf go into i.pdf: its pages 2 and 3 are the same page.
+    for target in ["i.pdf", "i.pdf (unsaved changes)"] {
+        harness.get_by_label("h.pdf").click();
+        harness.run_steps(2);
+        let (page, tab) = (center(&harness, "Page 2"), center(&harness, target));
+        drag(&mut harness, page, tab);
+        harness.run_steps(2);
+    }
+    harness.get_by_label("i.pdf (unsaved changes)").click();
+    wait_for(&mut harness, "Page 3");
+    apply_straight_away(&mut harness);
+    ask(&mut harness, "add a blank page after page 3");
+    wait_for(&mut harness, "Added a blank page.");
+    assert_eq!(
+        fake.result_text(1),
+        "Done: Insert a blank page after page 3. The document now has 4 pages."
+    );
+}
+
+#[test]
 fn without_a_key_the_panel_offers_settings_then_sends_the_message_again() {
     let fake = FakeClaude::new(vec![says("Hello, I can help.")]);
     let key_file = test_folder("folio-e2e-key", "ai-no-key").join("api-key.bin");

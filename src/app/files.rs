@@ -1,4 +1,5 @@
-//! Saving documents, closing tabs, and closing the window without losing unsaved changes.
+//! The Open dialog, saving documents, closing tabs, and closing the window without losing
+//! unsaved changes.
 //!
 //! Saves run on the worker thread. A tab may have several saves queued; the worker handles
 //! them in order, so each reply belongs to the oldest queued save of its tab. Closing a tab
@@ -208,6 +209,15 @@ impl App {
         }
         self.quit_ready = true;
         ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+
+    pub(super) fn open_dialog(&mut self) {
+        if let Some(paths) = rfd::FileDialog::new()
+            .add_filter("PDF documents", &["pdf"])
+            .pick_files()
+        {
+            self.open(paths);
+        }
     }
 }
 

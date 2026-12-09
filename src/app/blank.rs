@@ -83,7 +83,7 @@ impl App {
 }
 
 /// Which pages are in the list, in order, with their turns, which tell copies apart.
-fn fingerprint(pages: &[PageRef]) -> u64 {
+pub(super) fn fingerprint(pages: &[PageRef]) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
     pages.hash(&mut hasher);

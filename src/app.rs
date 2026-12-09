@@ -360,15 +360,6 @@ impl App {
         ctx.request_repaint();
     }
 
-    fn open_dialog(&mut self) {
-        if let Some(paths) = rfd::FileDialog::new()
-            .add_filter("PDF documents", &["pdf"])
-            .pick_files()
-        {
-            self.open(paths);
-        }
-    }
-
     /// Opens files in new tabs, or switches to a tab that shows the file already. Paths are
     /// compared as text here; the worker finds the canonical path, and a tab that shows the
     /// same file under another spelling is found when the file has loaded.
