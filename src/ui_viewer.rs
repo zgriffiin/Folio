@@ -1,6 +1,6 @@
 //! The page viewer: a continuous, zoomable column of pages.
 
-use crate::app::{Action, App, Zoom};
+use crate::app::{Action, App, Pin, Zoom};
 use crate::textures::{Priority, widest_render};
 use crate::theme::{self, Palette};
 use crate::widgets;
@@ -88,7 +88,8 @@ fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {
     });
     if let Some(tab) = app.tab_mut() {
         tab.scroll_to = None;
-        tab.current = shown_page(&mut tab.pinned, jumped, output.state.clamped_offset().y, output.inner);
+        let now = (output.state.clamped_offset().y, scale, content.y);
+        tab.current = shown_page(&mut tab.pinned, jumped, now, output.inner);
         tab.shown_scale = scale / POINTS_PER_PDF_POINT;
     }
     zoom_with_wheel(app, ui, output.inner_rect);
@@ -140,14 +141,26 @@ fn render_width(size: egui::Vec2, ppp: f32, max_side: usize) -> u32 {
         .min(limit)
 }
 
-/// The current page: the one the view was sent to, while the view is still where it was sent,
-/// else the page that `current_page` finds.
-fn shown_page(pinned: &mut Option<(usize, f32)>, jumped: Option<usize>, offset: f32, found: usize) -> usize {
+/// The current page: the one the view was sent to, while the view is still where it was sent
+/// (same offset, scale and content height), else the page that `current_page` finds.
+fn shown_page(pinned: &mut Option<Pin>, jumped: Option<usize>, now: (f32, f32, f32), found: usize) -> usize {
+    let (offset, scale, content_height) = now;
     if let Some(page) = jumped {
-        *pinned = Some((page, offset));
+        *pinned = Some(Pin {
+            page,
+            offset,
+            scale,
+            content_height,
+        });
     }
     match *pinned {
-        Some((page, at)) if (at - offset).abs() < 1.0 => page,
+        Some(pin)
+            if (pin.offset - offset).abs() < 1.0
+                && (pin.scale - scale).abs() < 1e-4
+                && (pin.content_height - content_height).abs() < 1.0 =>
+        {
+            pin.page
+        }
         _ => {
             *pinned = None;
             found

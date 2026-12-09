@@ -60,11 +60,21 @@ pub struct Tab {
     pub shown_scale: f32,
     pub scroll_to: Option<usize>,
     pub current: usize,
-    /// A page the view was sent to and the scroll offset it ended at, so that page stays the
-    /// current one while the view stays there, even when the view cannot scroll to put it on top.
-    pub pinned: Option<(usize, f32)>,
+    /// A page the view was sent to, so that page stays the current one while the view stays
+    /// there, even when the view cannot scroll to put it on top.
+    pub pinned: Option<Pin>,
     /// Selected text in the page view. Page edits clear it.
     pub text_selection: Option<TextSelection>,
+}
+
+/// Where the view was when it was sent to a page. A zoom or a resize changes the scale or the
+/// height of the content, and the pin no longer holds then.
+#[derive(Clone, Copy)]
+pub struct Pin {
+    pub page: usize,
+    pub offset: f32,
+    pub scale: f32,
+    pub content_height: f32,
 }
 
 impl Tab {

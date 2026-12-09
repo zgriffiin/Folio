@@ -22,7 +22,7 @@ impl App {
                     result,
                 } => self.saved(ctx, tab, (path, canonical), result),
                 Reply::Text { source, index, result } => self.text_read(ctx, source, index, result),
-                Reply::Blank { tab, at, result } => self.blank_ready(tab, at, result),
+                Reply::Blank { tab, place, result } => self.blank_ready(tab, place, result),
             }
         }
         let wanted = self.textures.take_wanted();

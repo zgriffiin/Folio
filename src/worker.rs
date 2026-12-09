@@ -33,14 +33,23 @@ pub enum Command {
         source: SourceId,
         index: u32,
     },
-    /// Make a one-page blank PDF of `size`, to insert at `at` in tab `tab`.
+    /// Make a one-page blank PDF of `size`, to insert at `place` in tab `tab`.
     Blank {
         tab: u64,
-        at: usize,
+        place: Placement,
         size: PageSize,
     },
     /// The wanted list changed.
     Wake,
+}
+
+/// Where a blank page goes: next to a page, found again by what it is and not where it is,
+/// because the list of pages may change while the worker works. Turns do not count.
+#[derive(Clone, Copy, Debug)]
+pub struct Placement {
+    pub source: SourceId,
+    pub index: u32,
+    pub after: bool,
 }
 
 /// Why a file did not open.
@@ -72,7 +81,7 @@ pub enum Reply {
     },
     Blank {
         tab: u64,
-        at: usize,
+        place: Placement,
         result: Result<Opened, String>,
     },
 }
@@ -220,9 +229,9 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
             index,
             result: library.text(source, index),
         },
-        Command::Blank { tab, at, size } => {
+        Command::Blank { tab, place, size } => {
             let result = library.blank_pdf(&[size]).and_then(|bytes| library.open_bytes(bytes));
-            Reply::Blank { tab, at, result }
+            Reply::Blank { tab, place, result }
         }
         Command::Close(ids) => {
             for id in ids {

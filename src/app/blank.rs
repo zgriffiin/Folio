@@ -6,7 +6,7 @@
 use super::App;
 use crate::doc::{Edit, PageRef};
 use crate::engine::Opened;
-use crate::worker::Command;
+use crate::worker::{Command, Placement};
 
 impl App {
     /// Starts a blank page after the last selected page, or before the first one.
@@ -26,15 +26,20 @@ impl App {
         };
         let command = Command::Blank {
             tab: tab.id,
-            at: if after { index + 1 } else { index },
+            place: Placement {
+                source: page.source,
+                index: page.index,
+                after,
+            },
             size: self.page_size(page),
         };
         self.blanking += 1;
         self.worker.send(command);
     }
 
-    /// The worker made the blank page: insert it, unless its tab was closed meanwhile.
-    pub(super) fn blank_ready(&mut self, tab: u64, at: usize, result: Result<Opened, String>) {
+    /// The worker made the blank page: insert it next to the page it was meant for, unless its
+    /// tab was closed, or that page is gone or shows more than once now.
+    pub(super) fn blank_ready(&mut self, tab: u64, place: Placement, result: Result<Opened, String>) {
         self.blanking = self.blanking.saturating_sub(1);
         let opened = match result {
             Ok(opened) => opened,
@@ -45,13 +50,61 @@ impl App {
         };
         let page = PageRef::new(opened.id, 0);
         self.sizes.insert(opened.id, opened.sizes);
-        let inserted = self.tabs.iter().position(|t| t.id == tab).is_some_and(|index| {
-            // Pages may have been deleted while the worker worked.
-            let at = at.min(self.tabs[index].doc.len());
-            self.edit_tab(index, &Edit::Insert { pages: vec![page], at })
-        });
-        if !inserted {
-            self.release_unused_sources();
+        if let Some(index) = self.tabs.iter().position(|t| t.id == tab) {
+            match position_for(self.tabs[index].doc.pages(), place) {
+                Some(at) => {
+                    self.edit_tab(index, &Edit::Insert { pages: vec![page], at });
+                }
+                None => self.tell(
+                    "The page for the blank page changed meanwhile. No blank page was added.",
+                    true,
+                ),
+            }
+        }
+        self.release_unused_sources();
+    }
+}
+
+/// Where a blank page goes in `pages`: next to the page it was meant for, which must be there
+/// exactly once.
+fn position_for(pages: &[PageRef], place: Placement) -> Option<usize> {
+    let mut found = pages
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.source == place.source && p.index == place.index);
+    let (index, _) = found.next()?;
+    found.next().is_none().then_some(index + usize::from(place.after))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blank_page_goes_next_to_its_page_wherever_that_page_is_now() {
+        let page = |source, index| PageRef::new(source, index);
+        let mut turned = page(1, 1);
+        turned.turns = 1;
+        let place = |after| Placement {
+            source: 1,
+            index: 1,
+            after,
+        };
+        // (pages now, after, where the blank page goes)
+        let cases = [
+            (vec![page(1, 0), page(1, 1), page(1, 2)], true, Some(2)),
+            (vec![page(1, 0), page(1, 1), page(1, 2)], false, Some(1)),
+            // Pages moved or were deleted before it.
+            (vec![page(1, 2), page(1, 1)], true, Some(2)),
+            (vec![page(1, 1)], false, Some(0)),
+            // The page was turned meanwhile: still the same page.
+            (vec![page(1, 0), turned], true, Some(2)),
+            // The page is gone, or there are two copies of it.
+            (vec![page(1, 0), page(1, 2)], true, None),
+            (vec![page(1, 1), page(2, 0), page(1, 1)], true, None),
+        ];
+        for (pages, after, expected) in cases {
+            assert_eq!(position_for(&pages, place(after)), expected, "{pages:?} {after}");
         }
     }
 }

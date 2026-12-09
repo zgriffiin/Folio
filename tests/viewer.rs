@@ -119,3 +119,24 @@ fn scrolling_to_the_very_end_shows_the_last_page() {
     });
     wait_for(&mut harness, "Page 3 of 3");
 }
+
+#[test]
+fn the_current_page_follows_the_view_after_a_zoom_that_keeps_the_scroll_position() {
+    let mut harness = start(make_pdfs("pin-zoom", &[("z.pdf", &[100.0; 12])]));
+    wait_for(&mut harness, "Page 1 of 12");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::G);
+    wait_for(&mut harness, "Page number");
+    type_page_number(&mut harness, "3");
+    harness.key_press(Key::Enter);
+    wait_for(&mut harness, "Page 3 of 12");
+
+    // Zooming out changes every page's place; the view stays at its offset, which is now
+    // over another page, so the indicator must not keep naming page 3.
+    for _ in 0..3 {
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::Minus);
+        harness.run_steps(3);
+    }
+    wait_until(&mut harness, "the indicator to follow the zoom", |h| {
+        h.query_by_label("Page 3 of 12").is_none()
+    });
+}

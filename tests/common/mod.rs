@@ -30,6 +30,17 @@ pub fn make_pdfs(test: &str, files: &[(&str, &[f32])]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Writes one PDF whose pages have the given `(width, height)` sizes.
+pub fn make_sized_pdf(test: &str, name: &str, pages: &[(f32, f32)]) -> PathBuf {
+    let sizes: Vec<PageSize> = pages
+        .iter()
+        .map(|&(width, height)| PageSize { width, height })
+        .collect();
+    let path = test_dir(test).join(name);
+    std::fs::write(&path, Library::new().unwrap().blank_pdf(&sizes).unwrap()).unwrap();
+    path
+}
+
 /// Writes a PDF with text: one page of `size` per list of `(x, y, font size, text)` items.
 pub fn make_text_pdf(test: &str, size: PageSize, pages: &[&[(f32, f32, f32, &str)]]) -> PathBuf {
     let path = test_dir(test).join("text.pdf");
@@ -41,6 +52,17 @@ pub fn make_text_pdf(test: &str, size: PageSize, pages: &[&[(f32, f32, f32, &str
 pub fn widths_on_disk(path: &Path) -> Vec<f32> {
     let mut lib = Library::new().unwrap();
     lib.open(path).unwrap().sizes.iter().map(|s| s.width).collect()
+}
+
+/// The `(width, height)` of each page in a saved file, as PDFium shows it (turns included).
+pub fn sizes_on_disk(path: &Path) -> Vec<(f32, f32)> {
+    let mut lib = Library::new().unwrap();
+    lib.open(path)
+        .unwrap()
+        .sizes
+        .iter()
+        .map(|s| (s.width, s.height))
+        .collect()
 }
 
 pub const WIDTH: f32 = 1100.0;
