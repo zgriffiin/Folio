@@ -12,7 +12,13 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 impl App {
-    pub(super) fn saved(&mut self, ctx: &egui::Context, tab_id: u64, path: PathBuf, result: Result<(), String>) {
+    pub(super) fn saved(
+        &mut self,
+        ctx: &egui::Context,
+        tab_id: u64,
+        (path, canonical): (PathBuf, Option<PathBuf>),
+        result: Result<(), String>,
+    ) {
         let queue = self.saving.entry(tab_id).or_default();
         let pages = queue.pop_front();
         let tab_idle = queue.is_empty();
@@ -20,7 +26,7 @@ impl App {
             self.saving.remove(&tab_id);
         }
         match (result, pages) {
-            (Ok(()), Some(pages)) => self.record_save(tab_id, path, pages),
+            (Ok(()), Some(pages)) => self.record_save(tab_id, path, canonical, pages),
             (Ok(()), None) => {}
             (Err(error), _) => {
                 self.close_after_save.remove(&tab_id);
@@ -38,12 +44,13 @@ impl App {
         }
     }
 
-    fn record_save(&mut self, tab_id: u64, path: PathBuf, pages: Vec<crate::doc::PageRef>) {
+    fn record_save(&mut self, tab_id: u64, path: PathBuf, canonical: Option<PathBuf>, pages: Vec<crate::doc::PageRef>) {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
             return;
         };
         tab.name = file_name(&path);
         tab.path = Some(path);
+        tab.canonical = canonical;
         tab.doc.mark_saved(pages);
         let text = format!("Saved {}.", tab.name);
         self.tell(text, false);
@@ -122,7 +129,7 @@ impl App {
     }
 
     /// Unloads source PDFs that no tab can reach any more, including through undo.
-    fn release_unused_sources(&mut self) {
+    pub(super) fn release_unused_sources(&mut self) {
         let used: HashSet<SourceId> = self.tabs.iter().flat_map(|t| t.doc.sources()).collect();
         self.texts.retain(|(source, _), _| used.contains(source));
         let unused: Vec<SourceId> = self.sizes.keys().filter(|id| !used.contains(id)).copied().collect();

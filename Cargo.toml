@@ -14,9 +14,15 @@ egui = { version = "0.37", default-features = false }
 # pdfium-render's newest feature when it has none for that build yet (scripts/check-deps.ps1).
 pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdfium_8179", "thread_safe"] }
 rfd = { version = "0.18", default-features = false }
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem"] }
+
+[build-dependencies]
+# Puts the icon and version information into folio.exe (build.rs).
+winresource = { version = "=0.1.34", default-features = false }
 
 [dev-dependencies]
+# The exe test reads the version information and counts the icons.
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 egui_kittest = { version = "0.37", features = ["eframe"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 

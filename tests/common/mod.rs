@@ -3,16 +3,38 @@
 
 use egui::Pos2;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use folio::app::App;
 use folio::engine::{Library, PageSize};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-fn test_dir(test: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("folio-e2e-{}-{test}", std::process::id()));
+/// A folder deleted when the test's thread ends, so tests leave nothing in the temporary
+/// folder. Each test runs on its own thread.
+struct Cleanup(PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+thread_local! {
+    static FOLDERS: RefCell<Vec<Cleanup>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A new folder in the temporary folder for the files of one test, named `prefix`, the process
+/// and `test`. It is deleted when the test ends, so drop the app first.
+pub fn test_folder(prefix: &str, test: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}-{test}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    FOLDERS.with(|folders| folders.borrow_mut().push(Cleanup(dir.clone())));
     dir
+}
+
+fn test_dir(test: &str) -> PathBuf {
+    test_folder("folio-e2e", test)
 }
 
 /// Writes PDFs of blank pages, one file per list of page widths.
@@ -30,6 +52,17 @@ pub fn make_pdfs(test: &str, files: &[(&str, &[f32])]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Writes one PDF whose pages have the given `(width, height)` sizes.
+pub fn make_sized_pdf(test: &str, name: &str, pages: &[(f32, f32)]) -> PathBuf {
+    let sizes: Vec<PageSize> = pages
+        .iter()
+        .map(|&(width, height)| PageSize { width, height })
+        .collect();
+    let path = test_dir(test).join(name);
+    std::fs::write(&path, Library::new().unwrap().blank_pdf(&sizes).unwrap()).unwrap();
+    path
+}
+
 /// Writes a PDF with text: one page of `size` per list of `(x, y, font size, text)` items.
 pub fn make_text_pdf(test: &str, size: PageSize, pages: &[&[(f32, f32, f32, &str)]]) -> PathBuf {
     let path = test_dir(test).join("text.pdf");
@@ -43,6 +76,17 @@ pub fn widths_on_disk(path: &Path) -> Vec<f32> {
     lib.open(path).unwrap().sizes.iter().map(|s| s.width).collect()
 }
 
+/// The `(width, height)` of each page in a saved file, as PDFium shows it (turns included).
+pub fn sizes_on_disk(path: &Path) -> Vec<(f32, f32)> {
+    let mut lib = Library::new().unwrap();
+    lib.open(path)
+        .unwrap()
+        .sizes
+        .iter()
+        .map(|s| (s.width, s.height))
+        .collect()
+}
+
 pub const WIDTH: f32 = 1100.0;
 
 /// Starts the app with settings kept in `settings`, or in memory only, never the user's own file.
@@ -54,6 +98,25 @@ pub fn start_with(files: Vec<PathBuf>, settings: Option<PathBuf>) -> Harness<'st
         .build_eframe(move |cc| App::with_settings(cc, files, settings).unwrap())
 }
 
+/// Like `start_with`, with the API key kept in `key`, never in the user's own folder.
+pub fn start_with_key(files: Vec<PathBuf>, settings: Option<PathBuf>, key: PathBuf) -> Harness<'static, App> {
+    Harness::builder()
+        .with_size([WIDTH, 800.0])
+        .with_step_dt(1.0 / 30.0)
+        .build_eframe(move |cc| App::with_paths(cc, files, settings, Some(key)).unwrap())
+}
+
+/// Opens Settings, chooses where the tabs go (`"Tabs on top"` or `"Tabs on the right"`), and
+/// closes Settings again.
+pub fn choose_tabs(harness: &mut Harness<'_, App>, choice: &str) {
+    harness.get_by_label("Open settings").click();
+    wait_for(harness, choice);
+    harness.get_by_label(choice).click();
+    harness.run_steps(3);
+    harness.get_by_label("Close").click();
+    wait_until(harness, "Settings to close", |h| h.query_by_label(choice).is_none());
+}
+
 pub fn start(files: Vec<PathBuf>) -> Harness<'static, App> {
     start_with(files, None)
 }
@@ -62,11 +125,25 @@ pub fn start(files: Vec<PathBuf>) -> Harness<'static, App> {
 pub fn wait_until(harness: &mut Harness<'_, App>, what: &str, done: impl Fn(&Harness<'_, App>) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !done(harness) {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {what}; on screen: {:?}",
+            labels(harness)
+        );
         harness.step();
         std::thread::sleep(Duration::from_millis(10));
     }
     harness.run_steps(2);
+}
+
+/// The labels on screen, so a test that times out shows what it saw instead.
+fn labels(harness: &Harness<'_, App>) -> Vec<String> {
+    harness
+        .root()
+        .children_recursive()
+        .filter_map(|node| node.accesskit_node().label())
+        .filter(|label| !label.is_empty())
+        .collect()
 }
 
 pub fn wait_for(harness: &mut Harness<'_, App>, label: &str) {

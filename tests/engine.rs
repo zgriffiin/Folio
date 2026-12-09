@@ -1,5 +1,7 @@
 //! Engine tests against the real PDFium library. Pages are identified by their size.
 
+mod common;
+
 use folio::doc::PageRef;
 use folio::engine::{Library, PageSize};
 use folio::worker::{Command, RenderKey, Reply, Worker};
@@ -10,9 +12,7 @@ fn size(width: f32, height: f32) -> PageSize {
 }
 
 fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("folio-test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join(name)
+    common::test_folder("folio-test", name).join(name)
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn worker_with_pdf(name: &str) -> (Worker, folio::doc::SourceId, Instant) {
     let deadline = Instant::now() + Duration::from_secs(10);
     let id = loop {
         if let Some(Reply::Opened { result, .. }) = worker.replies().next() {
-            break result.unwrap().id;
+            break result.unwrap().1.id;
         }
         assert!(Instant::now() < deadline, "the PDF did not open");
         std::thread::sleep(Duration::from_millis(5));

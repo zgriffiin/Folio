@@ -258,14 +258,13 @@ fn tabs_move_to_the_right_take_dropped_pages_and_stay_there() {
     let mut harness = start_with(files.clone(), Some(settings.clone()));
     wait_for(&mut harness, "h.pdf");
     wait_for(&mut harness, "i.pdf");
-    let header_bottom = harness.get_by_label("Show tabs on the right").rect().bottom();
+    let header_bottom = harness.get_by_label("Open settings").rect().bottom();
     assert!(
         harness.get_by_label("h.pdf").rect().top() < header_bottom,
         "tabs start in the header"
     );
 
-    harness.get_by_label("Show tabs on the right").click();
-    wait_for(&mut harness, "Show tabs on top");
+    choose_tabs(&mut harness, "Tabs on the right");
     let tab = harness.get_by_label("i.pdf").rect();
     assert!(
         tab.left() > WIDTH * 0.75 && tab.top() > header_bottom,
@@ -287,10 +286,21 @@ fn tabs_move_to_the_right_take_dropped_pages_and_stay_there() {
         harness.get_by_label("h.pdf").rect().left() > WIDTH * 0.75,
         "still on the right"
     );
-    harness.get_by_label("Show tabs on top").click();
-    wait_for(&mut harness, "Show tabs on the right");
+    choose_tabs(&mut harness, "Tabs on top");
     assert!(
         harness.get_by_label("h.pdf").rect().top() < header_bottom,
         "back in the header"
     );
+}
+
+#[test]
+fn opening_the_same_file_twice_shows_one_tab_whatever_the_spelling() {
+    let files = make_pdfs("same-file", &[("s.pdf", &[100.0]), ("t.pdf", &[120.0])]);
+    let dir = files[0].parent().unwrap().to_path_buf();
+    // The same file, spelled with a `.` folder in the path, which only the file system resolves.
+    let again = dir.join(".").join("s.pdf");
+    let mut harness = start(vec![files[0].clone(), again, files[0].clone(), files[1].clone()]);
+    wait_for(&mut harness, "Close t.pdf");
+    harness.run_steps(5);
+    assert_eq!(harness.query_all_by_label("Close s.pdf").count(), 1);
 }

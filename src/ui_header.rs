@@ -17,6 +17,10 @@ enum Item {
     },
     Text(String),
     Separator,
+    /// The button that opens the "insert a blank page" menu.
+    BlankPage {
+        enabled: bool,
+    },
 }
 
 fn tool(icon: &'static str, label: &str, enabled: bool, action: Action) -> Item {
@@ -67,19 +71,13 @@ fn edit_tools(tab: &Tab) -> Vec<Item> {
             "Copy pages to a new document (Ctrl+N)",
             Action::CopyToNewTab,
         ),
+        Item::BlankPage { enabled: has_selection },
     ]
 }
 
-/// Zoom, and where the tabs are shown.
-fn view_tools(tab: &Tab, tabs_at: TabsAt) -> Vec<Item> {
-    let scale = match tab.zoom {
-        Zoom::FitWidth => tab.shown_scale,
-        Zoom::Scale(s) => s,
-    };
-    let toggle = match tabs_at {
-        TabsAt::Top => "Show tabs on the right",
-        TabsAt::Right => "Show tabs on top",
-    };
+/// Zoom, and the settings.
+fn view_tools(tab: &Tab) -> Vec<Item> {
+    let scale = tab.zoom.scale(tab.shown_scale);
     vec![
         tool(icon::ZOOM_OUT, "Zoom out (Ctrl+Minus)", true, Action::ZoomBy(0.8)),
         Item::Text(format!("{:.0}%", scale * 100.0)),
@@ -90,8 +88,14 @@ fn view_tools(tab: &Tab, tabs_at: TabsAt) -> Vec<Item> {
             true,
             Action::SetZoom(Zoom::FitWidth),
         ),
+        tool(
+            icon::FIT_PAGE,
+            "Fit page (Ctrl+9)",
+            true,
+            Action::SetZoom(Zoom::FitPage),
+        ),
         Item::Separator,
-        tool(icon::TABS_RIGHT, toggle, true, Action::ToggleTabsAt),
+        tool(icon::SETTINGS, "Open settings", true, Action::OpenSettings),
     ]
 }
 
@@ -112,14 +116,35 @@ fn draw(ui: &mut Ui, p: &Palette, items: impl Iterator<Item = Item>, actions: &m
                 ui.add_sized([48.0, 32.0], egui::Label::new(RichText::new(text).color(p.text_weak)));
             }
             Item::Separator => separator(ui, p),
+            Item::BlankPage { enabled } => blank_page_menu(ui, enabled, actions),
         }
     }
+}
+
+/// A button with a menu: insert a blank page before or after the selected page.
+fn blank_page_menu(ui: &mut Ui, enabled: bool, actions: &mut Vec<Action>) {
+    let label = if enabled {
+        "Insert a blank page (Ctrl+B after, Ctrl+Shift+B before)"
+    } else {
+        "Insert a blank page: select a page first"
+    };
+    let button = icon_button(ui, icon::BLANK_PAGE, label, enabled);
+    egui::Popup::menu(&button).show(|ui| {
+        for (text, shortcut, after) in [
+            ("Insert blank page before", "Ctrl+Shift+B", false),
+            ("Insert blank page after", "Ctrl+B", true),
+        ] {
+            if ui.add(egui::Button::new(text).shortcut_text(shortcut)).clicked() {
+                actions.push(Action::InsertBlank(after));
+            }
+        }
+    });
 }
 
 pub fn header(app: &mut App, ui: &mut Ui, p: &Palette) {
     let Some(tab) = app.tab() else { return };
     let tabs_at = app.settings.tabs_at;
-    let (edit, view) = (edit_tools(tab), view_tools(tab, tabs_at));
+    let (edit, view) = (edit_tools(tab), view_tools(tab));
     let mut actions = Vec::new();
     egui::Panel::top("header")
         .frame(

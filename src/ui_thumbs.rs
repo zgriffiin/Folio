@@ -199,6 +199,13 @@ fn page_menu(ui: &mut Ui, tab: Option<&Tab>) -> Option<Action> {
         }),
     );
     item(ui, "Copy to a new document", "Ctrl+N", Action::CopyToNewTab);
+    item(
+        ui,
+        "Insert blank page before",
+        "Ctrl+Shift+B",
+        Action::InsertBlank(false),
+    );
+    item(ui, "Insert blank page after", "Ctrl+B", Action::InsertBlank(true));
     ui.separator();
     item(
         ui,

@@ -1,16 +1,27 @@
 //! App state and the actions the UI asks for. Drawing lives in the `ui_*` modules.
 
+mod blank;
 mod files;
+mod goto;
+mod prefs;
+mod recent;
+mod replies;
+mod settings_writer;
+mod tabs;
 mod text;
 
+use crate::api_key;
 use crate::doc::{Document, Edit, PageRef, SourceId};
 use crate::engine::PageSize;
+use crate::fsutil::same_path;
 use crate::settings::{self, Settings, TabsAt};
 use crate::text::{PageText, TextSelection};
 use crate::textures::Textures;
 use crate::theme;
-use crate::worker::{Command, Reply, Worker};
+use crate::worker::{Command, Worker};
 use eframe::egui;
+pub use goto::GoTo;
+pub use prefs::{KeyState, SettingsWindow};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,13 +30,27 @@ use std::time::Instant;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Zoom {
     FitWidth,
+    /// The largest scale that shows every page whole.
+    FitPage,
     /// 1.0 shows a page at its printed size.
     Scale(f32),
+}
+
+impl Zoom {
+    /// The scale on screen; `fitted` is what the fit modes produced last frame.
+    pub fn scale(self, fitted: f32) -> f32 {
+        match self {
+            Self::Scale(s) => s,
+            Self::FitWidth | Self::FitPage => fitted,
+        }
+    }
 }
 
 pub struct Tab {
     pub id: u64,
     pub path: Option<PathBuf>,
+    /// The file's canonical path, found by the worker, to tell whether a tab shows a file.
+    pub canonical: Option<PathBuf>,
     pub name: String,
     pub doc: Document,
     pub selection: BTreeSet<usize>,
@@ -35,8 +60,21 @@ pub struct Tab {
     pub shown_scale: f32,
     pub scroll_to: Option<usize>,
     pub current: usize,
+    /// A page the view was sent to, so that page stays the current one while the view stays
+    /// there, even when the view cannot scroll to put it on top.
+    pub pinned: Option<Pin>,
     /// Selected text in the page view. Page edits clear it.
     pub text_selection: Option<TextSelection>,
+}
+
+/// Where the view was when it was sent to a page. A zoom or a resize changes the scale or the
+/// height of the content, and the pin no longer holds then.
+#[derive(Clone, Copy)]
+pub struct Pin {
+    pub page: usize,
+    pub offset: f32,
+    pub scale: f32,
+    pub content_height: f32,
 }
 
 impl Tab {
@@ -69,9 +107,19 @@ pub enum Action {
         at: usize,
     },
     CopyToNewTab,
+    /// Insert a blank page after (`true`) or before the selected pages.
+    InsertBlank(bool),
+    /// Open the box for typing a page number.
+    OpenGoTo,
+    /// Open a file from the recent files list.
+    OpenRecent(PathBuf),
     SetZoom(Zoom),
     ZoomBy(f32),
-    ToggleTabsAt,
+    SetTabsAt(TabsAt),
+    OpenSettings,
+    CloseSettings,
+    SaveApiKey,
+    RemoveApiKey,
     /// Copy the selected text; `true` joins lines that wrapped inside a paragraph.
     CopyText(bool),
     SelectAllText,
@@ -110,9 +158,21 @@ pub struct App {
     quit_ready: bool,
     /// Files being opened, so a second request for the same file is ignored.
     opening: Vec<PathBuf>,
+    /// Blank pages the worker is still making.
+    blanking: usize,
+    /// The open "Go to page" box.
+    pub(crate) goto: Option<GoTo>,
+    pub(crate) recent: recent::Recent,
     pub(crate) settings: Settings,
     /// Where settings are saved; `None` keeps them for this run only.
     settings_path: Option<PathBuf>,
+    /// Writes settings changes in the background; started with the first change.
+    settings_writer: Option<settings_writer::SettingsWriter>,
+    /// Lets background threads wake the window.
+    egui_ctx: egui::Context,
+    /// Where the encrypted API key is kept; `None` keeps no key.
+    key_path: Option<PathBuf>,
+    pub(crate) settings_window: prefs::SettingsWindow,
     /// Page text by source page; `None` while the worker reads it.
     texts: HashMap<(SourceId, u32), Option<Arc<PageText>>>,
     /// A copy waiting for page text: the tab, and whether to join wrapped lines.
@@ -130,15 +190,26 @@ const LETTER: PageSize = PageSize {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> Result<Self, String> {
-        Self::with_settings(cc, files, settings::default_path())
+        Self::with_paths(cc, files, settings::default_path(), api_key::default_path())
     }
 
     /// Like `new`, with settings read from and saved to `settings_path` instead of the user's
-    /// own file.
+    /// own file, and no place to keep the API key.
     pub fn with_settings(
         cc: &eframe::CreationContext<'_>,
         files: Vec<PathBuf>,
         settings_path: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        Self::with_paths(cc, files, settings_path, None)
+    }
+
+    /// Like `with_settings`, with the API key kept in `key_path`. With `None` for a path, that
+    /// part is kept for this run only (settings) or cannot be saved (the key).
+    pub fn with_paths(
+        cc: &eframe::CreationContext<'_>,
+        files: Vec<PathBuf>,
+        settings_path: Option<PathBuf>,
+        key_path: Option<PathBuf>,
     ) -> Result<Self, String> {
         theme::setup(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
@@ -159,8 +230,15 @@ impl App {
             quit_after_saves: None,
             quit_ready: false,
             opening: Vec::new(),
+            blanking: 0,
+            goto: None,
+            recent: recent::Recent::default(),
             settings: settings_path.as_deref().map(Settings::load).unwrap_or_default(),
             settings_path,
+            settings_writer: None,
+            egui_ctx: cc.egui_ctx.clone(),
+            key_path,
+            settings_window: prefs::SettingsWindow::default(),
             texts: HashMap::new(),
             pending_copy: None,
             last_press: None,
@@ -178,8 +256,13 @@ impl App {
         self.tabs.get_mut(self.active)
     }
 
+    /// True while a dialog is open: no key may change a document behind it.
+    pub fn dialog_open(&self) -> bool {
+        self.closing.is_some() || self.waiting_to_quit() || self.goto.is_some()
+    }
+
     pub fn is_busy(&self) -> bool {
-        !self.opening.is_empty() || !self.saving.is_empty() || self.pending_copy.is_some()
+        !self.opening.is_empty() || self.blanking > 0 || !self.saving.is_empty() || self.pending_copy.is_some()
     }
 
     /// The page's size in points as shown, including extra rotation.
@@ -198,56 +281,6 @@ impl App {
             error,
             at: Instant::now(),
         });
-    }
-
-    // ------------------------------------------------------------ worker replies
-
-    pub(crate) fn poll(&mut self, ctx: &egui::Context) {
-        let replies: Vec<Reply> = self.worker.replies().collect();
-        for reply in replies {
-            match reply {
-                Reply::Opened { path, result } => self.opened(path, result),
-                Reply::Saved { tab, path, result } => self.saved(ctx, tab, path, result),
-                Reply::Text { source, index, result } => self.text_read(ctx, source, index, result),
-            }
-        }
-        let wanted = self.textures.take_wanted();
-        let max_side = ctx.input(|i| i.max_texture_side);
-        for (key, result) in self.worker.exchange(wanted) {
-            // The GPU painter ends the app on a texture over its limit, so refuse it here.
-            let result = result.and_then(|image| {
-                if image.width().max(image.height()) > max_side {
-                    Err("The page is too thin or too wide to draw.".to_string())
-                } else {
-                    Ok(image)
-                }
-            });
-            match result {
-                Ok(image) => self.textures.insert(ctx, key, image),
-                Err(error) => {
-                    self.textures.mark_failed(key);
-                    // A render can fail because its tab was just closed; that is not an error.
-                    if self.sizes.contains_key(&key.page.source) {
-                        self.tell(format!("A page could not be shown. {error}"), true);
-                    }
-                }
-            }
-        }
-    }
-
-    fn opened(&mut self, path: PathBuf, result: Result<crate::engine::Opened, String>) {
-        self.opening.retain(|p| p != &path);
-        match result {
-            Ok(opened) => {
-                let pages = (0..opened.sizes.len() as u32)
-                    .map(|i| PageRef::new(opened.id, i))
-                    .collect();
-                self.sizes.insert(opened.id, opened.sizes);
-                let name = file_name(&path);
-                self.add_tab(Some(path), name, Document::from_file(pages));
-            }
-            Err(error) => self.tell(format!("Could not open {}. {error}", file_name(&path)), true),
-        }
     }
 
     // ------------------------------------------------------------ actions
@@ -274,9 +307,16 @@ impl App {
             Action::Redo => self.history(Document::redo),
             Action::Drop { from, pages, to, at } => self.drop_pages(from, &pages, to, at),
             Action::CopyToNewTab => self.copy_to_new_tab(),
+            Action::InsertBlank(after) => self.insert_blank(after),
+            Action::OpenGoTo => self.open_goto(),
+            Action::OpenRecent(path) => self.open(vec![path]),
             Action::SetZoom(zoom) => self.set_zoom(zoom),
             Action::ZoomBy(factor) => self.zoom_by(factor),
-            Action::ToggleTabsAt => self.toggle_tabs_at(),
+            Action::SetTabsAt(tabs_at) => self.set_tabs_at(tabs_at),
+            Action::OpenSettings => self.open_settings(),
+            Action::CloseSettings => self.close_settings(),
+            Action::SaveApiKey => self.save_api_key(),
+            Action::RemoveApiKey => self.remove_api_key(),
             Action::CopyText(reflow) => self.copy_selection(ctx, reflow),
             Action::SelectAllText => self.select_all_text(),
             Action::ClearTextSelection => {
@@ -288,18 +328,6 @@ impl App {
         ctx.request_repaint();
     }
 
-    fn toggle_tabs_at(&mut self) {
-        self.settings.tabs_at = match self.settings.tabs_at {
-            TabsAt::Top => TabsAt::Right,
-            TabsAt::Right => TabsAt::Top,
-        };
-        if let Some(path) = &self.settings_path
-            && let Err(error) = self.settings.save(path)
-        {
-            self.tell(format!("Could not save your settings. {error}"), true);
-        }
-    }
-
     fn open_dialog(&mut self) {
         if let Some(paths) = rfd::FileDialog::new()
             .add_filter("PDF documents", &["pdf"])
@@ -309,169 +337,31 @@ impl App {
         }
     }
 
-    /// Opens files in new tabs, or switches to a tab that already shows the file.
+    /// Opens files in new tabs, or switches to a tab that shows the file already. Paths are
+    /// compared as text here; the worker finds the canonical path, and a tab that shows the
+    /// same file under another spelling is found when the file has loaded.
     pub fn open(&mut self, paths: Vec<PathBuf>) {
         for path in paths {
-            if let Some(index) = self
+            let shown = self
                 .tabs
                 .iter()
-                .position(|t| t.path.as_deref().is_some_and(|p| same_file(p, &path)))
-            {
+                .position(|t| t.path.as_deref().is_some_and(|p| same_path(p, &path)));
+            if let Some(index) = shown {
                 self.active = index;
                 continue;
             }
-            if self.opening.iter().any(|p| same_file(p, &path)) {
+            if self.opening.iter().any(|p| same_path(p, &path)) {
                 continue;
             }
             self.opening.push(path.clone());
             self.worker.send(Command::Open(path));
         }
     }
-
-    fn add_tab(&mut self, path: Option<PathBuf>, name: String, doc: Document) {
-        self.tabs.push(Tab {
-            id: self.next_tab,
-            path,
-            name,
-            doc,
-            selection: BTreeSet::new(),
-            anchor: None,
-            zoom: Zoom::FitWidth,
-            shown_scale: 1.0,
-            scroll_to: None,
-            current: 0,
-            text_selection: None,
-        });
-        self.next_tab += 1;
-        self.active = self.tabs.len() - 1;
-    }
-
-    fn activate(&mut self, index: usize) {
-        if index < self.tabs.len() {
-            self.active = index;
-        }
-    }
-
-    fn cycle_tab(&mut self, step: isize) {
-        if !self.tabs.is_empty() {
-            let len = self.tabs.len() as isize;
-            self.active = (self.active as isize + step).rem_euclid(len) as usize;
-        }
-    }
-
-    /// Applies an edit to the active tab. Returns false and shows why when it is rejected.
-    fn edit(&mut self, edit: &Edit) -> bool {
-        let Some(tab) = self.tab_mut() else { return false };
-        match tab.doc.apply(edit) {
-            Ok(affected) => {
-                select_after_edit(tab, affected);
-                tab.text_selection = None;
-                true
-            }
-            Err(error) => {
-                self.tell(error.to_string(), true);
-                false
-            }
-        }
-    }
-
-    fn history(&mut self, step: fn(&mut Document) -> bool) {
-        if let Some(tab) = self.tab_mut()
-            && step(&mut tab.doc)
-        {
-            tab.selection.clear();
-            tab.text_selection = None;
-            tab.anchor = None;
-        }
-    }
-
-    /// Drops dragged pages: a move within one tab, a copy into another.
-    fn drop_pages(&mut self, from: u64, pages: &[usize], to: u64, at: usize) {
-        let Some(target) = self.tabs.iter().position(|t| t.id == to) else {
-            return;
-        };
-        self.active = target;
-        if from == to {
-            self.edit(&Edit::Move {
-                pages: pages.to_vec(),
-                to: at,
-            });
-            return;
-        }
-        let Some(source) = self.tabs.iter().find(|t| t.id == from) else {
-            return;
-        };
-        let copied: Vec<PageRef> = pages
-            .iter()
-            .filter_map(|&i| source.doc.pages().get(i).copied())
-            .collect();
-        let count = copied.len();
-        if !self.edit(&Edit::Insert { pages: copied, at }) {
-            return;
-        }
-        let name = self.tabs[target].name.clone();
-        self.tell(
-            format!(
-                "Copied {count} page{} into {name}. Save {name} to keep them.",
-                plural(count)
-            ),
-            false,
-        );
-    }
-
-    fn copy_to_new_tab(&mut self) {
-        let Some(tab) = self.tab() else { return };
-        let pages: Vec<PageRef> = tab
-            .selection
-            .iter()
-            .filter_map(|&i| tab.doc.pages().get(i).copied())
-            .collect();
-        if pages.is_empty() {
-            self.tell("Select the pages to copy first.", true);
-            return;
-        }
-        let name = format!("Untitled {}", self.next_tab);
-        self.add_tab(None, name, Document::unsaved(pages));
-    }
-
-    fn set_zoom(&mut self, zoom: Zoom) {
-        if let Some(tab) = self.tab_mut() {
-            tab.zoom = zoom;
-            tab.scroll_to = Some(tab.current);
-        }
-    }
-
-    fn zoom_by(&mut self, factor: f32) {
-        if let Some(tab) = self.tab_mut() {
-            let base = match tab.zoom {
-                Zoom::FitWidth => tab.shown_scale,
-                Zoom::Scale(s) => s,
-            };
-            tab.zoom = Zoom::Scale((base * factor).clamp(0.1, 8.0));
-        }
-    }
-}
-
-fn select_after_edit(tab: &mut Tab, affected: Vec<usize>) {
-    tab.anchor = affected.first().copied();
-    if let Some(&first) = affected.first() {
-        tab.scroll_to = Some(first);
-    }
-    tab.selection = affected.into_iter().collect();
-    let len = tab.doc.len();
-    tab.current = tab.current.min(len.saturating_sub(1));
 }
 
 pub fn file_name(path: &Path) -> String {
     path.file_name()
         .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
-}
-
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    }
 }
 
 pub fn plural(n: usize) -> &'static str {

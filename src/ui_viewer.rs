@@ -1,6 +1,6 @@
 //! The page viewer: a continuous, zoomable column of pages.
 
-use crate::app::{Action, App, Zoom};
+use crate::app::{Action, App, Pin, Zoom};
 use crate::textures::{Priority, widest_render};
 use crate::theme::{self, Palette};
 use crate::widgets;
@@ -42,23 +42,37 @@ fn layout(app: &App, scale: f32, view_width: f32) -> (Vec<Rect>, egui::Vec2) {
     (rects, vec2(content_width, y - GAP + MARGIN))
 }
 
-fn fit_width_scale(app: &App, view_width: f32) -> f32 {
+/// The scale at which the pages fill the view's width, or, for `whole_page`, at which the
+/// largest page also fits the view's height. It depends on every page, not the current one, so
+/// scrolling past a page of another size never changes the zoom.
+fn fit_scale(app: &App, view: egui::Vec2, whole_page: bool) -> f32 {
     let Some(tab) = app.tab() else { return 1.0 };
-    let widest = tab
-        .doc
-        .pages()
-        .iter()
-        .map(|&page| app.page_size(page).width)
-        .fold(1.0, f32::max);
-    ((view_width - 2.0 * MARGIN) / widest).max(0.05)
+    let (mut widest, mut tallest) = (1.0f32, 1.0f32);
+    for &page in tab.doc.pages() {
+        let size = app.page_size(page);
+        widest = widest.max(size.width);
+        tallest = tallest.max(size.height);
+    }
+    let by_width = (view.x - 2.0 * MARGIN) / widest;
+    let fitted = if whole_page {
+        by_width.min((view.y - 2.0 * MARGIN) / tallest)
+    } else {
+        by_width
+    };
+    // Low enough that the tallest PDF page (14,400 points) fits the smallest window; the floor
+    // only keeps the scale positive when the view is narrower than its margins.
+    fitted.max(0.01)
 }
 
 fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {
-    let view_width = ui.available_width();
+    let view = ui.available_size();
+    let view_width = view.x;
     let Some(tab) = app.tab() else { return };
     let (tab_id, zoom, scroll_to) = (tab.id, tab.zoom, tab.scroll_to);
+    let jumped = scroll_to.filter(|&i| i < tab.doc.len());
     let scale = match zoom {
-        Zoom::FitWidth => fit_width_scale(app, view_width),
+        Zoom::FitWidth => fit_scale(app, view, false),
+        Zoom::FitPage => fit_scale(app, view, true),
         Zoom::Scale(s) => s * POINTS_PER_PDF_POINT,
     };
     let (rects, content) = layout(app, scale, view_width);
@@ -72,11 +86,12 @@ fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {
         let origin = ui.min_rect().min.to_vec2();
         draw_pages(app, ui, &rects, viewport, origin, ppp);
         crate::ui_text::text_layer(app, ui, &rects, origin, viewport, p);
-        current_page(&rects, viewport)
+        current_page(&rects, viewport, content.y)
     });
     if let Some(tab) = app.tab_mut() {
         tab.scroll_to = None;
-        tab.current = output.inner;
+        let now = (output.state.clamped_offset().y, scale, content.y);
+        tab.current = shown_page(&mut tab.pinned, jumped, now, output.inner);
         tab.shown_scale = scale / POINTS_PER_PDF_POINT;
     }
     zoom_with_wheel(app, ui, output.inner_rect);
@@ -128,8 +143,39 @@ fn render_width(size: egui::Vec2, ppp: f32, max_side: usize) -> u32 {
         .min(limit)
 }
 
-/// The page that covers the upper third of the view.
-fn current_page(rects: &[Rect], viewport: Rect) -> usize {
+/// The current page: the one the view was sent to, while the view is still where it was sent
+/// (same offset, scale and content height), else the page that `current_page` finds.
+fn shown_page(pinned: &mut Option<Pin>, jumped: Option<usize>, now: (f32, f32, f32), found: usize) -> usize {
+    let (offset, scale, content_height) = now;
+    if let Some(page) = jumped {
+        *pinned = Some(Pin {
+            page,
+            offset,
+            scale,
+            content_height,
+        });
+    }
+    match *pinned {
+        Some(pin)
+            if (pin.offset - offset).abs() < 1.0
+                && (pin.scale - scale).abs() < 1e-4
+                && (pin.content_height - content_height).abs() < 1.0 =>
+        {
+            pin.page
+        }
+        _ => {
+            *pinned = None;
+            found
+        }
+    }
+}
+
+/// The page that covers the upper third of the view, or the last page when the view is
+/// scrolled to the very end.
+fn current_page(rects: &[Rect], viewport: Rect, content_height: f32) -> usize {
+    if viewport.top() > 0.0 && viewport.bottom() >= content_height - 1.0 {
+        return rects.len().saturating_sub(1);
+    }
     let probe = viewport.top() + viewport.height() / 3.0;
     rects.iter().position(|r| r.bottom() + GAP >= probe).unwrap_or(0)
 }

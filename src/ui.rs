@@ -1,14 +1,11 @@
-//! The window layout, keyboard shortcuts, and the eframe entry point.
+//! The window layout and the eframe entry point.
 
-use crate::app::{Action, App, Zoom, plural};
-use crate::doc::Edit;
+use crate::app::{Action, App, plural};
 use crate::settings::TabsAt;
 use crate::theme::{self, Palette, icon};
 use crate::widgets::{self, Kind};
-use crate::{ui_dialogs, ui_header, ui_tabs, ui_thumbs, ui_viewer};
-use eframe::egui::{
-    self, Align, Frame, Key, KeyboardShortcut, Layout, Margin, Modifiers, RichText, Ui, ViewportCommand,
-};
+use crate::{ui_dialogs, ui_goto, ui_header, ui_keys, ui_recent, ui_settings, ui_tabs, ui_thumbs, ui_viewer};
+use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Ui, ViewportCommand};
 use std::time::Duration;
 
 impl eframe::App for App {
@@ -23,7 +20,7 @@ impl eframe::App for App {
         if !dropped.is_empty() {
             self.actions.push(Action::Open(dropped));
         }
-        shortcuts(self, ctx);
+        ui_keys::shortcuts(self, ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -43,6 +40,8 @@ impl eframe::App for App {
         ui_thumbs::drag_badge(&ctx, &p);
         ui_dialogs::close_dialog(self, &ctx, &p);
         ui_dialogs::quit_wait_dialog(self, &ctx, &p);
+        ui_goto::goto_dialog(self, &ctx, &p);
+        ui_settings::settings_window(self, &ctx, &p);
         ui_dialogs::file_hover_overlay(&ctx, &p);
         self.apply_actions(&ctx);
         self.poll(&ctx);
@@ -51,78 +50,6 @@ impl eframe::App for App {
             None => "Folio".into(),
         };
         ctx.send_viewport_cmd(ViewportCommand::Title(title));
-    }
-}
-
-const fn ctrl(key: Key) -> KeyboardShortcut {
-    KeyboardShortcut::new(Modifiers::COMMAND, key)
-}
-
-const fn ctrl_shift(key: Key) -> KeyboardShortcut {
-    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), key)
-}
-
-fn shortcuts(app: &mut App, ctx: &egui::Context) {
-    if ctx.memory(|m| m.focused().is_some()) && ctx.egui_wants_keyboard_input() {
-        return;
-    }
-    // A dialog is open: no key may change a document behind it.
-    if app.closing.is_some() || app.waiting_to_quit() {
-        return;
-    }
-    let selected = app.tab().map(crate::app::Tab::selected).unwrap_or_default();
-    // Shortcuts with Shift come first, so Ctrl+Shift+S is not taken as Ctrl+S.
-    // The window reports Ctrl+C and Ctrl+Insert as a copy event, not as keys.
-    if ctx.input(|i| i.events.contains(&egui::Event::Copy)) {
-        app.actions.push(Action::CopyText(true));
-    }
-    let bindings: [(KeyboardShortcut, Option<Action>); 19] = [
-        (ctrl_shift(Key::S), Some(Action::SaveAs)),
-        (ctrl_shift(Key::Z), Some(Action::Redo)),
-        (ctrl_shift(Key::Tab), Some(Action::CycleTab(-1))),
-        (
-            ctrl_shift(Key::R),
-            Some(Action::Edit(Edit::Rotate {
-                pages: selected.clone(),
-                turns: -1,
-            })),
-        ),
-        (ctrl(Key::O), Some(Action::OpenDialog)),
-        (ctrl(Key::S), Some(Action::Save)),
-        (ctrl(Key::W), app.tab().map(|t| Action::CloseTab(t.id))),
-        (ctrl(Key::Z), Some(Action::Undo)),
-        (ctrl(Key::Y), Some(Action::Redo)),
-        (ctrl(Key::Tab), Some(Action::CycleTab(1))),
-        (
-            ctrl(Key::R),
-            Some(Action::Edit(Edit::Rotate {
-                pages: selected.clone(),
-                turns: 1,
-            })),
-        ),
-        (ctrl(Key::Plus), Some(Action::ZoomBy(1.25))),
-        (ctrl(Key::Equals), Some(Action::ZoomBy(1.25))),
-        (ctrl(Key::Minus), Some(Action::ZoomBy(0.8))),
-        (ctrl(Key::Num0), Some(Action::SetZoom(Zoom::FitWidth))),
-        (ctrl(Key::N), Some(Action::CopyToNewTab)),
-        (ctrl(Key::A), Some(Action::SelectAllText)),
-        // Escape closes an open menu first; egui's menus need to see the key for that.
-        (
-            KeyboardShortcut::new(Modifiers::NONE, Key::Escape),
-            (!egui::Popup::is_any_open(ctx)).then_some(Action::ClearTextSelection),
-        ),
-        (
-            KeyboardShortcut::new(Modifiers::NONE, Key::Delete),
-            Some(Action::Edit(Edit::Delete { pages: selected })),
-        ),
-    ];
-    // A shortcut with nothing to do leaves its key for the rest of the window.
-    for (shortcut, action) in bindings {
-        if let Some(action) = action
-            && ctx.input_mut(|i| i.consume_shortcut(&shortcut))
-        {
-            app.actions.push(action);
-        }
     }
 }
 
@@ -147,14 +74,13 @@ fn status_bar(app: &mut App, ui: &mut Ui, p: &Palette) {
         )
         .show(ui, |ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if let Some(tab) = app.tab() {
-                    let n = tab.doc.len();
-                    let mut text = format!("Page {} of {n}", (tab.current + 1).min(n));
-                    let s = tab.selection.len();
-                    if s > 0 {
-                        text += &format!("  ·  {s} page{} selected", plural(s));
+                if let Some((page, selected)) = page_text(app) {
+                    // Added first, so it ends up to the right of the page indicator.
+                    if selected > 0 {
+                        let text = format!("·  {selected} page{} selected", plural(selected));
+                        ui.label(RichText::new(text).size(12.0).color(p.text_weak));
                     }
-                    ui.label(RichText::new(text).size(12.0).color(p.text_weak));
+                    ui_goto::page_indicator(app, ui, p, &page);
                 }
                 if app.is_busy() {
                     ui.add(egui::Spinner::new().size(12.0));
@@ -174,41 +100,56 @@ fn status_bar(app: &mut App, ui: &mut Ui, p: &Palette) {
     }
 }
 
+/// "Page N of M" and the number of selected pages, for the active tab.
+fn page_text(app: &App) -> Option<(String, usize)> {
+    let tab = app.tab()?;
+    let n = tab.doc.len();
+    Some((format!("Page {} of {n}", (tab.current + 1).min(n)), tab.selection.len()))
+}
+
 fn welcome(app: &mut App, ui: &mut Ui, p: &Palette) {
     egui::CentralPanel::default()
         .frame(Frame::new().fill(theme::canvas(p)))
         .show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space((ui.available_height() * 0.3).max(24.0));
-                ui.label(
-                    RichText::new(icon::DOCUMENT)
-                        .font(theme::icons(48.0))
-                        .color(p.text_weak),
-                );
-                ui.add_space(12.0);
-                ui.label(
-                    RichText::new("Open a PDF to get started")
-                        .font(theme::bold(20.0))
-                        .color(p.text),
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(
-                        "View PDFs and reorganize their pages: reorder, rotate, delete, and copy pages between files.",
-                    )
-                    .color(p.text_weak),
-                );
-                ui.label(
-                    RichText::new("Each file opens in its own tab. You can also drag PDF files onto this window.")
-                        .color(p.text_weak),
-                );
-                ui.add_space(16.0);
-                if widgets::button(ui, "Open PDF…", Kind::Primary)
-                    .on_hover_text("Ctrl+O")
-                    .clicked()
-                {
-                    app.actions.push(Action::OpenDialog);
-                }
+            // Scrolls when the recent files do not fit, so no button is cut off.
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                ui.vertical_centered(|ui| welcome_content(app, ui, p));
             });
         });
+}
+
+fn welcome_content(app: &mut App, ui: &mut Ui, p: &Palette) {
+    ui.add_space((ui.available_height() * 0.2).max(24.0));
+    ui.label(
+        RichText::new(icon::DOCUMENT)
+            .font(theme::icons(48.0))
+            .color(p.text_weak),
+    );
+    ui.add_space(12.0);
+    ui.label(
+        RichText::new("Open a PDF to get started")
+            .font(theme::bold(20.0))
+            .color(p.text),
+    );
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new("View PDFs and reorganize their pages: reorder, rotate, delete, and copy pages between files.")
+            .color(p.text_weak),
+    );
+    ui.label(
+        RichText::new("Each file opens in its own tab. You can also drag PDF files onto this window.")
+            .color(p.text_weak),
+    );
+    ui.add_space(16.0);
+    if widgets::button(ui, "Open PDF…", Kind::Primary)
+        .on_hover_text("Ctrl+O")
+        .clicked()
+    {
+        app.actions.push(Action::OpenDialog);
+    }
+    ui_recent::start_list(app, ui, p);
+    ui.add_space(24.0);
+    if widgets::button(ui, "Open settings", Kind::Secondary).clicked() {
+        app.actions.push(Action::OpenSettings);
+    }
 }
