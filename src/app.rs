@@ -5,18 +5,21 @@ mod files;
 mod goto;
 mod prefs;
 mod recent;
+mod replies;
 mod tabs;
 mod text;
 
+use crate::api_key;
 use crate::doc::{Document, Edit, PageRef, SourceId};
 use crate::engine::PageSize;
-use crate::settings::{self, Settings};
+use crate::settings::{self, Settings, TabsAt};
 use crate::text::{PageText, TextSelection};
 use crate::textures::Textures;
 use crate::theme;
-use crate::worker::{Command, Reply, Worker};
+use crate::worker::{Command, Worker};
 use eframe::egui;
 pub use goto::GoTo;
+pub use prefs::{KeyState, SettingsWindow};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -95,7 +98,11 @@ pub enum Action {
     OpenRecent(PathBuf),
     SetZoom(Zoom),
     ZoomBy(f32),
-    ToggleTabsAt,
+    SetTabsAt(TabsAt),
+    OpenSettings,
+    CloseSettings,
+    SaveApiKey,
+    RemoveApiKey,
     /// Copy the selected text; `true` joins lines that wrapped inside a paragraph.
     CopyText(bool),
     SelectAllText,
@@ -142,6 +149,9 @@ pub struct App {
     pub(crate) settings: Settings,
     /// Where settings are saved; `None` keeps them for this run only.
     settings_path: Option<PathBuf>,
+    /// Where the encrypted API key is kept; `None` keeps no key.
+    key_path: Option<PathBuf>,
+    pub(crate) settings_window: prefs::SettingsWindow,
     /// Page text by source page; `None` while the worker reads it.
     texts: HashMap<(SourceId, u32), Option<Arc<PageText>>>,
     /// A copy waiting for page text: the tab, and whether to join wrapped lines.
@@ -159,15 +169,26 @@ const LETTER: PageSize = PageSize {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> Result<Self, String> {
-        Self::with_settings(cc, files, settings::default_path())
+        Self::with_paths(cc, files, settings::default_path(), api_key::default_path())
     }
 
     /// Like `new`, with settings read from and saved to `settings_path` instead of the user's
-    /// own file.
+    /// own file, and no place to keep the API key.
     pub fn with_settings(
         cc: &eframe::CreationContext<'_>,
         files: Vec<PathBuf>,
         settings_path: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        Self::with_paths(cc, files, settings_path, None)
+    }
+
+    /// Like `with_settings`, with the API key kept in `key_path`. With `None` for a path, that
+    /// part is kept for this run only (settings) or cannot be saved (the key).
+    pub fn with_paths(
+        cc: &eframe::CreationContext<'_>,
+        files: Vec<PathBuf>,
+        settings_path: Option<PathBuf>,
+        key_path: Option<PathBuf>,
     ) -> Result<Self, String> {
         theme::setup(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
@@ -193,6 +214,8 @@ impl App {
             recent: recent::Recent::default(),
             settings: settings_path.as_deref().map(Settings::load).unwrap_or_default(),
             settings_path,
+            key_path,
+            settings_window: prefs::SettingsWindow::default(),
             texts: HashMap::new(),
             pending_copy: None,
             last_press: None,
@@ -237,62 +260,6 @@ impl App {
         });
     }
 
-    // ------------------------------------------------------------ worker replies
-
-    pub(crate) fn poll(&mut self, ctx: &egui::Context) {
-        self.poll_recent();
-        let replies: Vec<Reply> = self.worker.replies().collect();
-        for reply in replies {
-            match reply {
-                Reply::Opened { path, result } => self.opened(path, result),
-                Reply::Saved { tab, path, result } => self.saved(ctx, tab, path, result),
-                Reply::Text { source, index, result } => self.text_read(ctx, source, index, result),
-                Reply::Blank { tab, at, result } => self.blank_ready(tab, at, result),
-            }
-        }
-        let wanted = self.textures.take_wanted();
-        let max_side = ctx.input(|i| i.max_texture_side);
-        for (key, result) in self.worker.exchange(wanted) {
-            // The GPU painter ends the app on a texture over its limit, so refuse it here.
-            let result = result.and_then(|image| {
-                if image.width().max(image.height()) > max_side {
-                    Err("The page is too thin or too wide to draw.".to_string())
-                } else {
-                    Ok(image)
-                }
-            });
-            match result {
-                Ok(image) => self.textures.insert(ctx, key, image),
-                Err(error) => {
-                    self.textures.mark_failed(key);
-                    // A render can fail because its tab was just closed; that is not an error.
-                    if self.sizes.contains_key(&key.page.source) {
-                        self.tell(format!("A page could not be shown. {error}"), true);
-                    }
-                }
-            }
-        }
-    }
-
-    fn opened(&mut self, path: PathBuf, result: Result<crate::engine::Opened, String>) {
-        self.opening.retain(|p| p != &path);
-        match result {
-            Ok(opened) => {
-                let pages = (0..opened.sizes.len() as u32)
-                    .map(|i| PageRef::new(opened.id, i))
-                    .collect();
-                self.sizes.insert(opened.id, opened.sizes);
-                let name = file_name(&path);
-                self.remember_recent(&path);
-                self.add_tab(Some(path), name, Document::from_file(pages));
-            }
-            Err(error) => {
-                self.note_open_failed(&path);
-                self.tell(format!("Could not open {}. {error}", file_name(&path)), true);
-            }
-        }
-    }
-
     // ------------------------------------------------------------ actions
 
     pub(crate) fn apply_actions(&mut self, ctx: &egui::Context) {
@@ -322,7 +289,11 @@ impl App {
             Action::OpenRecent(path) => self.open_recent(path),
             Action::SetZoom(zoom) => self.set_zoom(zoom),
             Action::ZoomBy(factor) => self.zoom_by(factor),
-            Action::ToggleTabsAt => self.toggle_tabs_at(),
+            Action::SetTabsAt(tabs_at) => self.set_tabs_at(tabs_at),
+            Action::OpenSettings => self.open_settings(),
+            Action::CloseSettings => self.close_settings(),
+            Action::SaveApiKey => self.save_api_key(),
+            Action::RemoveApiKey => self.remove_api_key(),
             Action::CopyText(reflow) => self.copy_selection(ctx, reflow),
             Action::SelectAllText => self.select_all_text(),
             Action::ClearTextSelection => {

@@ -29,8 +29,8 @@ pub mod icon {
     pub const CLOSE: &str = "\u{E711}";
     pub const ADD: &str = "\u{E710}";
     pub const DOCUMENT: &str = "\u{E8A5}";
-    /// "Dock right": tabs in a panel on the right.
-    pub const TABS_RIGHT: &str = "\u{E90D}";
+    /// A gear.
+    pub const SETTINGS: &str = "\u{E713}";
 }
 
 #[derive(Clone, Copy)]

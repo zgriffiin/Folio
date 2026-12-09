@@ -75,13 +75,9 @@ fn edit_tools(tab: &Tab) -> Vec<Item> {
     ]
 }
 
-/// Zoom, and where the tabs are shown.
-fn view_tools(tab: &Tab, tabs_at: TabsAt) -> Vec<Item> {
+/// Zoom, and the settings.
+fn view_tools(tab: &Tab) -> Vec<Item> {
     let scale = tab.zoom.scale(tab.shown_scale);
-    let toggle = match tabs_at {
-        TabsAt::Top => "Show tabs on the right",
-        TabsAt::Right => "Show tabs on top",
-    };
     vec![
         tool(icon::ZOOM_OUT, "Zoom out (Ctrl+Minus)", true, Action::ZoomBy(0.8)),
         Item::Text(format!("{:.0}%", scale * 100.0)),
@@ -99,7 +95,7 @@ fn view_tools(tab: &Tab, tabs_at: TabsAt) -> Vec<Item> {
             Action::SetZoom(Zoom::FitPage),
         ),
         Item::Separator,
-        tool(icon::TABS_RIGHT, toggle, true, Action::ToggleTabsAt),
+        tool(icon::SETTINGS, "Open settings", true, Action::OpenSettings),
     ]
 }
 
@@ -148,7 +144,7 @@ fn blank_page_menu(ui: &mut Ui, enabled: bool, actions: &mut Vec<Action>) {
 pub fn header(app: &mut App, ui: &mut Ui, p: &Palette) {
     let Some(tab) = app.tab() else { return };
     let tabs_at = app.settings.tabs_at;
-    let (edit, view) = (edit_tools(tab), view_tools(tab, tabs_at));
+    let (edit, view) = (edit_tools(tab), view_tools(tab));
     let mut actions = Vec::new();
     egui::Panel::top("header")
         .frame(

@@ -14,6 +14,7 @@ A fast, simple PDF viewer and page editor for Windows.
 - **Insert a blank page** before (Ctrl+Shift+B) or after (Ctrl+B) the selected page, with the same size as that page. Undo removes it.
 - **Copy pages between PDFs:** drag thumbnails onto another tab. Drop on the tab to add them at the end, or hold them over the tab until it opens and drop them at an exact position.
 - **Undo and redo** (Ctrl+Z, Ctrl+Y) for every page change.
+- **Settings** (the gear in the toolbar): put the tabs on top or on the right, and keep your Claude API key for the AI assistant that comes later. Paste the key once; Settings then shows only its last four characters, with a Remove button. The key is encrypted with Windows DPAPI for your user account and stored in `%LOCALAPPDATA%\Folio\api-key.bin`, never in the settings file. Folio does not use it yet.
 - **Safe saving:** Ctrl+S saves, Ctrl+Shift+S saves as. Files are written to a temporary file first, so a failed save never damages the original. Folio asks before it closes a document with unsaved changes.
 
 ## Build

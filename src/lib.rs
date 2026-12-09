@@ -1,8 +1,11 @@
 //! Folio: a fast, simple PDF viewer and page editor for Windows.
 
+pub mod api_key;
 pub mod app;
 pub mod doc;
 pub mod engine;
+mod fsutil;
+mod protect;
 pub mod settings;
 pub mod text;
 mod textures;
@@ -13,6 +16,7 @@ mod ui_goto;
 mod ui_header;
 mod ui_keys;
 mod ui_recent;
+mod ui_settings;
 mod ui_tabs;
 mod ui_text;
 mod ui_thumbs;

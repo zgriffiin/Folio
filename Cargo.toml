@@ -14,7 +14,7 @@ egui = { version = "0.37", default-features = false }
 # pdfium-render's newest feature when it has none for that build yet (scripts/check-deps.ps1).
 pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdfium_8179", "thread_safe"] }
 rfd = { version = "0.18", default-features = false }
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem"] }
 
 [build-dependencies]
 # Puts the icon and version information into folio.exe (build.rs).
