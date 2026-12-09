@@ -81,7 +81,9 @@ fn same_row(prev: &Line, line: &Line) -> bool {
         turn::upright_rect(line.rect, line.turns),
     );
     let shares_height = a.top() < b.bottom() && b.top() < a.bottom();
-    shares_height && (b.left() - a.right()).abs() <= 0.5 * a.height().min(b.height())
+    // It goes on after `prev` in the direction the text runs, not below or above it.
+    let goes_on = b.center().x > a.right() && b.left() - a.right() <= 0.5 * a.height().min(b.height());
+    shares_height && goes_on
 }
 
 /// The folded characters of `chars` (each a character, whether PDFium marked it as a hyphen
@@ -271,22 +273,46 @@ mod tests {
 
     #[test]
     fn a_line_that_goes_on_in_the_same_row_is_not_apart() {
-        // A subscript set so low that it is a line of its own, and the letter after it too.
-        let boxed = |ch, left: f32, top: f32, size: f32| TextChar {
+        /// A character, the left and top of its box, and its font size.
+        type Boxed = (char, f32, f32, f32);
+        let boxed = |&(ch, left, top, size): &Boxed| TextChar {
             ch,
             rect: Rect::from_min_size(pos2(left, top), vec2(0.5 * size, 1.2 * size)),
             hyphen: false,
         };
-        let mut chars = page(&[(50.0, 80.0, 10.0, "Water is the same as")]).chars;
-        chars.extend(line_break());
-        chars.extend([
-            boxed('H', 50.0, 100.0, 10.0),
-            boxed('2', 55.0, 108.0, 7.0),
-            boxed('O', 58.5, 100.0, 10.0),
-        ]);
-        let text = PageText::new(chars, PAGE);
-        assert_eq!(text.lines.len(), 4, "a line, then a line for each of H, 2 and O");
-        assert_eq!(find_matches(&text, &Query::new("H2O")).len(), 1);
+        // (name, characters, each a line of its own after the first line, phrase, matches)
+        let cases: [(&str, &[Boxed], &str, usize); 3] = [
+            (
+                "a subscript set so low that it is a line of its own",
+                &[
+                    ('H', 50.0, 100.0, 10.0),
+                    ('2', 55.0, 108.0, 7.0),
+                    ('O', 58.5, 100.0, 10.0),
+                ],
+                "H2O",
+                1,
+            ),
+            (
+                "a letter below another is apart",
+                &[('A', 50.0, 100.0, 10.0), ('B', 50.0, 107.0, 10.0)],
+                "A B",
+                1,
+            ),
+            (
+                "a letter below another is not joined",
+                &[('A', 50.0, 100.0, 10.0), ('B', 50.0, 107.0, 10.0)],
+                "AB",
+                0,
+            ),
+        ];
+        for (name, row, phrase, expected) in cases {
+            let mut chars = page(&[(50.0, 80.0, 10.0, "Water is the same as")]).chars;
+            chars.extend(line_break());
+            chars.extend(row.iter().map(boxed));
+            let text = PageText::new(chars, PAGE);
+            assert_eq!(text.lines.len(), 1 + row.len(), "{name}: a line for each");
+            assert_eq!(find_matches(&text, &Query::new(phrase)).len(), expected, "{name}");
+        }
     }
 
     #[test]
