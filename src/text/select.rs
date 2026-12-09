@@ -1,7 +1,7 @@
 //! Finding text under the pointer, and the selection: a range between two caret positions
 //! that may span pages.
 
-use super::PageText;
+use super::{PageText, turn};
 use eframe::egui::{Pos2, Rect, pos2};
 use std::ops::Range;
 
@@ -100,14 +100,20 @@ impl PageText {
         self.lines[line].chars.clone().filter(|&i| self.chars[i].has_box())
     }
 
+    /// How far along line `line` the point `p` is, in the direction its text runs.
+    fn along(&self, line: usize, p: Pos2) -> f32 {
+        turn::upright(p, self.lines[line].turns).x
+    }
+
     /// The caret position nearest to `p`.
     pub fn caret_at(&self, p: Pos2) -> usize {
         let Some(line) = self.nearest_line(p) else {
             return 0;
         };
+        let at = self.along(line, p);
         let mut end = self.lines[line].chars.start;
         for i in self.boxed(line) {
-            if self.chars[i].rect.center().x > p.x {
+            if self.along(line, self.chars[i].rect.center()) > at {
                 return i;
             }
             end = i + 1;
@@ -118,8 +124,9 @@ impl PageText {
     /// The character under or nearest to `p`, on the nearest line.
     pub fn char_at(&self, p: Pos2) -> Option<usize> {
         let line = self.nearest_line(p)?;
+        let at = self.along(line, p);
         self.boxed(line).min_by(|&a, &b| {
-            let d = |i: usize| (self.chars[i].rect.center().x - p.x).abs();
+            let d = |i: usize| (self.along(line, self.chars[i].rect.center()) - at).abs();
             d(a).total_cmp(&d(b))
         })
     }
@@ -198,11 +205,15 @@ impl PageText {
             let mut selected = self.boxed(n).filter(|i| range.contains(i)).peekable();
             let Some(&first) = selected.peek() else { continue };
             let last = selected.last().unwrap_or(first);
-            let (left, right) = (self.chars[first].rect.left(), self.chars[last].rect.right());
-            bands.push(Rect::from_min_max(
-                pos2(left, line.rect.top()),
-                pos2(right, line.rect.bottom()),
-            ));
+            // Measured with the line's text upright, then turned back.
+            let upright = |r: Rect| turn::upright_rect(r, line.turns);
+            let (left, right) = (
+                upright(self.chars[first].rect).left(),
+                upright(self.chars[last].rect).right(),
+            );
+            let span = upright(line.rect);
+            let band = Rect::from_min_max(pos2(left, span.top()), pos2(right, span.bottom()));
+            bands.push(turn::upright_rect(band, (4 - line.turns) % 4));
         }
         bands
     }
@@ -210,7 +221,7 @@ impl PageText {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::page;
+    use super::super::tests::{PAGE, line_break, page, sideways};
     use super::*;
 
     fn text_of(text: &PageText, range: Range<usize>) -> String {
@@ -273,6 +284,25 @@ mod tests {
         assert_eq!(s.on_page(0, 50), Some(4..50));
         assert_eq!(s.on_page(1, 50), Some(0..15));
         assert_eq!(s.on_page(2, 50), None);
+    }
+
+    #[test]
+    fn selects_along_sideways_text() {
+        // A line, a line break, then a stamp from character 16 that runs up the left margin.
+        let mut chars = page(&[(72.0, 100.0, 10.0, "Body text line")]).chars;
+        chars.extend(line_break());
+        chars.extend(sideways(21.0, 500.0, 3, "arXiv"));
+        let text = PageText::new(chars, PAGE);
+        // Character 16 + 2 spans y 485..490.
+        let cases = [
+            ("the lower half of a character", pos2(30.0, 489.0), 18),
+            ("the upper half of a character", pos2(24.0, 486.0), 19),
+        ];
+        for (name, p, caret) in cases {
+            assert_eq!(text.caret_at(p), caret, "{name}");
+        }
+        let bands = text.bands(&(17..19));
+        assert_eq!(bands, vec![Rect::from_min_max(pos2(21.0, 485.0), pos2(32.0, 495.0))]);
     }
 
     #[test]

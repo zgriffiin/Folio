@@ -22,8 +22,21 @@ struct Piece {
     hyphen: bool,
 }
 
+/// The selected text. A copy across pages leaves out running headers, footers and page
+/// numbers.
 pub fn copy_text(slices: &[PageSlice], reflow: bool) -> String {
-    let pieces: Vec<Piece> = slices.iter().enumerate().flat_map(|(n, s)| pieces(n, s)).collect();
+    let running = if slices.len() > 1 {
+        let pages: Vec<&PageText> = slices.iter().map(|s| s.text).collect();
+        super::running::running_lines(&pages)
+    } else {
+        vec![Vec::new(); slices.len()]
+    };
+    let pieces: Vec<Piece> = slices
+        .iter()
+        .zip(&running)
+        .enumerate()
+        .flat_map(|(n, (s, skip))| pieces(n, s, skip))
+        .collect();
     let mut out = String::new();
     for (i, piece) in pieces.iter().enumerate() {
         if i > 0 {
@@ -34,13 +47,16 @@ pub fn copy_text(slices: &[PageSlice], reflow: bool) -> String {
     out.trim_end().to_string()
 }
 
-fn pieces(page: usize, slice: &PageSlice) -> Vec<Piece> {
+/// The selected parts of the lines of one page, but for the lines in `skip`.
+fn pieces(page: usize, slice: &PageSlice, skip: &[usize]) -> Vec<Piece> {
     let chars = &slice.text.chars;
     slice
         .text
         .lines
         .iter()
-        .filter_map(|line| {
+        .enumerate()
+        .filter(|(n, _)| !skip.contains(n))
+        .filter_map(|(_, line)| {
             let from = line.chars.start.max(slice.range.start);
             let to = line.chars.end.min(slice.range.end);
             let selected: Vec<&TextChar> = chars.get(from..to)?.iter().filter(|c| !super::is_break(c.ch)).collect();
@@ -104,7 +120,7 @@ fn join(out: &mut String, prev: &Piece, next: &Piece, reflow: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::page;
+    use super::super::tests::{PAGE, line_break, page};
     use super::*;
 
     fn copy(text: &PageText, reflow: bool) -> String {
@@ -155,6 +171,138 @@ mod tests {
         ];
         assert_eq!(copy_text(&slices, true), "sentence that continues here.");
         assert_eq!(copy_text(&slices, false), "sentence that\ncontinues here.");
+    }
+
+    type Lines = Vec<(f32, f32, f32, &'static str)>;
+
+    #[test]
+    fn leaves_out_running_headers_and_page_numbers_across_pages() {
+        let body = |text| (72.0, 100.0, 10.0, text);
+        let header = |x, text| (x, 40.0, 9.0, text);
+        let footer = |text| (300.0, 750.0, 9.0, text);
+        let numbered = |a, b| (vec![body("the results"), footer(a)], vec![body("show it."), footer(b)]);
+        let (dashes, words, roman) = (
+            numbered("- 12 -", "- 13 -"),
+            numbered("Page 12", "Page 13"),
+            numbered("xii", "xiii"),
+        );
+        let cases: Vec<(&str, Lines, Lines, &str)> = vec![
+            (
+                "a repeated header and page numbers",
+                vec![
+                    header(72.0, "Journal of Examples"),
+                    body("We ran it for a week and the results"),
+                    footer("12"),
+                ],
+                vec![
+                    header(72.0, "Journal of Examples"),
+                    body("show that it works."),
+                    footer("13"),
+                ],
+                "We ran it for a week and the results show that it works.",
+            ),
+            (
+                "headers with the page number on alternate sides",
+                vec![header(72.0, "12 Chapter 3 Methods"), body("the results")],
+                vec![header(400.0, "Chapter 3 Methods 13"), body("show it.")],
+                "the results show it.",
+            ),
+            (
+                "page numbers between dashes",
+                dashes.0,
+                dashes.1,
+                "the results show it.",
+            ),
+            ("page numbers after a word", words.0, words.1, "the results show it."),
+            (
+                "page numbers in roman numerals",
+                roman.0,
+                roman.1,
+                "the results show it.",
+            ),
+            (
+                "different headings at the same place stay",
+                vec![header(72.0, "Results"), body("the end of it.")],
+                vec![header(72.0, "Discussion"), body("Next part of the text.")],
+                "Results\nthe end of it.\nDiscussion\nNext part of the text.",
+            ),
+            (
+                "a number in the body stays",
+                vec![body("The answer is"), (72.0, 300.0, 10.0, "42")],
+                vec![body("right.")],
+                "The answer is 42 right.",
+            ),
+        ];
+        for (name, one, two, expected) in cases {
+            let (one, two) = (page(&one), page(&two));
+            let slices = [
+                PageSlice {
+                    text: &one,
+                    range: 0..one.chars.len(),
+                },
+                PageSlice {
+                    text: &two,
+                    range: 0..two.chars.len(),
+                },
+            ];
+            assert_eq!(copy_text(&slices, true), expected, "{name}");
+        }
+        // A copy within one page keeps them.
+        let one = page(&[header(72.0, "Journal of Examples"), body("Text."), footer("12")]);
+        assert_eq!(copy(&one, false), "Journal of Examples\nText.\n12");
+    }
+
+    #[test]
+    fn ignores_line_breaks_where_the_line_goes_on() {
+        // Each case lists its lines, the characters PDFium puts a line break after, and the
+        // text it copies with line breaks kept.
+        let line = |x, text| (x, 100.0, 10.0, text);
+        let cases: Vec<(&str, Lines, Vec<usize>, &str)> = vec![
+            (
+                "a switch to an emoji font and back",
+                vec![line(50.0, "a😀b x")],
+                vec![0, 1],
+                "a😀b x",
+            ),
+            (
+                "a switch to a math font after a space",
+                vec![line(50.0, "b 𝐀x")],
+                vec![1, 2],
+                "b 𝐀x",
+            ),
+            (
+                "a break in place of a space",
+                vec![line(50.0, "ab"), line(63.0, "cd")],
+                vec![],
+                "ab cd",
+            ),
+            (
+                "text far to the right stays apart",
+                vec![line(50.0, "ab"), line(150.0, "cd")],
+                vec![],
+                "ab\ncd",
+            ),
+            (
+                "text to the left stays apart",
+                vec![line(150.0, "ab"), line(50.0, "cd")],
+                vec![],
+                "ab\ncd",
+            ),
+            (
+                "the next line stays apart",
+                vec![line(50.0, "ab"), (50.0, 112.0, 10.0, "cd")],
+                vec![],
+                "ab\ncd",
+            ),
+        ];
+        for (name, lines, after, expected) in cases {
+            let mut chars = page(&lines).chars;
+            for &i in after.iter().rev() {
+                chars.splice(i + 1..i + 1, line_break());
+            }
+            let text = PageText::new(chars, PAGE);
+            assert_eq!(copy(&text, false), expected, "{name}");
+        }
     }
 
     #[test]

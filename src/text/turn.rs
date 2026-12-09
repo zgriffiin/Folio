@@ -31,6 +31,22 @@ pub fn unturn_rect(r: Rect, size: Vec2, turns: u8) -> Rect {
     Rect::from_two_pos(unturn(r.min, size, turns), unturn(r.max, size, turns))
 }
 
+/// Turns `p` back `turns` clockwise quarter turns around the origin, so text that runs at
+/// `turns` reads left to right. Only positions relative to each other are meaningful.
+pub fn upright(p: Pos2, turns: u8) -> Pos2 {
+    match turns % 4 {
+        1 => pos2(p.y, -p.x),
+        2 => pos2(-p.x, -p.y),
+        3 => pos2(-p.y, p.x),
+        _ => p,
+    }
+}
+
+/// [`upright`] for a box. `upright_rect(r, (4 - turns) % 4)` turns it back.
+pub fn upright_rect(r: Rect, turns: u8) -> Rect {
+    Rect::from_two_pos(upright(r.min, turns), upright(r.max, turns))
+}
+
 /// How many clockwise quarter turns the text of a page is turned by: the direction most
 /// neighboring characters follow each other in.
 pub fn text_turns(chars: &[TextChar]) -> u8 {

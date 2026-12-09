@@ -4,11 +4,12 @@
 mod common;
 
 use common::*;
-use egui::{CursorIcon, Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, vec2};
+use egui::{CursorIcon, Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use folio::app::App;
 use folio::engine::PageSize;
+use folio::text::{PageSlice, PageText, TextChar, copy_text};
 use std::time::{Duration, Instant};
 
 /// Two pages: a paragraph that wraps, a second paragraph, and a line on page 2.
@@ -193,4 +194,74 @@ fn copied_text_goes_to_the_windows_clipboard() {
         tree.contains("egui-winit feature \"clipboard\""),
         "the app must be built with eframe's `clipboard` feature:\n{tree}"
     );
+}
+
+/// A page of about 20,000 characters that runs every step of reading text: three columns of
+/// lines with a font switch every 20 characters, a table of numbers, a stamp in the margin,
+/// a running header and a page number. The page is turned `turns` quarter turns.
+fn large_page(turns: u8) -> PageText {
+    let size = vec2(612.0, 792.0);
+    let mut chars = Vec::new();
+    let mut put = |x: f32, top: f32, text: &str, step: Vec2, rect: Vec2| {
+        let mut at = egui::pos2(x, top);
+        for (i, ch) in text.chars().enumerate() {
+            let r = egui::Rect::from_min_size(at, rect);
+            chars.push(TextChar {
+                ch,
+                rect: folio::text::turn::turn_rect(r, size, turns),
+                hyphen: false,
+            });
+            at += step;
+            if i % 20 == 19 || i + 1 == text.chars().count() {
+                chars.extend(['\r', '\n'].map(|ch| TextChar {
+                    ch,
+                    rect: egui::Rect::NOTHING,
+                    hyphen: false,
+                }));
+            }
+        }
+    };
+    let (across, glyph) = (vec2(3.0, 0.0), vec2(3.0, 6.0));
+    put(20.0, 20.0, "Journal of Large Examples", across, glyph);
+    let line = "word ".repeat(13) + "end.";
+    for x in [20.0, 215.0, 410.0] {
+        for row in 0..100 {
+            put(x, 50.0 + 6.5 * row as f32, &line, across, glyph);
+        }
+    }
+    for x in [20.0, 120.0, 220.0, 320.0, 420.0] {
+        for row in 0..20 {
+            put(x, 720.0 + 2.5 * row as f32, "1234.5", across, vec2(3.0, 2.0));
+        }
+    }
+    put(
+        5.0,
+        500.0,
+        "arXiv:2401.00001v1 [cs.CL] 1 Jan 2024",
+        vec2(0.0, -3.0),
+        vec2(6.0, 3.0),
+    );
+    put(300.0, 775.0, "12", across, glyph);
+    PageText::new(chars, folio::text::turn::turned_size(size, turns))
+}
+
+/// Reading and copying a large page stays fast; the bound is generous so the test is not
+/// flaky on a slow machine.
+#[test]
+fn reads_and_copies_large_pages_quickly() {
+    let started = Instant::now();
+    let pages: Vec<PageText> = [0, 1, 0].into_iter().map(large_page).collect();
+    let slices: Vec<PageSlice> = pages
+        .iter()
+        .map(|text| PageSlice {
+            text,
+            range: 0..text.chars.len(),
+        })
+        .collect();
+    let copied = copy_text(&slices, true);
+    let elapsed = started.elapsed();
+    println!("read and copied 3 large pages in {elapsed:?}");
+    assert!(pages.iter().all(|p| p.chars.len() > 20_000), "each page is large");
+    assert!(copied.len() > 60_000, "the copy has the pages' text");
+    assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
 }
