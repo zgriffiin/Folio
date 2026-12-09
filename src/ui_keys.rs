@@ -1,6 +1,6 @@
 //! Keyboard shortcuts.
 
-use crate::app::{Action, App, Zoom};
+use crate::app::{Act, Action, App, Zoom};
 use crate::doc::Edit;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 
@@ -16,6 +16,11 @@ const fn ctrl_shift(key: Key) -> KeyboardShortcut {
 
 pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
     if ctx.memory(|m| m.focused().is_some()) && ctx.egui_wants_keyboard_input() {
+        // An empty message box has nothing to undo, so undo and redo go to the document,
+        // which the assistant may just have changed.
+        if crate::ui_assistant::input_idle(app, ctx) && !app.dialog_open() {
+            consume(app, ctx, undo_redo());
+        }
         return;
     }
     // A dialog is open: no key may change a document behind it.
@@ -31,7 +36,12 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
     let bindings = with_shift(&selected)
         .into_iter()
         .chain(without_shift(app, ctx, selected));
-    // A shortcut with nothing to do leaves its key for the rest of the window.
+    consume(app, ctx, bindings);
+}
+
+/// Turns the shortcuts that were pressed into actions. A shortcut with nothing to do leaves its
+/// key for the rest of the window.
+fn consume(app: &mut App, ctx: &egui::Context, bindings: impl IntoIterator<Item = Binding>) {
     for (shortcut, action) in bindings {
         if let Some(action) = action
             && ctx.input_mut(|i| i.consume_shortcut(&shortcut))
@@ -41,8 +51,17 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-fn with_shift(selected: &[usize]) -> [Binding; 5] {
+fn undo_redo() -> [Binding; 3] {
     [
+        (ctrl_shift(Key::Z), Some(Action::Redo)),
+        (ctrl(Key::Z), Some(Action::Undo)),
+        (ctrl(Key::Y), Some(Action::Redo)),
+    ]
+}
+
+fn with_shift(selected: &[usize]) -> [Binding; 6] {
+    [
+        (ctrl_shift(Key::A), Some(Action::Assistant(Act::Toggle))),
         (ctrl_shift(Key::S), Some(Action::SaveAs)),
         (ctrl_shift(Key::Z), Some(Action::Redo)),
         (ctrl_shift(Key::Tab), Some(Action::CycleTab(-1))),

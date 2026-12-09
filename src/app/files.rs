@@ -122,6 +122,8 @@ impl App {
             return;
         };
         self.tabs.remove(index);
+        // Dropping the conversation stops its request and its thread.
+        self.assistant.chats.remove(&id);
         if self.active > index || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }

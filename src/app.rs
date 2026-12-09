@@ -1,5 +1,7 @@
 //! App state and the actions the UI asks for. Drawing lives in the `ui_*` modules.
 
+mod assistant;
+mod assistant_tools;
 mod blank;
 mod files;
 mod goto;
@@ -21,6 +23,7 @@ use crate::text::{TextSelection, Waiting};
 use crate::textures::Textures;
 use crate::theme;
 use crate::worker::{Command, Worker};
+pub use assistant::{Act, Assistant, Chat, Entry, Offer, Work};
 use eframe::egui;
 pub use goto::GoTo;
 pub use prefs::{KeyState, SettingsWindow};
@@ -134,6 +137,8 @@ pub enum Action {
     CloseSearch,
     /// Go to the next (`true`) or the previous match.
     SearchGo(bool),
+    /// A control of the assistant panel.
+    Assistant(Act),
 }
 
 pub enum Closing {
@@ -193,6 +198,7 @@ pub struct App {
     pub(crate) last_press: Option<(f64, egui::Pos2, u8)>,
     /// True while the pointer drags out a text selection.
     pub(crate) selecting_text: bool,
+    pub(crate) assistant: Assistant,
 }
 
 const LETTER: PageSize = PageSize {
@@ -256,6 +262,7 @@ impl App {
             pending_copy: None,
             last_press: None,
             selecting_text: false,
+            assistant: Assistant::default(),
         };
         app.open(files);
         Ok(app)
@@ -339,6 +346,7 @@ impl App {
             Action::OpenSearch => self.open_search(),
             Action::CloseSearch => self.close_search(),
             Action::SearchGo(forward) => self.search_go(forward),
+            Action::Assistant(act) => self.assistant_act(ctx, act),
             Action::ClearTextSelection => {
                 if let Some(tab) = self.tab_mut() {
                     tab.text_selection = None;

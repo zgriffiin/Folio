@@ -1,7 +1,7 @@
 //! Tab handling: adding and switching tabs, applying edits to the active tab, and zoom.
 
 use super::{App, Tab, Zoom, plural};
-use crate::doc::{Document, Edit, PageRef};
+use crate::doc::{Document, Edit, EditError, PageRef};
 use crate::text::Waiting;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -52,12 +52,8 @@ impl App {
         let Some(tab) = self.tabs.get_mut(index) else {
             return false;
         };
-        match tab.doc.apply(edit) {
-            Ok(affected) => {
-                select_after_edit(tab, affected);
-                tab.text_selection = None;
-                true
-            }
+        match apply_edit(tab, edit) {
+            Ok(()) => true,
             Err(error) => {
                 self.tell(error.to_string(), true);
                 false
@@ -137,6 +133,14 @@ impl App {
             tab.zoom = Zoom::Scale((base * factor).clamp(0.1, 8.0));
         }
     }
+}
+
+/// Applies an edit to a tab's document as one undo step, and selects the pages it affected.
+pub(super) fn apply_edit(tab: &mut Tab, edit: &Edit) -> Result<(), EditError> {
+    let affected = tab.doc.apply(edit)?;
+    select_after_edit(tab, affected);
+    tab.text_selection = None;
+    Ok(())
 }
 
 fn select_after_edit(tab: &mut Tab, affected: Vec<usize>) {

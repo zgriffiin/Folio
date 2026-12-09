@@ -65,6 +65,7 @@ impl App {
                 .into_iter()
                 .flat_map(|s| s.reading_keys()),
         );
+        keep.extend(self.assistant_reading());
         keep
     }
 
