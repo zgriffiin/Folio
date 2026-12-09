@@ -2,7 +2,7 @@
 
 use crate::app::{Action, App, file_name};
 use crate::theme::{self, Palette, icon};
-use eframe::egui::{self, Align2, CornerRadius, Role, Sense, Ui, WidgetInfo, vec2};
+use eframe::egui::{self, Align2, CornerRadius, RichText, Role, Sense, Ui, WidgetInfo, vec2};
 use std::path::{Path, PathBuf};
 
 /// Width of the menu button; it sits right of the open button, which is as tall as a tab.
@@ -37,6 +37,7 @@ pub fn menu_button(app: &mut App, ui: &mut Ui, p: &Palette, height: f32) {
 }
 
 fn menu_items(app: &App, ui: &mut Ui) -> Option<PathBuf> {
+    ui.label(RichText::new("Recent files").size(12.0).weak());
     if app.settings.recent.is_empty() {
         ui.add_enabled(false, egui::Button::new("No recent files"));
         return None;

@@ -79,3 +79,43 @@ fn fit_page_shows_a_whole_page_where_fit_width_does_not() {
         h.get_by_label("Viewer page 1").rect().height() >= by_width.height() - 1.0
     });
 }
+
+/// After "go to" the last page, the indicator must show it, even when the view cannot scroll far
+/// enough to put that page at the top: a short document that scrolls a little, and one that fits.
+#[test]
+fn going_to_the_last_page_shows_it_as_the_current_page() {
+    for (name, count) in [("scrolls", 3), ("fits", 2)] {
+        let widths = vec![612.0; count];
+        let mut harness = start(make_pdfs(&format!("last-{name}"), &[("l.pdf", &widths)]));
+        wait_for(&mut harness, "l.pdf");
+        wait_for(&mut harness, "Viewer page 1");
+        wait_for(&mut harness, &format!("Page 1 of {count}"));
+
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::G);
+        wait_for(&mut harness, "Page number");
+        type_page_number(&mut harness, &count.to_string());
+        harness.key_press(Key::Enter);
+        wait_for(&mut harness, &format!("Page {count} of {count}"));
+        harness.run_steps(5);
+        assert!(
+            harness.query_by_label(&format!("Page {count} of {count}")).is_some(),
+            "{name}: the indicator keeps showing the last page"
+        );
+    }
+}
+
+#[test]
+fn scrolling_to_the_very_end_shows_the_last_page() {
+    let mut harness = start(make_pdfs("scroll-end", &[("s.pdf", &[612.0; 3])]));
+    wait_for(&mut harness, "Page 1 of 3");
+    harness.hover_at(center(&harness, "Viewer page 1"));
+    harness.step();
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -2000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    wait_for(&mut harness, "Page 3 of 3");
+}

@@ -49,10 +49,10 @@ fn tab_position(ui: &mut Ui, p: &Palette, current: TabsAt, actions: &mut Vec<Act
 fn api_key(ui: &mut Ui, p: &Palette, app: &mut App, actions: &mut Vec<Action>) {
     heading(ui, p, "Claude API key");
     ui.label(
-        RichText::new(
-            "For the AI assistant that comes in a later version. The key is stored encrypted for \
-             your Windows account, and never in the settings file.",
-        )
+        RichText::new(concat!(
+            "For the AI assistant, coming in a later version. Get a key from the Claude Console at ",
+            "console.anthropic.com. Folio stores it encrypted for your Windows account.",
+        ))
         .color(p.text_weak),
     );
     let remove = |ui: &mut Ui, actions: &mut Vec<Action>| {

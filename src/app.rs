@@ -56,6 +56,9 @@ pub struct Tab {
     pub shown_scale: f32,
     pub scroll_to: Option<usize>,
     pub current: usize,
+    /// A page the view was sent to and the scroll offset it ended at, so that page stays the
+    /// current one while the view stays there, even when the view cannot scroll to put it on top.
+    pub pinned: Option<(usize, f32)>,
     /// Selected text in the page view. Page edits clear it.
     pub text_selection: Option<TextSelection>,
 }

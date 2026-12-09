@@ -111,42 +111,45 @@ fn welcome(app: &mut App, ui: &mut Ui, p: &Palette) {
     egui::CentralPanel::default()
         .frame(Frame::new().fill(theme::canvas(p)))
         .show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space((ui.available_height() * 0.3).max(24.0));
-                ui.label(
-                    RichText::new(icon::DOCUMENT)
-                        .font(theme::icons(48.0))
-                        .color(p.text_weak),
-                );
-                ui.add_space(12.0);
-                ui.label(
-                    RichText::new("Open a PDF to get started")
-                        .font(theme::bold(20.0))
-                        .color(p.text),
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(
-                        "View PDFs and reorganize their pages: reorder, rotate, delete, and copy pages between files.",
-                    )
-                    .color(p.text_weak),
-                );
-                ui.label(
-                    RichText::new("Each file opens in its own tab. You can also drag PDF files onto this window.")
-                        .color(p.text_weak),
-                );
-                ui.add_space(16.0);
-                if widgets::button(ui, "Open PDF…", Kind::Primary)
-                    .on_hover_text("Ctrl+O")
-                    .clicked()
-                {
-                    app.actions.push(Action::OpenDialog);
-                }
-                ui_recent::start_list(app, ui, p);
-                ui.add_space(24.0);
-                if widgets::button(ui, "Open settings", Kind::Secondary).clicked() {
-                    app.actions.push(Action::OpenSettings);
-                }
+            // Scrolls when the recent files do not fit, so no button is cut off.
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                ui.vertical_centered(|ui| welcome_content(app, ui, p));
             });
         });
+}
+
+fn welcome_content(app: &mut App, ui: &mut Ui, p: &Palette) {
+    ui.add_space((ui.available_height() * 0.2).max(24.0));
+    ui.label(
+        RichText::new(icon::DOCUMENT)
+            .font(theme::icons(48.0))
+            .color(p.text_weak),
+    );
+    ui.add_space(12.0);
+    ui.label(
+        RichText::new("Open a PDF to get started")
+            .font(theme::bold(20.0))
+            .color(p.text),
+    );
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new("View PDFs and reorganize their pages: reorder, rotate, delete, and copy pages between files.")
+            .color(p.text_weak),
+    );
+    ui.label(
+        RichText::new("Each file opens in its own tab. You can also drag PDF files onto this window.")
+            .color(p.text_weak),
+    );
+    ui.add_space(16.0);
+    if widgets::button(ui, "Open PDF…", Kind::Primary)
+        .on_hover_text("Ctrl+O")
+        .clicked()
+    {
+        app.actions.push(Action::OpenDialog);
+    }
+    ui_recent::start_list(app, ui, p);
+    ui.add_space(24.0);
+    if widgets::button(ui, "Open settings", Kind::Secondary).clicked() {
+        app.actions.push(Action::OpenSettings);
+    }
 }

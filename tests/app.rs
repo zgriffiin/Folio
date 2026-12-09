@@ -322,7 +322,7 @@ fn a_blank_page_gets_the_size_of_its_neighbour_and_undo_removes_it() {
 
     // The toolbar menu adds one before the selected page.
     select(&mut harness, "Page 1");
-    harness.get_by_label("Insert a blank page").click();
+    harness.get_by_label_contains("Insert a blank page (").click();
     harness.run_steps(2);
     harness.get_by_label_contains("Insert blank page before").click();
     wait_for(&mut harness, "Page 3");

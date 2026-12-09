@@ -18,6 +18,7 @@ impl App {
             shown_scale: 1.0,
             scroll_to: None,
             current: 0,
+            pinned: None,
             text_selection: None,
         });
         self.next_tab += 1;

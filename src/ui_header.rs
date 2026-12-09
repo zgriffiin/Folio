@@ -124,7 +124,7 @@ fn draw(ui: &mut Ui, p: &Palette, items: impl Iterator<Item = Item>, actions: &m
 /// A button with a menu: insert a blank page before or after the selected page.
 fn blank_page_menu(ui: &mut Ui, enabled: bool, actions: &mut Vec<Action>) {
     let label = if enabled {
-        "Insert a blank page"
+        "Insert a blank page (Ctrl+B after, Ctrl+Shift+B before)"
     } else {
         "Insert a blank page: select a page first"
     };

@@ -67,6 +67,7 @@ fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {
     let view_width = view.x;
     let Some(tab) = app.tab() else { return };
     let (tab_id, zoom, scroll_to) = (tab.id, tab.zoom, tab.scroll_to);
+    let jumped = scroll_to.filter(|&i| i < tab.doc.len());
     let scale = match zoom {
         Zoom::FitWidth => fit_scale(app, view, false),
         Zoom::FitPage => fit_scale(app, view, true),
@@ -83,11 +84,11 @@ fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {
         let origin = ui.min_rect().min.to_vec2();
         draw_pages(app, ui, &rects, viewport, origin, ppp);
         crate::ui_text::text_layer(app, ui, &rects, origin, viewport, p);
-        current_page(&rects, viewport)
+        current_page(&rects, viewport, content.y)
     });
     if let Some(tab) = app.tab_mut() {
         tab.scroll_to = None;
-        tab.current = output.inner;
+        tab.current = shown_page(&mut tab.pinned, jumped, output.state.clamped_offset().y, output.inner);
         tab.shown_scale = scale / POINTS_PER_PDF_POINT;
     }
     zoom_with_wheel(app, ui, output.inner_rect);
@@ -139,8 +140,27 @@ fn render_width(size: egui::Vec2, ppp: f32, max_side: usize) -> u32 {
         .min(limit)
 }
 
-/// The page that covers the upper third of the view.
-fn current_page(rects: &[Rect], viewport: Rect) -> usize {
+/// The current page: the one the view was sent to, while the view is still where it was sent,
+/// else the page that `current_page` finds.
+fn shown_page(pinned: &mut Option<(usize, f32)>, jumped: Option<usize>, offset: f32, found: usize) -> usize {
+    if let Some(page) = jumped {
+        *pinned = Some((page, offset));
+    }
+    match *pinned {
+        Some((page, at)) if (at - offset).abs() < 1.0 => page,
+        _ => {
+            *pinned = None;
+            found
+        }
+    }
+}
+
+/// The page that covers the upper third of the view, or the last page when the view is
+/// scrolled to the very end.
+fn current_page(rects: &[Rect], viewport: Rect, content_height: f32) -> usize {
+    if viewport.top() > 0.0 && viewport.bottom() >= content_height - 1.0 {
+        return rects.len().saturating_sub(1);
+    }
     let probe = viewport.top() + viewport.height() / 3.0;
     rects.iter().position(|r| r.bottom() + GAP >= probe).unwrap_or(0)
 }
