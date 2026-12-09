@@ -66,20 +66,23 @@ pub fn describe(call: &ToolCall, len: usize) -> String {
 /// The longest preview of copied text, in characters.
 const PREVIEW: usize = 80;
 
-/// The start of `text` on one line, in quotes. When it goes on, "…" and the size of the whole
-/// text follow, so a long copy does not pass for a short one.
+/// The start of `text` on one line, in quotes. When it goes on or has line breaks, "…" and
+/// the size of the whole text follow, so a long copy does not pass for a short one.
 fn preview(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let Some((at, _)) = line.char_indices().nth(PREVIEW) else {
-        return format!("\u{201c}{line}\u{201d}");
+    let cut = line.char_indices().nth(PREVIEW).map(|(at, _)| at);
+    let shown = match cut {
+        Some(at) => format!("\u{201c}{}\u{2026}\u{201d}", &line[..at]),
+        None => format!("\u{201c}{line}\u{201d}"),
     };
-    let lines = text.lines().count();
+    if cut.is_none() && !text.contains(['\n', '\r']) {
+        return shown;
+    }
+    // A lone "\r" counts too: pasted into a console, it can act as Enter.
+    let lines = text.replace("\r\n", "\n").split(['\n', '\r']).count();
     let s = if lines == 1 { "" } else { "s" };
     let chars = text.chars().count();
-    format!(
-        "\u{201c}{}\u{2026}\u{201d} ({lines} line{s}, {chars} characters in all)",
-        &line[..at]
-    )
+    format!("{shown} ({lines} line{s}, {chars} characters in all)")
 }
 
 /// The sentence for a change that was made: "Delete page 3" becomes "Deleted page 3".
@@ -179,6 +182,22 @@ mod tests {
             "{shown}"
         );
         assert!(shown.chars().count() < 160, "{shown}");
+        // Short text with line breaks reads as one line, so its size shows too.
+        let cases = [
+            (
+                format!("A{}B", "\n".repeat(100)),
+                "\u{201c}A B\u{201d} (101 lines, 102 characters in all)",
+            ),
+            (
+                "echo hi\rrm x".into(),
+                "\u{201c}echo hi rm x\u{201d} (2 lines, 12 characters in all)",
+            ),
+            ("a\r\nb".into(), "\u{201c}a b\u{201d} (2 lines, 4 characters in all)"),
+        ];
+        for (text, expected) in cases {
+            let shown = describe(&ToolCall::Copy(text), 3);
+            assert_eq!(shown, format!("Copy this text to the clipboard: {expected}"));
+        }
     }
 
     #[test]
