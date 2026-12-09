@@ -210,7 +210,7 @@ fn edited(pages: &[PageRef], edit: &Edit) -> Result<(Vec<PageRef>, Vec<usize>), 
             let mut result = pages.to_vec();
             for &i in &rotated {
                 let page = &mut result[i];
-                page.turns = (i32::from(page.turns) + turns).rem_euclid(4) as u8;
+                page.turns = (i32::from(page.turns) + turns.rem_euclid(4)).rem_euclid(4) as u8;
             }
             Ok((result, rotated))
         }

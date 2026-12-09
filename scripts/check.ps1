@@ -1,10 +1,11 @@
 $ErrorActionPreference = 'Stop'
-# The quality gate: formatting, lints (including function size and complexity limits),
+# The quality gate: dependency checks, formatting, lints (including function size and complexity limits),
 # the 500-line file limit, and all tests. CI runs this same script.
 $root = Split-Path $PSScriptRoot -Parent
 Push-Location $root
 try {
     & "$PSScriptRoot\get-pdfium.ps1"
+    & "$PSScriptRoot\check-deps.ps1"
 
     cargo fmt --check
     if ($LASTEXITCODE -ne 0) { throw 'cargo fmt --check failed; run cargo fmt' }
