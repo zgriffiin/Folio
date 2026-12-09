@@ -24,22 +24,43 @@ impl App {
         self.tabs.iter().position(|t| t.id == tab)
     }
 
-    /// Answers a tool call of `tab`'s conversation, which has now seen the document as it is.
-    pub(super) fn answer(&mut self, tab: u64, id: String, answer: ToolAnswer) {
-        let revision = self.revision(tab);
+    /// Answers a tool call of `tab`'s conversation.
+    pub(super) fn answer(&self, tab: u64, id: String, answer: ToolAnswer) {
+        if let Some(chat) = self.assistant.chats.get(&tab) {
+            chat.answer(id, answer);
+        }
+    }
+
+    /// Claude is shown the document as it was at `revision`. Only this, Claude's own edits
+    /// and the first message change what Claude has seen; errors, refusals, Skip, GoTo and
+    /// Copy show it nothing.
+    fn saw(&mut self, tab: u64, revision: u64) {
         if let Some(chat) = self.assistant.chats.get_mut(&tab) {
-            chat.answer(id, answer, revision);
+            chat.seen = Some(revision);
+        }
+    }
+
+    /// Claude's own edit changed the document from `before`: when Claude had seen `before`, it
+    /// knows the result too. A user change in between (while a blank page was being made)
+    /// stays unseen.
+    fn saw_own_edit(&mut self, tab: u64, before: u64) {
+        let now = self.revision(tab);
+        if let Some(chat) = self.assistant.chats.get_mut(&tab)
+            && chat.seen == Some(before)
+        {
+            chat.seen = now;
         }
     }
 
     fn set_pending(&mut self, tab: u64, id: String, work: Work) {
+        let started = self.revision(tab).unwrap_or_default();
         if let Some(chat) = self.assistant.chats.get_mut(&tab) {
-            chat.pending = Some(Pending { id, work });
+            chat.pending = Some(Pending { id, work, started });
         }
     }
 
-    /// True when the document changed since Claude last got a tool result: its page numbers may
-    /// point at other pages now.
+    /// True when the document changed since Claude last saw it: its page numbers may point at
+    /// other pages now.
     fn stale(&self, tab: u64, index: usize) -> bool {
         let seen = self.assistant.chats.get(&tab).and_then(|c| c.seen);
         seen.is_some_and(|seen| seen != self.tabs[index].doc.revision())
@@ -57,6 +78,7 @@ impl App {
         match call {
             ToolCall::GetDocument => {
                 let summary = self.document_summary(index);
+                self.saw(tab, self.tabs[index].doc.revision());
                 self.answer(tab, id, ToolAnswer::Text(summary));
             }
             ToolCall::ReadText(numbers) => {
@@ -88,6 +110,7 @@ impl App {
         let Some(Pending {
             id,
             work: Work::Confirm { call, text },
+            ..
         }) = self
             .assistant
             .chats
@@ -144,7 +167,7 @@ impl App {
                 self.chat_log(tab, Entry::Note(nothing.clone()));
                 ToolAnswer::Text(nothing)
             }
-            Ok(()) => self.edit_done(tab, index, &text),
+            Ok(()) => self.edit_done(tab, index, &text, before),
             Err(error) => ToolAnswer::Error(error.to_string()),
         };
         self.answer(tab, id, answer);
@@ -155,8 +178,10 @@ impl App {
         self.assistant.next_ticket
     }
 
-    /// Notes an edit in the conversation and returns its result for Claude.
-    fn edit_done(&mut self, tab: u64, index: usize, text: &str) -> ToolAnswer {
+    /// Notes Claude's edit, which changed the document from revision `before`, and returns its
+    /// result for Claude.
+    fn edit_done(&mut self, tab: u64, index: usize, text: &str, before: u64) -> ToolAnswer {
+        self.saw_own_edit(tab, before);
         self.chat_log(tab, Entry::Note(format!("{}. {NOT_SAVED}", past(text))));
         let len = self.tabs[index].doc.len();
         ToolAnswer::Text(format!("Done: {text}. The document now has {len} page{}.", plural(len)))
@@ -172,10 +197,12 @@ impl App {
     }
 
     /// The worker finished a blank page that a tool call asked for, or could not add it.
-    pub(super) fn blank_answered(&mut self, tab: u64, ticket: u64, outcome: &Result<(), String>) {
+    /// `before` is the document's revision just before the insert.
+    pub(super) fn blank_answered(&mut self, tab: u64, (ticket, before): (u64, u64), outcome: &Result<(), String>) {
         let Some(Pending {
             id,
             work: Work::Blank { text, .. },
+            ..
         }) = self.assistant.chats.get_mut(&tab).and_then(|c| {
             c.pending
                 .take_if(|p| matches!(p.work, Work::Blank { ticket: t, .. } if t == ticket))
@@ -184,7 +211,7 @@ impl App {
             return;
         };
         let answer = match (outcome, self.tab_index(tab)) {
-            (Ok(()), Some(index)) => self.edit_done(tab, index, &text),
+            (Ok(()), Some(index)) => self.edit_done(tab, index, &text, before),
             (Err(error), _) => ToolAnswer::Error(error.clone()),
             (Ok(()), None) => return,
         };
@@ -225,7 +252,8 @@ impl App {
             out.truncate(cut);
             out.push_str("\n[The text was cut here. Read fewer pages at a time.]");
         }
-        if let Some(Pending { id, .. }) = self.assistant.chats.get_mut(&tab).and_then(|c| c.pending.take()) {
+        if let Some(Pending { id, started, .. }) = self.assistant.chats.get_mut(&tab).and_then(|c| c.pending.take()) {
+            self.saw(tab, started);
             self.answer(tab, id, ToolAnswer::Text(out));
         }
     }
@@ -273,9 +301,11 @@ impl App {
         if let Some(Pending {
             id,
             work: Work::View { mut done, .. },
+            started,
         }) = chat.pending.take()
         {
             done.sort_by_key(|(number, _)| *number);
+            self.saw(tab, started);
             self.answer(tab, id, ToolAnswer::Pages(done));
         }
     }

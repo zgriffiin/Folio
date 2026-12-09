@@ -73,6 +73,74 @@ fn an_edit_is_refused_when_the_user_changed_the_pages_meanwhile() {
 }
 
 #[test]
+fn a_user_change_while_claude_reads_still_makes_the_next_edit_wait() {
+    let fake = FakeClaude::empty();
+    // Page 6 is out of view, so its text is not read yet when Claude asks for it.
+    let gate = fake.then_held(calls("t1", "read_page_text", json!({"pages": [6]})));
+    fake.then(200, calls("t2", "delete_pages", json!({"pages": [1]})));
+    fake.then(200, says("I will look again."));
+    let files = make_pdfs(
+        "ai-stale-read",
+        &[("a.pdf", &[100.0, 110.0, 120.0, 130.0, 140.0, 150.0])],
+    );
+    let mut harness = start_assistant(files, &fake, true);
+    apply_straight_away(&mut harness);
+    ask(&mut harness, "delete page 1");
+    wait_requests(&mut harness, &fake, 1);
+    harness.get_by_label("Page 2").click();
+    harness.run_steps(2);
+
+    // One frame per step: the first starts the read, and the next deletes page 2 before the
+    // text arrives. The text Claude gets is from before that change.
+    harness.ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::MIN);
+    gate.send(()).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    harness.step();
+    harness.key_press(Key::Delete);
+    harness.step();
+    wait_for(&mut harness, "I will look again.");
+    assert!(fake.result_text(1).contains("Page 6 "), "{}", fake.result_text(1));
+    assert_eq!(fake.result_text(2), STALE);
+    assert!(page_count_is(&harness, 5), "only the user's change was made");
+}
+
+#[test]
+fn after_skip_a_user_change_still_makes_the_next_edit_wait() {
+    let fake = FakeClaude::new(vec![
+        calls("t1", "delete_pages", json!({"pages": [1]})),
+        calls("t2", "delete_pages", json!({"pages": [2]})),
+        says("I will look again."),
+    ]);
+    let mut harness = start_assistant(three_pages("ai-stale-skip"), &fake, true);
+    ask(&mut harness, "delete a page");
+    wait_for(&mut harness, "Delete page 1");
+    harness.get_by_label("Page 2").click();
+    harness.run_steps(2);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    wait_for(&mut harness, "a.pdf (unsaved changes)");
+    harness.get_by_label("Skip").click();
+    wait_for(&mut harness, "I will look again.");
+    assert_eq!(fake.result_text(2), STALE);
+    assert!(page_count_is(&harness, 3), "nothing was deleted");
+}
+
+#[test]
+fn claudes_own_edit_lets_its_next_edit_through() {
+    let fake = FakeClaude::new(vec![
+        calls("t1", "delete_pages", json!({"pages": [3]})),
+        calls("t2", "delete_pages", json!({"pages": [1]})),
+        says("Deleted both."),
+    ]);
+    let mut harness = start_assistant(three_pages("ai-own-edits"), &fake, true);
+    apply_straight_away(&mut harness);
+    ask(&mut harness, "delete pages 3 and 1, one at a time");
+    wait_for(&mut harness, "Deleted both.");
+    assert!(fake.result_text(1).starts_with("Done"), "{}", fake.result_text(1));
+    assert!(fake.result_text(2).starts_with("Done"), "{}", fake.result_text(2));
+    assert!(page_count_is(&harness, 1));
+}
+
+#[test]
 fn a_card_is_refused_when_the_pages_changed_before_apply() {
     let fake = FakeClaude::new(vec![
         calls("t1", "delete_pages", json!({"pages": [1]})),

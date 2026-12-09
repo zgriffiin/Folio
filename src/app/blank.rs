@@ -58,12 +58,13 @@ impl App {
             }
             return self.release_unused_sources();
         }
+        let before = self.revision(tab).unwrap_or_default();
         let outcome = self.insert_blank_page(tab, place, result);
         if let Err(error) = &outcome {
             self.tell(error.clone(), true);
         }
         if let Some(ticket) = ticket {
-            self.blank_answered(tab, ticket, &outcome);
+            self.blank_answered(tab, (ticket, before), &outcome);
         }
         self.release_unused_sources();
     }

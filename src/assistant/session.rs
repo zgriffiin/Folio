@@ -140,8 +140,13 @@ impl Shared {
     }
 
     fn request(&self, turn: u64, key: &ApiKey) -> Option<super::HttpRequest> {
-        let state = self.lock();
-        state.is_live(turn).then(|| api::request(&state.history, key))
+        // Only the copy is made under the lock: building and serializing a request with page
+        // images takes long, and Stop waits for this lock on the window's thread.
+        let history = {
+            let state = self.lock();
+            state.is_live(turn).then(|| state.history.clone())?
+        };
+        Some(api::request(&history, key))
     }
 
     /// Adds Claude's answer, and returns the tool calls to run: none when it ended otherwise.

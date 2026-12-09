@@ -45,10 +45,15 @@ fn the_request_has_the_model_headers_and_settings_and_nothing_the_model_refuses(
         ("output_config", json!({"effort": "medium"})),
         ("cache_control", json!({"type": "ephemeral"})),
         ("fallbacks", json!("default")),
+        // One tool call per answer, so each call sees the pages as the last one left them.
+        (
+            "tool_choice",
+            json!({"type": "auto", "disable_parallel_tool_use": true}),
+        ),
     ] {
         assert_eq!(body[field], value, "{field}");
     }
-    for field in ["temperature", "top_p", "top_k", "thinking", "tool_choice", "stream"] {
+    for field in ["temperature", "top_p", "top_k", "thinking", "stream"] {
         assert!(body.get(field).is_none(), "{field} must not be sent");
     }
 }

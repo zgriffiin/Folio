@@ -31,6 +31,9 @@ pub fn request(history: &[Value], key: &ApiKey) -> HttpRequest {
         "output_config": {"effort": "medium"},
         "system": SYSTEM,
         "tools": tools::definitions(),
+        // At most one tool call per answer, so each call is checked against the pages as the
+        // one before it left them. Every tool takes a list of pages, so nothing is lost.
+        "tool_choice": {"type": "auto", "disable_parallel_tool_use": true},
         "messages": history,
         "cache_control": {"type": "ephemeral"},
         "fallbacks": "default",

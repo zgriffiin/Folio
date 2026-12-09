@@ -39,6 +39,9 @@ pub enum Offer {
 pub struct Pending {
     pub id: String,
     pub work: Work,
+    /// The document's revision when the call started. A read or a render shows Claude the
+    /// pages as they were then, even when the user changes them before it is ready.
+    pub(super) started: u64,
 }
 
 pub enum Work {
@@ -65,18 +68,18 @@ pub struct Chat {
     pub offer: Offer,
     /// A message that was not sent for want of a key, for "Send again".
     pub unsent: Option<String>,
-    /// The document's revision when Claude last got a tool result, or when the conversation
-    /// began. After a change since then, Claude's page numbers may be wrong.
+    /// The document's revision as Claude last saw it: through get_document, a read or a
+    /// render (as of when it started), its own edit, or else when the conversation began.
+    /// After a change since then, Claude's page numbers may be wrong.
     pub(super) seen: Option<u64>,
     handle: Option<Handle>,
 }
 
 impl Chat {
-    /// Answers a tool call of the running request. `revision` is the document's now.
-    pub(super) fn answer(&mut self, id: String, answer: ToolAnswer, revision: Option<u64>) {
+    /// Answers a tool call of the running request.
+    pub(super) fn answer(&self, id: String, answer: ToolAnswer) {
         if let Some(handle) = &self.handle {
             handle.answer(id, answer);
-            self.seen = revision.or(self.seen);
         }
     }
 
