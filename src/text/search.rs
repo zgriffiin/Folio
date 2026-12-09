@@ -4,7 +4,8 @@
 //! - Case is ignored, and ligatures are spelled out (a "ﬁ" matches "fi").
 //! - A run of spaces, tabs and line breaks is one space, so a phrase that wraps onto the next
 //!   line is found, and two spaces in the phrase match one on the page. The phrase is trimmed.
-//!   Each line is apart from the next, even with no line break between them.
+//!   Each line is apart from the next, even with no line break between them, unless it goes
+//!   on in the same row (a subscript set so low that it is a line of its own).
 //! - A line that ends with a hyphen is joined to the next: "well-" and "known" on two lines
 //!   match "well-known", or "wellknown" when PDFium marked the hyphen as splitting a word. A
 //!   line that ends with a soft hyphen is joined to the next with no hyphen.
@@ -12,7 +13,7 @@
 //!
 //! Matches do not overlap: after a match, the search goes on behind it.
 
-use super::PageText;
+use super::{Line, PageText, turn};
 use std::ops::Range;
 
 /// A phrase to look for, folded.
@@ -36,8 +37,13 @@ pub fn find_matches(text: &PageText, query: &Query) -> Vec<Range<usize>> {
         return Vec::new();
     }
     // A line can start with no line break before it, as when PDFium lists turned lines out
-    // of order: it is apart from the line before all the same.
-    let mut starts = text.lines.iter().skip(1).map(|l| l.chars.start).peekable();
+    // of order: it is apart from the line before all the same, unless it goes on in its row.
+    let mut starts = text
+        .lines
+        .windows(2)
+        .filter(|w| !same_row(&w[0], &w[1]))
+        .map(|w| w[1].chars.start)
+        .peekable();
     let chars = text.chars.iter().enumerate().map(|(i, c)| {
         let mut starts_line = false;
         while starts.next_if(|&s| s <= i).is_some() {
@@ -50,13 +56,32 @@ pub fn find_matches(text: &PageText, query: &Query) -> Vec<Range<usize>> {
     let mut i = 0;
     while i + needle.len() <= hay.len() {
         if hay[i..i + needle.len()] == needle[..] {
-            found.push(at[i]..at[i + needle.len() - 1] + 1);
+            let last = at[i + needle.len() - 1];
+            found.push(at[i]..last + 1);
+            // The rest of a character spelled as several ("ß" as "ss") is part of the match.
             i += needle.len();
+            while at.get(i) == Some(&last) {
+                i += 1;
+            }
         } else {
             i += 1;
         }
     }
     found
+}
+
+/// True when `line` goes on in the row of `prev`, right after it, as a subscript set so low
+/// that it is a line of its own does.
+fn same_row(prev: &Line, line: &Line) -> bool {
+    if prev.turns != line.turns {
+        return false;
+    }
+    let (a, b) = (
+        turn::upright_rect(prev.rect, line.turns),
+        turn::upright_rect(line.rect, line.turns),
+    );
+    let shares_height = a.top() < b.bottom() && b.top() < a.bottom();
+    shares_height && (b.left() - a.right()).abs() <= 0.5 * a.height().min(b.height())
 }
 
 /// The folded characters of `chars` (each a character, whether PDFium marked it as a hyphen
@@ -160,10 +185,10 @@ fn spelled(ch: char) -> Vec<char> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{line_break, page, turned};
+    use super::super::tests::{PAGE, line_break, page, turned};
     use super::*;
     use crate::text::TextChar;
-    use eframe::egui::Rect;
+    use eframe::egui::{Rect, pos2, vec2};
 
     /// The text each match covers, for a page of `lines` searched for `phrase`.
     fn found(lines: &[&str], phrase: &str) -> Vec<String> {
@@ -222,6 +247,7 @@ mod tests {
             ),
             ("a final sigma", &["ΟΔΟΣ"], "οδος", &["ΟΔΟΣ"]),
             ("a sharp s", &["Straße"], "STRASSE", &["Straße"]),
+            ("a letter spelled as two matches once", &["Straße"], "s", &["S", "ß"]),
             ("no match", &["nothing here"], "needle", &[]),
             ("an empty phrase", &["nothing here"], "", &[]),
             ("a phrase of spaces", &["nothing here"], "   ", &[]),
@@ -241,6 +267,26 @@ mod tests {
         for (phrase, expected) in [("brown fox", 1), ("brownfox", 0)] {
             assert_eq!(find_matches(&text, &Query::new(phrase)).len(), expected, "{phrase}");
         }
+    }
+
+    #[test]
+    fn a_line_that_goes_on_in_the_same_row_is_not_apart() {
+        // A subscript set so low that it is a line of its own, and the letter after it too.
+        let boxed = |ch, left: f32, top: f32, size: f32| TextChar {
+            ch,
+            rect: Rect::from_min_size(pos2(left, top), vec2(0.5 * size, 1.2 * size)),
+            hyphen: false,
+        };
+        let mut chars = page(&[(50.0, 80.0, 10.0, "Water is the same as")]).chars;
+        chars.extend(line_break());
+        chars.extend([
+            boxed('H', 50.0, 100.0, 10.0),
+            boxed('2', 55.0, 108.0, 7.0),
+            boxed('O', 58.5, 100.0, 10.0),
+        ]);
+        let text = PageText::new(chars, PAGE);
+        assert_eq!(text.lines.len(), 4, "a line, then a line for each of H, 2 and O");
+        assert_eq!(find_matches(&text, &Query::new("H2O")).len(), 1);
     }
 
     #[test]
