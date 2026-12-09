@@ -10,7 +10,7 @@ use egui_kittest::kittest::Queryable;
 use serde_json::json;
 use std::time::Duration;
 
-const STALE: &str = "Not done: the pages changed since you last looked. Call get_document or read the pages again.";
+const STALE: &str = "Not done: the pages changed since you last looked. Call get_document, then try again.";
 
 fn three_pages(test: &str) -> Vec<std::path::PathBuf> {
     make_pdfs(test, &[("a.pdf", &[100.0, 110.0, 120.0])])
@@ -122,6 +122,29 @@ fn after_skip_a_user_change_still_makes_the_next_edit_wait() {
     wait_for(&mut harness, "I will look again.");
     assert_eq!(fake.result_text(2), STALE);
     assert!(page_count_is(&harness, 3), "nothing was deleted");
+}
+
+#[test]
+fn reading_a_page_after_a_user_change_does_not_let_the_next_edit_through() {
+    let fake = FakeClaude::new(vec![
+        says("Hello."),
+        calls("t1", "read_page_text", json!({"pages": [1]})),
+        calls("t2", "delete_pages", json!({"pages": [1]})),
+        says("I will look again."),
+    ]);
+    let mut harness = start_assistant(three_pages("ai-stale-one-page"), &fake, true);
+    apply_straight_away(&mut harness);
+    ask(&mut harness, "hello");
+    wait_for(&mut harness, "Hello.");
+    // The user deletes page 2; one page's text does not show Claude the new page list.
+    harness.get_by_label("Page 2").click();
+    harness.run_steps(2);
+    harness.key_press(Key::Delete);
+    wait_for(&mut harness, "a.pdf (unsaved changes)");
+    ask(&mut harness, "delete page 1");
+    wait_for(&mut harness, "I will look again.");
+    assert_eq!(fake.result_text(3), STALE);
+    assert!(page_count_is(&harness, 2), "only the user's change was made");
 }
 
 #[test]

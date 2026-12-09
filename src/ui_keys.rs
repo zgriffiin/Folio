@@ -16,11 +16,16 @@ const fn ctrl_shift(key: Key) -> KeyboardShortcut {
 
 pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
     if ctx.memory(|m| m.focused().is_some()) && ctx.egui_wants_keyboard_input() {
-        // The assistant's message box keeps Ctrl+Shift+A for closing the panel. When it is
-        // empty it has nothing to undo, so undo and redo go to the document, which the
-        // assistant may just have changed.
+        // The assistant's message box keeps Ctrl+Shift+A for closing the panel, and saving,
+        // which its notes mention. When it is empty it has nothing to undo, so undo and redo
+        // go to the document, which the assistant may just have changed.
         if crate::ui_assistant::input_focused(ctx) && !app.dialog_open() {
-            consume(app, ctx, [(ctrl_shift(Key::A), Some(Action::Assistant(Act::Toggle)))]);
+            let keys = [
+                (ctrl_shift(Key::A), Some(Action::Assistant(Act::Toggle))),
+                (ctrl_shift(Key::S), Some(Action::SaveAs)),
+                (ctrl(Key::S), Some(Action::Save)),
+            ];
+            consume(app, ctx, keys);
         }
         if crate::ui_assistant::input_idle(app, ctx) && !app.dialog_open() {
             consume(app, ctx, undo_redo());

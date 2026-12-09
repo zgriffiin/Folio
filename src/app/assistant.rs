@@ -39,9 +39,6 @@ pub enum Offer {
 pub struct Pending {
     pub id: String,
     pub work: Work,
-    /// The document's revision when the call started. A read or a render shows Claude the
-    /// pages as they were then, even when the user changes them before it is ready.
-    pub(super) started: u64,
 }
 
 pub enum Work {
@@ -68,9 +65,9 @@ pub struct Chat {
     pub offer: Offer,
     /// A message that was not sent for want of a key, for "Send again".
     pub unsent: Option<String>,
-    /// The document's revision as Claude last saw it: through get_document, a read or a
-    /// render (as of when it started), its own edit, or else when the conversation began.
-    /// After a change since then, Claude's page numbers may be wrong.
+    /// The document's revision as Claude last saw its page list: through get_document, its
+    /// own edit, or else when the conversation began. Reading or viewing some pages does not
+    /// show the list. After a change since then, Claude's page numbers may be wrong.
     pub(super) seen: Option<u64>,
     handle: Option<Handle>,
 }

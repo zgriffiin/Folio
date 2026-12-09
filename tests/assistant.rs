@@ -94,6 +94,11 @@ fn apply_straight_away_changes_the_pages_without_a_card() {
             .query_by_label("Deleted page 3. Not saved yet: Ctrl+S saves, Ctrl+Z undoes.")
             .is_some()
     );
+    // As the note says, Ctrl+S saves, also from the message box.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    wait_until(&mut harness, "the save", |h| {
+        h.query_by_label("a.pdf (unsaved changes)").is_none()
+    });
 
     // The keyboard is still in the empty message box; Ctrl+Z undoes the change there too.
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
@@ -135,7 +140,11 @@ fn stop_ends_a_request_and_the_next_message_still_works() {
         .iter()
         .map(|b| b["text"].as_str().unwrap())
         .collect();
-    assert_eq!(texts, ["delete page 1", "hello"]);
+    // A note tells Claude not to carry on with the request that was stopped.
+    assert_eq!(
+        texts,
+        ["delete page 1", "Not done: the user stopped the request.", "hello"]
+    );
 
     // The abandoned answer arrives late and changes nothing.
     gate.send(()).unwrap();
@@ -182,34 +191,6 @@ fn the_panel_works_with_tabs_on_the_right_and_inserts_a_blank_page() {
     assert!(
         harness.query_by_label_contains("of 4").is_some(),
         "the status bar counts 4 pages"
-    );
-}
-
-#[test]
-fn a_blank_page_goes_next_to_the_copy_of_a_page_that_claude_named() {
-    let fake = FakeClaude::new(vec![
-        calls("t1", "insert_blank_page", json!({"page": 3, "side": "after"})),
-        says("Added a blank page."),
-    ]);
-    let files = make_pdfs("ai-copies", &[("h.pdf", &[100.0, 110.0]), ("i.pdf", &[300.0])]);
-    let mut harness = start_assistant(files, &fake, true);
-    wait_for(&mut harness, "i.pdf");
-    // Two copies of page 2 of h.pdf go into i.pdf: its pages 2 and 3 are the same page.
-    for target in ["i.pdf", "i.pdf (unsaved changes)"] {
-        harness.get_by_label("h.pdf").click();
-        harness.run_steps(2);
-        let (page, tab) = (center(&harness, "Page 2"), center(&harness, target));
-        drag(&mut harness, page, tab);
-        harness.run_steps(2);
-    }
-    harness.get_by_label("i.pdf (unsaved changes)").click();
-    wait_for(&mut harness, "Page 3");
-    apply_straight_away(&mut harness);
-    ask(&mut harness, "add a blank page after page 3");
-    wait_for(&mut harness, "Added a blank page.");
-    assert_eq!(
-        fake.result_text(1),
-        "Done: Insert a blank page after page 3. The document now has 4 pages."
     );
 }
 

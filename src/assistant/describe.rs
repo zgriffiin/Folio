@@ -59,20 +59,27 @@ pub fn describe(call: &ToolCall, len: usize) -> String {
         ToolCall::ReadText(read) => format!("Read the text of {}", pages(read)),
         ToolCall::ViewPages(viewed) => format!("Look at {}", pages(viewed)),
         ToolCall::GoTo(page) => format!("Go to page {page}"),
-        ToolCall::Copy(text) => format!("Copy this text to the clipboard: \u{201c}{}\u{201d}", preview(text)),
+        ToolCall::Copy(text) => format!("Copy this text to the clipboard: {}", preview(text)),
     }
 }
 
 /// The longest preview of copied text, in characters.
 const PREVIEW: usize = 80;
 
-/// The start of `text` on one line, with "…" when it goes on.
+/// The start of `text` on one line, in quotes. When it goes on, "…" and the size of the whole
+/// text follow, so a long copy does not pass for a short one.
 fn preview(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match line.char_indices().nth(PREVIEW) {
-        Some((at, _)) => format!("{}\u{2026}", &line[..at]),
-        None => line,
-    }
+    let Some((at, _)) = line.char_indices().nth(PREVIEW) else {
+        return format!("\u{201c}{line}\u{201d}");
+    };
+    let lines = text.lines().count();
+    let s = if lines == 1 { "" } else { "s" };
+    let chars = text.chars().count();
+    format!(
+        "\u{201c}{}\u{2026}\u{201d} ({lines} line{s}, {chars} characters in all)",
+        &line[..at]
+    )
 }
 
 /// The sentence for a change that was made: "Delete page 3" becomes "Deleted page 3".
@@ -167,8 +174,11 @@ mod tests {
         let long = ToolCall::Copy(format!("a\nb {}", "x".repeat(200)));
         let shown = describe(&long, 3);
         assert!(shown.contains("\u{201c}a b xxx"), "{shown}");
-        assert!(shown.ends_with("\u{2026}\u{201d}"), "{shown}");
-        assert!(shown.chars().count() < 130, "{shown}");
+        assert!(
+            shown.ends_with("\u{2026}\u{201d} (2 lines, 204 characters in all)"),
+            "{shown}"
+        );
+        assert!(shown.chars().count() < 160, "{shown}");
     }
 
     #[test]

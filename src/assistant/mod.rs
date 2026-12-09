@@ -133,7 +133,7 @@ impl Handle {
             .name("assistant".into())
             .spawn(move || turn.run());
         spawned.map(drop).map_err(|error| {
-            self.shared.end();
+            self.shared.end(false);
             error.to_string()
         })
     }
@@ -142,7 +142,7 @@ impl Handle {
     /// are dropped, and tool calls that did not run tell Claude the user stopped them.
     pub fn stop(&mut self) {
         self.stopped = true;
-        self.shared.end();
+        self.shared.end(true);
     }
 
     /// The answer to a tool call of the running request.
@@ -162,6 +162,6 @@ impl Handle {
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        self.shared.end();
+        self.shared.end(false);
     }
 }

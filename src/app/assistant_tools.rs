@@ -17,7 +17,7 @@ use std::fmt::Write;
 
 /// The most characters of page text one tool result holds.
 const MAX_TEXT: usize = 100_000;
-const STALE: &str = "Not done: the pages changed since you last looked. Call get_document or read the pages again.";
+const STALE: &str = "Not done: the pages changed since you last looked. Call get_document, then try again.";
 const NOT_SAVED: &str = "Not saved yet: Ctrl+S saves, Ctrl+Z undoes.";
 
 impl App {
@@ -54,9 +54,8 @@ impl App {
     }
 
     fn set_pending(&mut self, tab: u64, id: String, work: Work) {
-        let started = self.revision(tab).unwrap_or_default();
         if let Some(chat) = self.assistant.chats.get_mut(&tab) {
-            chat.pending = Some(Pending { id, work, started });
+            chat.pending = Some(Pending { id, work });
         }
     }
 
@@ -256,8 +255,7 @@ impl App {
             out.truncate(cut);
             out.push_str("\n[The text was cut here. Read fewer pages at a time.]");
         }
-        if let Some(Pending { id, started, .. }) = self.assistant.chats.get_mut(&tab).and_then(|c| c.pending.take()) {
-            self.saw(tab, started);
+        if let Some(Pending { id, .. }) = self.assistant.chats.get_mut(&tab).and_then(|c| c.pending.take()) {
             self.answer(tab, id, ToolAnswer::Text(out));
         }
     }
@@ -305,11 +303,9 @@ impl App {
         if let Some(Pending {
             id,
             work: Work::View { mut done, .. },
-            started,
         }) = chat.pending.take()
         {
             done.sort_by_key(|(number, _)| *number);
-            self.saw(tab, started);
             self.answer(tab, id, ToolAnswer::Pages(done));
         }
     }

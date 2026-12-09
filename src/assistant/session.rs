@@ -112,12 +112,16 @@ impl Shared {
     }
 
     /// Ends the running turn: its thread adds nothing more, and tool calls that got no answer
-    /// tell Claude the user stopped them.
-    pub(super) fn end(&self) {
+    /// tell Claude the user stopped them. When the user `stopped` it, a note tells Claude so,
+    /// because the stopped request goes again with the next message.
+    pub(super) fn end(&self, stopped: bool) {
         let mut state = self.lock();
         state.live = 0;
         state.renders = None;
         state.answer_calls(STOPPED);
+        if stopped && state.history.last().is_some_and(|m| m["role"] == "user") {
+            api::push_user_text(&mut state.history, STOPPED);
+        }
         drop(state);
         self.changed.notify_all();
     }

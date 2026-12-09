@@ -16,6 +16,42 @@ const PAGE: PageSize = PageSize {
 };
 
 #[test]
+fn a_blank_page_goes_next_to_the_copy_of_a_page_that_claude_named() {
+    let fake = FakeClaude::new(vec![
+        calls("t1", "insert_blank_page", json!({"page": 3, "side": "after"})),
+        calls("t2", "read_page_text", json!({"pages": [3, 4]})),
+        says("Added a blank page."),
+    ]);
+    let alpha: &[(f32, f32, f32, &str)] = &[(72.0, 60.0, 14.0, "Alpha chapter")];
+    let beta: &[(f32, f32, f32, &str)] = &[(72.0, 60.0, 14.0, "Beta chapter")];
+    let text = make_text_pdf("ai-copies", PAGE, &[alpha, beta]);
+    let blank = make_pdfs("ai-copies", &[("i.pdf", &[300.0])]);
+    let mut harness = start_assistant(vec![text, blank[0].clone()], &fake, true);
+    wait_for(&mut harness, "i.pdf");
+    // Two copies of the Beta page go into i.pdf: its pages 2 and 3 are the same page.
+    for target in ["i.pdf", "i.pdf (unsaved changes)"] {
+        harness.get_by_label("text.pdf").click();
+        harness.run_steps(2);
+        let (page, tab) = (center(&harness, "Page 2"), center(&harness, target));
+        drag(&mut harness, page, tab);
+        harness.run_steps(2);
+    }
+    harness.get_by_label("i.pdf (unsaved changes)").click();
+    wait_for(&mut harness, "Page 3");
+    apply_straight_away(&mut harness);
+    ask(&mut harness, "add a blank page after page 3");
+    wait_for(&mut harness, "Added a blank page.");
+    assert_eq!(
+        fake.result_text(1),
+        "Done: Insert a blank page after page 3. The document now has 4 pages."
+    );
+    // The blank page is page 4, after the second copy, not between the two copies.
+    let read = fake.result_text(2);
+    assert!(read.contains("Page 3:\nBeta chapter"), "{read}");
+    assert!(read.contains("Page 4 has no text"), "{read}");
+}
+
+#[test]
 fn claude_reads_the_text_then_moves_a_page_then_reads_again() {
     let alpha: &[(f32, f32, f32, &str)] = &[(72.0, 60.0, 14.0, "Alpha chapter")];
     let beta: &[(f32, f32, f32, &str)] = &[(72.0, 60.0, 14.0, "Beta chapter")];
