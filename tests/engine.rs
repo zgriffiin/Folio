@@ -116,7 +116,7 @@ fn saving_over_an_open_source_file_works() {
         with_suffix(&path, ".folio-tmp"),
         with_suffix(&path, &format!(".{pid}-0.folio-tmp")),
         dir.join(format!(".folio-{pid}-0.tmp")),
-        dir.join(format!(".folio-{pid}-0.old")),
+        dir.join(format!(".folio-{pid}-1.old")),
     ];
     for file in &planted {
         std::fs::write(file, "planted").unwrap();

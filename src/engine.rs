@@ -291,6 +291,10 @@ fn create_temp(path: &Path) -> io::Result<(PathBuf, std::fs::File)> {
     let dir = path.parent().unwrap_or(Path::new(""));
     for n in 0..100 {
         let temp = dir.join(format!(".folio-{}-{n}.tmp", std::process::id()));
+        // `replace` moves the old version to the backup name, so that name must be free too.
+        if std::fs::symlink_metadata(temp.with_extension("old")).is_ok() {
+            continue;
+        }
         let file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
