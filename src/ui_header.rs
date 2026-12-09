@@ -77,10 +77,7 @@ fn edit_tools(tab: &Tab) -> Vec<Item> {
 
 /// Zoom, and where the tabs are shown.
 fn view_tools(tab: &Tab, tabs_at: TabsAt) -> Vec<Item> {
-    let scale = match tab.zoom {
-        Zoom::FitWidth => tab.shown_scale,
-        Zoom::Scale(s) => s,
-    };
+    let scale = tab.zoom.scale(tab.shown_scale);
     let toggle = match tabs_at {
         TabsAt::Top => "Show tabs on the right",
         TabsAt::Right => "Show tabs on top",
@@ -94,6 +91,12 @@ fn view_tools(tab: &Tab, tabs_at: TabsAt) -> Vec<Item> {
             "Fit width (Ctrl+0)",
             true,
             Action::SetZoom(Zoom::FitWidth),
+        ),
+        tool(
+            icon::FIT_PAGE,
+            "Fit page (Ctrl+9)",
+            true,
+            Action::SetZoom(Zoom::FitPage),
         ),
         Item::Separator,
         tool(icon::TABS_RIGHT, toggle, true, Action::ToggleTabsAt),

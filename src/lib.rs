@@ -9,6 +9,7 @@ mod textures;
 mod theme;
 mod ui;
 mod ui_dialogs;
+mod ui_goto;
 mod ui_header;
 mod ui_keys;
 mod ui_tabs;

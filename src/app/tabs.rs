@@ -128,10 +128,7 @@ impl App {
 
     pub(super) fn zoom_by(&mut self, factor: f32) {
         if let Some(tab) = self.tab_mut() {
-            let base = match tab.zoom {
-                Zoom::FitWidth => tab.shown_scale,
-                Zoom::Scale(s) => s,
-            };
+            let base = tab.zoom.scale(tab.shown_scale);
             tab.zoom = Zoom::Scale((base * factor).clamp(0.1, 8.0));
         }
     }

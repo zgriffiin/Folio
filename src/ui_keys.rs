@@ -19,7 +19,7 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
         return;
     }
     // A dialog is open: no key may change a document behind it.
-    if app.closing.is_some() || app.waiting_to_quit() {
+    if app.dialog_open() {
         return;
     }
     let selected = app.tab().map(crate::app::Tab::selected).unwrap_or_default();
@@ -57,7 +57,7 @@ fn with_shift(selected: &[usize]) -> [Binding; 5] {
     ]
 }
 
-fn without_shift(app: &App, ctx: &egui::Context, selected: Vec<usize>) -> [Binding; 16] {
+fn without_shift(app: &App, ctx: &egui::Context, selected: Vec<usize>) -> [Binding; 18] {
     let rotate = Action::Edit(Edit::Rotate {
         pages: selected.clone(),
         turns: 1,
@@ -75,6 +75,8 @@ fn without_shift(app: &App, ctx: &egui::Context, selected: Vec<usize>) -> [Bindi
         (ctrl(Key::Equals), Some(Action::ZoomBy(1.25))),
         (ctrl(Key::Minus), Some(Action::ZoomBy(0.8))),
         (ctrl(Key::Num0), Some(Action::SetZoom(Zoom::FitWidth))),
+        (ctrl(Key::Num9), Some(Action::SetZoom(Zoom::FitPage))),
+        (ctrl(Key::G), Some(Action::OpenGoTo)),
         (ctrl(Key::N), Some(Action::CopyToNewTab)),
         (ctrl(Key::A), Some(Action::SelectAllText)),
         // Escape closes an open menu first; egui's menus need to see the key for that.

@@ -66,6 +66,7 @@ pub fn icon_button(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> Respo
             theme::icon::ROTATE_LEFT => rotate_icon(ui, rect.center(), color, false),
             theme::icon::ROTATE_RIGHT => rotate_icon(ui, rect.center(), color, true),
             theme::icon::BLANK_PAGE => blank_page_icon(ui, rect.center(), color),
+            theme::icon::FIT_PAGE => fit_page_icon(ui, rect.center(), color),
             _ => {
                 ui.painter().text(
                     rect.center(),
@@ -111,6 +112,28 @@ fn blank_page_icon(ui: &Ui, center: egui::Pos2, color: Color32) {
         .rect_stroke(page, CornerRadius::same(1), stroke, StrokeKind::Inside);
     ui.painter().hline(center.x - 3.0..=center.x + 3.0, center.y, stroke);
     ui.painter().vline(center.x, center.y - 3.0..=center.y + 3.0, stroke);
+}
+
+/// A page inside four corner marks: the whole page fits the view.
+fn fit_page_icon(ui: &Ui, center: egui::Pos2, color: Color32) {
+    let stroke = Stroke::new(1.5, color);
+    let painter = ui.painter();
+    let page = Rect::from_center_size(center, vec2(8.0, 11.0));
+    painter.rect_stroke(page, CornerRadius::ZERO, stroke, StrokeKind::Inside);
+    let (half, arm) = (vec2(8.0, 9.5), 4.0);
+    for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let corner = center + vec2(half.x * sx, half.y * sy);
+        painter.hline(
+            corner.x.min(corner.x - arm * sx)..=corner.x.max(corner.x - arm * sx),
+            corner.y,
+            stroke,
+        );
+        painter.vline(
+            corner.x,
+            corner.y.min(corner.y - arm * sy)..=corner.y.max(corner.y - arm * sy),
+            stroke,
+        );
+    }
 }
 
 fn focus_ring(ui: &Ui, resp: &Response, rect: Rect, p: &Palette) {

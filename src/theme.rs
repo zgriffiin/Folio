@@ -10,7 +10,7 @@ pub const BOLD: &str = "bold";
 pub const ICONS: &str = "icons";
 
 /// Glyphs from Segoe Fluent Icons (Windows 11) or Segoe MDL2 Assets (Windows 10).
-/// The rotate and blank page icons are drawn by `widgets::icon_button`; their values are only names.
+/// The rotate, blank page and fit page icons are drawn by `widgets::icon_button`; their values are only names.
 pub mod icon {
     pub const SAVE: &str = "\u{E74E}";
     pub const UNDO: &str = "\u{E7A7}";
@@ -20,6 +20,7 @@ pub mod icon {
     pub const ROTATE_LEFT: &str = "rotate-left";
     pub const ROTATE_RIGHT: &str = "rotate-right";
     pub const BLANK_PAGE: &str = "blank-page";
+    pub const FIT_PAGE: &str = "fit-page";
     pub const ZOOM_IN: &str = "\u{E8A3}";
     pub const ZOOM_OUT: &str = "\u{E71F}";
     pub const FIT_WIDTH: &str = "\u{E9A6}";

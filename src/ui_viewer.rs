@@ -42,23 +42,34 @@ fn layout(app: &App, scale: f32, view_width: f32) -> (Vec<Rect>, egui::Vec2) {
     (rects, vec2(content_width, y - GAP + MARGIN))
 }
 
-fn fit_width_scale(app: &App, view_width: f32) -> f32 {
+/// The scale at which the pages fill the view's width, or, for `whole_page`, at which the
+/// largest page also fits the view's height. It depends on every page, not the current one, so
+/// scrolling past a page of another size never changes the zoom.
+fn fit_scale(app: &App, view: egui::Vec2, whole_page: bool) -> f32 {
     let Some(tab) = app.tab() else { return 1.0 };
-    let widest = tab
-        .doc
-        .pages()
-        .iter()
-        .map(|&page| app.page_size(page).width)
-        .fold(1.0, f32::max);
-    ((view_width - 2.0 * MARGIN) / widest).max(0.05)
+    let (mut widest, mut tallest) = (1.0f32, 1.0f32);
+    for &page in tab.doc.pages() {
+        let size = app.page_size(page);
+        widest = widest.max(size.width);
+        tallest = tallest.max(size.height);
+    }
+    let by_width = (view.x - 2.0 * MARGIN) / widest;
+    let fitted = if whole_page {
+        by_width.min((view.y - 2.0 * MARGIN) / tallest)
+    } else {
+        by_width
+    };
+    fitted.max(0.05)
 }
 
 fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {
-    let view_width = ui.available_width();
+    let view = ui.available_size();
+    let view_width = view.x;
     let Some(tab) = app.tab() else { return };
     let (tab_id, zoom, scroll_to) = (tab.id, tab.zoom, tab.scroll_to);
     let scale = match zoom {
-        Zoom::FitWidth => fit_width_scale(app, view_width),
+        Zoom::FitWidth => fit_scale(app, view, false),
+        Zoom::FitPage => fit_scale(app, view, true),
         Zoom::Scale(s) => s * POINTS_PER_PDF_POINT,
     };
     let (rects, content) = layout(app, scale, view_width);

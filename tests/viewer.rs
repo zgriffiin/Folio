@@ -1,0 +1,81 @@
+//! End-to-end tests for moving around a document: going to a page, and fitting a whole page.
+
+mod common;
+
+use common::*;
+use egui::{Key, Modifiers};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use folio::app::App;
+
+fn type_page_number(harness: &mut Harness<'_, App>, text: &str) {
+    harness.get_by_label("Page number").type_text(text);
+    harness.run_steps(2);
+}
+
+#[test]
+fn go_to_page_jumps_to_the_typed_number_and_explains_a_bad_one() {
+    let widths = [100.0; 8];
+    let mut harness = start(make_pdfs("goto", &[("g.pdf", &widths)]));
+    wait_for(&mut harness, "g.pdf");
+    wait_for(&mut harness, "Viewer page 1");
+
+    // Clicking the page indicator opens the box.
+    harness.get_by_label("Page 1 of 8").click();
+    wait_for(&mut harness, "Page number");
+    type_page_number(&mut harness, "9");
+    harness.get_by_label("Go").click();
+    wait_for(
+        &mut harness,
+        "This document has 8 pages. Type a page number from 1 to 8.",
+    );
+    assert!(
+        harness.query_by_label("Viewer page 1").is_some(),
+        "a bad number does not move"
+    );
+
+    // The box stays open; the user corrects the number and presses Enter.
+    harness.key_press(Key::Backspace);
+    type_page_number(&mut harness, "7");
+    harness.key_press(Key::Enter);
+    wait_until(&mut harness, "page 7 to show", |h| {
+        h.query_by_label("Viewer page 7").is_some() && h.query_by_label("Viewer page 1").is_none()
+    });
+    assert!(harness.query_by_label("Page number").is_none(), "the box closed");
+    wait_for(&mut harness, "Page 7 of 8");
+
+    // Ctrl+G opens the box too, and Escape closes it without moving.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::G);
+    wait_for(&mut harness, "Page number");
+    harness.key_press(Key::Escape);
+    wait_until(&mut harness, "the box to close", |h| {
+        h.query_by_label("Page number").is_none()
+    });
+    assert!(harness.query_by_label("Viewer page 7").is_some());
+}
+
+#[test]
+fn fit_page_shows_a_whole_page_where_fit_width_does_not() {
+    let mut harness = start(make_pdfs("fit-page", &[("p.pdf", &[200.0, 200.0])]));
+    wait_for(&mut harness, "p.pdf");
+    wait_for(&mut harness, "Viewer page 1");
+    let status_top = harness.get_by_label("Page 1 of 2").rect().top();
+    let by_width = harness.get_by_label("Viewer page 1").rect();
+    assert!(by_width.bottom() > status_top, "fit width cuts the page off");
+
+    harness.get_by_label("Fit page (Ctrl+9)").click();
+    wait_until(&mut harness, "the page to shrink", |h| {
+        h.get_by_label("Viewer page 1").rect().height() < by_width.height()
+    });
+    let page = harness.get_by_label("Viewer page 1").rect();
+    assert!(
+        page.top() >= 0.0 && page.bottom() < status_top,
+        "the whole page is in view"
+    );
+
+    // Fit width brings the old zoom back.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num0);
+    wait_until(&mut harness, "the page to grow", |h| {
+        h.get_by_label("Viewer page 1").rect().height() >= by_width.height() - 1.0
+    });
+}

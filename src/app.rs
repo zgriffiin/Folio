@@ -2,6 +2,7 @@
 
 mod blank;
 mod files;
+mod goto;
 mod tabs;
 mod text;
 
@@ -13,6 +14,7 @@ use crate::textures::Textures;
 use crate::theme;
 use crate::worker::{Command, Reply, Worker};
 use eframe::egui;
+pub use goto::GoTo;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,8 +23,20 @@ use std::time::Instant;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Zoom {
     FitWidth,
+    /// The largest scale that shows every page whole.
+    FitPage,
     /// 1.0 shows a page at its printed size.
     Scale(f32),
+}
+
+impl Zoom {
+    /// The scale on screen; `fitted` is what the fit modes produced last frame.
+    pub fn scale(self, fitted: f32) -> f32 {
+        match self {
+            Self::Scale(s) => s,
+            Self::FitWidth | Self::FitPage => fitted,
+        }
+    }
 }
 
 pub struct Tab {
@@ -73,6 +87,8 @@ pub enum Action {
     CopyToNewTab,
     /// Insert a blank page after (`true`) or before the selected pages.
     InsertBlank(bool),
+    /// Open the box for typing a page number.
+    OpenGoTo,
     SetZoom(Zoom),
     ZoomBy(f32),
     ToggleTabsAt,
@@ -116,6 +132,8 @@ pub struct App {
     opening: Vec<PathBuf>,
     /// Blank pages the worker is still making.
     blanking: usize,
+    /// The open "Go to page" box.
+    pub(crate) goto: Option<GoTo>,
     pub(crate) settings: Settings,
     /// Where settings are saved; `None` keeps them for this run only.
     settings_path: Option<PathBuf>,
@@ -166,6 +184,7 @@ impl App {
             quit_ready: false,
             opening: Vec::new(),
             blanking: 0,
+            goto: None,
             settings: settings_path.as_deref().map(Settings::load).unwrap_or_default(),
             settings_path,
             texts: HashMap::new(),
@@ -183,6 +202,11 @@ impl App {
 
     pub fn tab_mut(&mut self) -> Option<&mut Tab> {
         self.tabs.get_mut(self.active)
+    }
+
+    /// True while a dialog is open: no key may change a document behind it.
+    pub fn dialog_open(&self) -> bool {
+        self.closing.is_some() || self.waiting_to_quit() || self.goto.is_some()
     }
 
     pub fn is_busy(&self) -> bool {
@@ -283,6 +307,7 @@ impl App {
             Action::Drop { from, pages, to, at } => self.drop_pages(from, &pages, to, at),
             Action::CopyToNewTab => self.copy_to_new_tab(),
             Action::InsertBlank(after) => self.insert_blank(after),
+            Action::OpenGoTo => self.open_goto(),
             Action::SetZoom(zoom) => self.set_zoom(zoom),
             Action::ZoomBy(factor) => self.zoom_by(factor),
             Action::ToggleTabsAt => self.toggle_tabs_at(),
