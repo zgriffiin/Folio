@@ -330,3 +330,15 @@ fn a_blank_page_gets_the_size_of_its_neighbour_and_undo_removes_it() {
     wait_for(&mut harness, "n.pdf");
     assert_eq!(widths_on_disk(&n), vec![100.0, 100.0, 150.0]);
 }
+
+#[test]
+fn opening_the_same_file_twice_shows_one_tab_whatever_the_spelling() {
+    let files = make_pdfs("same-file", &[("s.pdf", &[100.0]), ("t.pdf", &[120.0])]);
+    let dir = files[0].parent().unwrap().to_path_buf();
+    // The same file, spelled with a `.` folder in the path, which only the file system resolves.
+    let again = dir.join(".").join("s.pdf");
+    let mut harness = start(vec![files[0].clone(), again, files[0].clone(), files[1].clone()]);
+    wait_for(&mut harness, "Close t.pdf");
+    harness.run_steps(5);
+    assert_eq!(harness.query_all_by_label("Close s.pdf").count(), 1);
+}

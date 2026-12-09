@@ -52,21 +52,66 @@ fn recent_files_are_listed_reopened_and_kept_between_runs() {
 }
 
 #[test]
-fn a_recent_file_that_is_gone_is_marked_missing_and_not_opened() {
+fn a_recent_file_that_is_gone_is_marked_missing_and_gives_a_message_when_clicked() {
     let files = make_pdfs("recent-missing", &[("e.pdf", &[100.0])]);
     let settings = files[0].with_file_name("settings.txt");
     let gone = files[0].with_file_name("gone.pdf");
     std::fs::write(
         &settings,
-        format!("recent={}\nrecent={}\n", gone.display(), files[0].display()),
+        format!(
+            "recent={}
+recent={}
+",
+            gone.display(),
+            files[0].display()
+        ),
     )
     .unwrap();
     let mut harness = start_with(Vec::new(), Some(settings));
     wait_for(&mut harness, "gone.pdf (missing)");
 
+    // The item is not disabled: it tries to open, and the failure says why.
     harness.get_by_label("gone.pdf (missing)").click();
-    harness.run_steps(5);
+    wait_until(&mut harness, "the message", |h| {
+        h.query_by_label_contains("Could not open gone.pdf").is_some()
+    });
     assert!(harness.query_by_label("Open PDF…").is_some(), "nothing opened");
     harness.get_by_label("e.pdf").click();
     wait_for(&mut harness, "Close e.pdf");
+}
+
+#[test]
+fn the_missing_mark_follows_the_file_each_time_the_list_is_shown() {
+    let files = make_pdfs("recent-back", &[("b.pdf", &[100.0]), ("c.pdf", &[100.0])]);
+    let settings = files[0].with_file_name("settings.txt");
+    let away = files[0].with_file_name("away.pdf");
+    std::fs::rename(&files[0], &away).unwrap();
+    std::fs::write(
+        &settings,
+        format!(
+            "recent={}
+recent={}
+",
+            files[0].display(),
+            files[1].display()
+        ),
+    )
+    .unwrap();
+    let mut harness = start_with(Vec::new(), Some(settings));
+    wait_for(&mut harness, "b.pdf (missing)");
+    harness.get_by_label("c.pdf").click();
+    wait_for(&mut harness, "Close c.pdf");
+
+    // The file comes back. Opening the menu checks again, so the mark goes.
+    std::fs::rename(&away, &files[0]).unwrap();
+    harness.get_by_label("Recent files").click();
+    wait_for(&mut harness, "b.pdf");
+    wait_until(&mut harness, "the mark to go", |h| {
+        h.query_by_label("b.pdf (missing)").is_none()
+    });
+
+    // It goes again and the last tab closes. The start screen checks again, so the mark returns.
+    std::fs::rename(&files[0], &away).unwrap();
+    close_active_tab(&mut harness);
+    wait_for(&mut harness, "b.pdf (missing)");
 }

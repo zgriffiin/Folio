@@ -2,7 +2,8 @@
 
 use super::{App, file_name};
 use crate::doc::{Document, PageRef};
-use crate::worker::Reply;
+use crate::engine::Opened;
+use crate::worker::{Command, OpenFailure, Reply};
 use eframe::egui;
 use std::path::PathBuf;
 
@@ -14,7 +15,12 @@ impl App {
         for reply in replies {
             match reply {
                 Reply::Opened { path, result } => self.opened(path, result),
-                Reply::Saved { tab, path, result } => self.saved(ctx, tab, path, result),
+                Reply::Saved {
+                    tab,
+                    path,
+                    canonical,
+                    result,
+                } => self.saved(ctx, tab, (path, canonical), result),
                 Reply::Text { source, index, result } => self.text_read(ctx, source, index, result),
                 Reply::Blank { tab, at, result } => self.blank_ready(tab, at, result),
             }
@@ -43,22 +49,39 @@ impl App {
         }
     }
 
-    fn opened(&mut self, path: PathBuf, result: Result<crate::engine::Opened, String>) {
+    fn opened(&mut self, path: PathBuf, result: Result<(PathBuf, Opened), OpenFailure>) {
         self.opening.retain(|p| p != &path);
         match result {
-            Ok(opened) => {
-                let pages = (0..opened.sizes.len() as u32)
-                    .map(|i| PageRef::new(opened.id, i))
-                    .collect();
-                self.sizes.insert(opened.id, opened.sizes);
-                let name = file_name(&path);
-                self.remember_recent(&path);
-                self.add_tab(Some(path), name, Document::from_file(pages));
+            Ok((canonical, opened)) => self.show_opened(path, canonical, opened),
+            Err(failure) => {
+                if failure.missing {
+                    self.note_missing(&path);
+                }
+                self.tell(
+                    format!("Could not open {}. {}", file_name(&path), failure.message),
+                    true,
+                );
             }
-            Err(error) => {
-                self.note_open_failed(&path);
-                self.tell(format!("Could not open {}. {error}", file_name(&path)), true);
-            }
+        }
+    }
+
+    /// Shows a file that opened in a new tab, or, when a tab shows that file already, switches
+    /// to that tab and lets go of the copy that was just loaded.
+    fn show_opened(&mut self, path: PathBuf, canonical: PathBuf, opened: Opened) {
+        if let Some(index) = self.tabs.iter().position(|t| t.canonical.as_ref() == Some(&canonical)) {
+            self.active = index;
+            self.worker.send(Command::Close(vec![opened.id]));
+            return;
+        }
+        let pages = (0..opened.sizes.len() as u32)
+            .map(|i| PageRef::new(opened.id, i))
+            .collect();
+        self.sizes.insert(opened.id, opened.sizes);
+        let name = file_name(&path);
+        self.remember_recent(&path);
+        self.add_tab(Some(path), name, Document::from_file(pages));
+        if let Some(tab) = self.tab_mut() {
+            tab.canonical = Some(canonical);
         }
     }
 }

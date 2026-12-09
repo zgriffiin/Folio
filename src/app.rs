@@ -13,6 +13,7 @@ mod text;
 use crate::api_key;
 use crate::doc::{Document, Edit, PageRef, SourceId};
 use crate::engine::PageSize;
+use crate::fsutil::same_path;
 use crate::settings::{self, Settings, TabsAt};
 use crate::text::{PageText, TextSelection};
 use crate::textures::Textures;
@@ -48,6 +49,8 @@ impl Zoom {
 pub struct Tab {
     pub id: u64,
     pub path: Option<PathBuf>,
+    /// The file's canonical path, found by the worker, to tell whether a tab shows a file.
+    pub canonical: Option<PathBuf>,
     pub name: String,
     pub doc: Document,
     pub selection: BTreeSet<usize>,
@@ -293,7 +296,7 @@ impl App {
             Action::CopyToNewTab => self.copy_to_new_tab(),
             Action::InsertBlank(after) => self.insert_blank(after),
             Action::OpenGoTo => self.open_goto(),
-            Action::OpenRecent(path) => self.open_recent(path),
+            Action::OpenRecent(path) => self.open(vec![path]),
             Action::SetZoom(zoom) => self.set_zoom(zoom),
             Action::ZoomBy(factor) => self.zoom_by(factor),
             Action::SetTabsAt(tabs_at) => self.set_tabs_at(tabs_at),
@@ -321,18 +324,20 @@ impl App {
         }
     }
 
-    /// Opens files in new tabs, or switches to a tab that already shows the file.
+    /// Opens files in new tabs, or switches to a tab that shows the file already. Paths are
+    /// compared as text here; the worker finds the canonical path, and a tab that shows the
+    /// same file under another spelling is found when the file has loaded.
     pub fn open(&mut self, paths: Vec<PathBuf>) {
         for path in paths {
-            if let Some(index) = self
+            let shown = self
                 .tabs
                 .iter()
-                .position(|t| t.path.as_deref().is_some_and(|p| same_file(p, &path)))
-            {
+                .position(|t| t.path.as_deref().is_some_and(|p| same_path(p, &path)));
+            if let Some(index) = shown {
                 self.active = index;
                 continue;
             }
-            if self.opening.iter().any(|p| same_file(p, &path)) {
+            if self.opening.iter().any(|p| same_path(p, &path)) {
                 continue;
             }
             self.opening.push(path.clone());
@@ -344,13 +349,6 @@ impl App {
 pub fn file_name(path: &Path) -> String {
     path.file_name()
         .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
-}
-
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    }
 }
 
 pub fn plural(n: usize) -> &'static str {

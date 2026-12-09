@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 /// Width of the menu button; it sits right of the open button, which is as tall as a tab.
 pub const BUTTON_WIDTH: f32 = 20.0;
 
-/// How a recent file is named in lists. A missing file cannot be opened.
+/// How a recent file is named in lists. A missing file can still be clicked: it tries to open
+/// and shows why it could not.
 fn item_text(path: &Path, missing: bool) -> String {
     let name = file_name(path);
     if missing { format!("{name} (missing)") } else { name }
@@ -45,9 +46,8 @@ fn menu_items(app: &App, ui: &mut Ui) -> Option<PathBuf> {
     let mut chosen = None;
     for path in &app.settings.recent {
         let missing = app.recent.is_missing(path);
-        let item = ui.add_enabled(!missing, egui::Button::new(item_text(path, missing)));
-        let shown = path.display().to_string();
-        if item.on_hover_text(&shown).on_disabled_hover_text(shown).clicked() {
+        let item = ui.add(egui::Button::new(item_text(path, missing)));
+        if item.on_hover_text(path.display().to_string()).clicked() {
             chosen = Some(path.clone());
         }
     }
@@ -59,7 +59,7 @@ pub fn start_list(app: &mut App, ui: &mut Ui, p: &Palette) {
     if app.settings.recent.is_empty() {
         return;
     }
-    app.check_recent(ui.ctx());
+    app.check_recent_on_start_screen(ui.ctx());
     ui.add_space(24.0);
     ui.label(
         egui::RichText::new("Recent files")
@@ -72,13 +72,7 @@ pub fn start_list(app: &mut App, ui: &mut Ui, p: &Palette) {
         let missing = app.recent.is_missing(path);
         let color = if missing { p.text_weak } else { p.accent };
         let link = egui::Button::new(egui::RichText::new(item_text(path, missing)).color(color)).frame(false);
-        let shown = path.display().to_string();
-        if ui
-            .add_enabled(!missing, link)
-            .on_hover_text(&shown)
-            .on_disabled_hover_text(shown)
-            .clicked()
-        {
+        if ui.add(link).on_hover_text(path.display().to_string()).clicked() {
             chosen = Some(path.clone());
         }
     }

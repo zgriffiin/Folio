@@ -9,7 +9,7 @@ use crate::engine::{Library, Opened, PageSize};
 use crate::text::PageText;
 use eframe::egui::ColorImage;
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -43,14 +43,26 @@ pub enum Command {
     Wake,
 }
 
+/// Why a file did not open.
+#[derive(Debug)]
+pub struct OpenFailure {
+    pub message: String,
+    /// The file or its folder is not there.
+    pub missing: bool,
+}
+
 pub enum Reply {
+    /// A file opened. The path is the file's canonical path, which the UI uses to tell whether
+    /// a tab shows the file already, without touching the file system itself.
     Opened {
         path: PathBuf,
-        result: Result<Opened, String>,
+        result: Result<(PathBuf, Opened), OpenFailure>,
     },
     Saved {
         tab: u64,
         path: PathBuf,
+        /// The canonical path of the saved file, when it could be found.
+        canonical: Option<PathBuf>,
         result: Result<(), String>,
     },
     Text {
@@ -190,12 +202,18 @@ fn run(
 fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, notify: &dyn Fn()) {
     let reply = match command {
         Command::Open(path) => {
-            let result = library.open(&path);
+            let result = open_file(library, &path);
             Reply::Opened { path, result }
         }
         Command::Save { tab, pages, path } => {
             let result = library.save(&pages, &path);
-            Reply::Saved { tab, path, result }
+            let canonical = result.as_ref().ok().and_then(|()| std::fs::canonicalize(&path).ok());
+            Reply::Saved {
+                tab,
+                path,
+                canonical,
+                result,
+            }
         }
         Command::Text { source, index } => Reply::Text {
             source,
@@ -216,4 +234,19 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
     };
     let _ = replies.send(reply);
     notify();
+}
+
+/// Reads and loads a file, and finds its canonical path. File system calls live here, on the
+/// worker thread, never in the window.
+fn open_file(library: &mut Library, path: &Path) -> Result<(PathBuf, Opened), OpenFailure> {
+    let bytes = std::fs::read(path).map_err(|error| OpenFailure {
+        message: format!("Could not read the file: {error}"),
+        missing: error.kind() == std::io::ErrorKind::NotFound,
+    })?;
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let opened = library.open_bytes(bytes).map_err(|message| OpenFailure {
+        message,
+        missing: false,
+    })?;
+    Ok((canonical, opened))
 }

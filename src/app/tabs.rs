@@ -10,6 +10,7 @@ impl App {
         self.tabs.push(Tab {
             id: self.next_tab,
             path,
+            canonical: None,
             name,
             doc,
             selection: BTreeSet::new(),

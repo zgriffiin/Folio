@@ -181,7 +181,7 @@ fn worker_with_pdf(name: &str) -> (Worker, folio::doc::SourceId, Instant) {
     let deadline = Instant::now() + Duration::from_secs(10);
     let id = loop {
         if let Some(Reply::Opened { result, .. }) = worker.replies().next() {
-            break result.unwrap().id;
+            break result.unwrap().1.id;
         }
         assert!(Instant::now() < deadline, "the PDF did not open");
         std::thread::sleep(Duration::from_millis(5));
