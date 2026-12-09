@@ -6,13 +6,35 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use folio::app::App;
 use folio::engine::{Library, PageSize};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-fn test_dir(test: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("folio-e2e-{}-{test}", std::process::id()));
+/// A folder deleted when the test's thread ends, so tests leave nothing in the temporary
+/// folder. Each test runs on its own thread.
+struct Cleanup(PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+thread_local! {
+    static FOLDERS: RefCell<Vec<Cleanup>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A new folder in the temporary folder for the files of one test, named `prefix`, the process
+/// and `test`. It is deleted when the test ends, so drop the app first.
+pub fn test_folder(prefix: &str, test: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}-{test}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    FOLDERS.with(|folders| folders.borrow_mut().push(Cleanup(dir.clone())));
     dir
+}
+
+fn test_dir(test: &str) -> PathBuf {
+    test_folder("folio-e2e", test)
 }
 
 /// Writes PDFs of blank pages, one file per list of page widths.

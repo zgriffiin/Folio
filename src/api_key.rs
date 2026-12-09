@@ -110,31 +110,53 @@ pub fn load(path: &Path, protector: &impl KeyProtector) -> Result<Option<ApiKey>
     ApiKey::new(&text).map(Some)
 }
 
-/// Deletes the stored key. A key that is not there is not an error.
+/// Deletes the stored key, and any backup copies of it that an interrupted save left in its
+/// folder (`.folio-*.old`). A key that is not there is not an error.
 pub fn remove(path: &Path) -> io::Result<()> {
-    match std::fs::remove_file(path) {
+    let key = match std::fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
+    };
+    key.and(remove_backups(path.parent()))
+}
+
+/// Deletes every backup that `write_atomically` names (`.folio-*.old`) in `folder`. It tries
+/// all of them, and reports the first failure.
+fn remove_backups(folder: Option<&Path>) -> io::Result<()> {
+    let Some(folder) = folder else { return Ok(()) };
+    let entries = match std::fs::read_dir(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    let mut first_error = Ok(());
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(".folio-") && name.ends_with(".old") {
+            let removed = std::fs::remove_file(entry.path());
+            first_error = first_error.and(removed);
+        }
     }
+    first_error
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fsutil::TempDir;
     use crate::protect::{DpapiProtector, TestProtector};
 
     const KEY: &str = "sk-ant-api03-SECRETSECRETSECRET-wxyz";
 
-    fn temp_path(name: &str) -> PathBuf {
-        std::env::temp_dir()
-            .join(format!("folio-key-{}-{name}", std::process::id()))
-            .join("Folio")
-            .join("api-key.bin")
+    /// A folder that goes when the test ends, and the key file in it.
+    fn temp_key(name: &str) -> (TempDir, PathBuf) {
+        let dir = TempDir::new(&format!("key-{name}"));
+        let path = dir.path().join("Folio").join("api-key.bin");
+        (dir, path)
     }
 
     #[test]
     fn store_and_load_round_trip_and_the_wrong_protector_fails() {
-        let path = temp_path("round-trip");
+        let (_dir, path) = temp_key("round-trip");
         assert!(load(&path, &TestProtector(7)).unwrap().is_none());
 
         let key = ApiKey::new(&format!("  {KEY}\n")).unwrap();
@@ -164,7 +186,7 @@ mod tests {
         let shown = format!("{key:?}");
         assert!(!shown.contains("SECRET") && !shown.contains("wxyz"));
 
-        let path = temp_path("wrong-protector");
+        let (_dir, path) = temp_key("wrong-protector");
         store(&path, &key, &TestProtector(1)).unwrap();
         let error = load(&path, &TestProtector(2)).unwrap_err();
         assert!(!format!("{error} {error:?}").contains("SECRET"));
@@ -172,8 +194,26 @@ mod tests {
     }
 
     #[test]
+    fn removing_the_key_also_removes_leftover_backups_of_it() {
+        let (_dir, path) = temp_key("backups");
+        store(&path, &ApiKey::new(KEY).unwrap(), &TestProtector(7)).unwrap();
+        let folder = path.parent().unwrap();
+        // What a save that was cut short can leave behind: copies of the old, wrapped key.
+        for name in [".folio-1-1.old", ".folio-22-3.old", "notes.txt"] {
+            std::fs::write(folder.join(name), b"wrapped").unwrap();
+        }
+        remove(&path).unwrap();
+        let mut left: Vec<_> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["notes.txt"]);
+    }
+
+    #[test]
     fn works_with_dpapi() {
-        let path = temp_path("dpapi");
+        let (_dir, path) = temp_key("dpapi");
         let key = ApiKey::new(KEY).unwrap();
         store(&path, &key, &DpapiProtector).unwrap();
         assert_eq!(load(&path, &DpapiProtector).unwrap(), Some(key));

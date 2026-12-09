@@ -11,9 +11,7 @@ use std::path::PathBuf;
 const KEY: &str = "sk-ant-test-0000wxyz";
 
 fn key_folder(test: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("folio-e2e-key-{}-{test}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    test_folder("folio-e2e-key", test)
 }
 
 fn contains(haystack: &[u8], needle: &str) -> bool {
