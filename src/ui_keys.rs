@@ -57,7 +57,13 @@ fn with_shift(selected: &[usize]) -> [Binding; 5] {
     ]
 }
 
-fn without_shift(app: &App, ctx: &egui::Context, selected: Vec<usize>) -> [Binding; 18] {
+fn without_shift(app: &App, ctx: &egui::Context, selected: Vec<usize>) -> [Binding; 19] {
+    // Escape closes the search box first, and then clears the selected text.
+    let escape = if app.tab().is_some_and(|t| t.search.is_some()) {
+        Action::CloseSearch
+    } else {
+        Action::ClearTextSelection
+    };
     let rotate = Action::Edit(Edit::Rotate {
         pages: selected.clone(),
         turns: 1,
@@ -79,10 +85,11 @@ fn without_shift(app: &App, ctx: &egui::Context, selected: Vec<usize>) -> [Bindi
         (ctrl(Key::G), Some(Action::OpenGoTo)),
         (ctrl(Key::N), Some(Action::CopyToNewTab)),
         (ctrl(Key::A), Some(Action::SelectAllText)),
+        (ctrl(Key::F), Some(Action::OpenSearch)),
         // Escape closes an open menu first; egui's menus need to see the key for that.
         (
             KeyboardShortcut::new(Modifiers::NONE, Key::Escape),
-            (!egui::Popup::is_any_open(ctx)).then_some(Action::ClearTextSelection),
+            (!egui::Popup::is_any_open(ctx)).then_some(escape),
         ),
         (
             KeyboardShortcut::new(Modifiers::NONE, Key::Delete),

@@ -201,7 +201,10 @@ impl PageText {
     /// One highlight band per line for the selected characters `range`.
     pub fn bands(&self, range: &Range<usize>) -> Vec<Rect> {
         let mut bands = Vec::new();
-        for (n, line) in self.lines.iter().enumerate() {
+        // Lines are in order of their characters, so only the lines the range touches are looked at.
+        let first = self.lines.partition_point(|l| l.chars.end <= range.start);
+        let touched = self.lines.iter().enumerate().skip(first);
+        for (n, line) in touched.take_while(|(_, l)| l.chars.start < range.end) {
             let mut selected = self.boxed(n).filter(|i| range.contains(i)).peekable();
             let Some(&first) = selected.peek() else { continue };
             let last = selected.last().unwrap_or(first);

@@ -10,12 +10,14 @@ mod copy;
 mod lines;
 mod paragraphs;
 mod running;
+mod search;
 mod select;
 mod table;
 pub mod turn;
 mod waiting;
 
 pub use copy::{PageSlice, copy_text};
+pub use search::{Query, find_matches};
 pub use select::{TextPos, TextSelection, Unit};
 pub use waiting::{Spot, Waiting};
 

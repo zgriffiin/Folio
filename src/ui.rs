@@ -4,7 +4,9 @@ use crate::app::{Action, App, plural};
 use crate::settings::TabsAt;
 use crate::theme::{self, Palette, icon};
 use crate::widgets::{self, Kind};
-use crate::{ui_dialogs, ui_goto, ui_header, ui_keys, ui_recent, ui_settings, ui_tabs, ui_thumbs, ui_viewer};
+use crate::{
+    ui_dialogs, ui_goto, ui_header, ui_keys, ui_recent, ui_search, ui_settings, ui_tabs, ui_thumbs, ui_viewer,
+};
 use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Ui, ViewportCommand};
 use std::time::Duration;
 
@@ -81,6 +83,7 @@ fn status_bar(app: &mut App, ui: &mut Ui, p: &Palette) {
                         ui.label(RichText::new(text).size(12.0).color(p.text_weak));
                     }
                     ui_goto::page_indicator(app, ui, p, &page);
+                    ui_search::count_label(app, ui, p);
                 }
                 if app.is_busy() {
                     ui.add(egui::Spinner::new().size(12.0));

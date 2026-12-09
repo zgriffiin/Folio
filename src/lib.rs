@@ -16,6 +16,7 @@ mod ui_goto;
 mod ui_header;
 mod ui_keys;
 mod ui_recent;
+mod ui_search;
 mod ui_settings;
 mod ui_tabs;
 mod ui_text;

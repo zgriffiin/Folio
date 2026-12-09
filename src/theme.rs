@@ -26,6 +26,8 @@ pub mod icon {
     pub const FIT_WIDTH: &str = "\u{E9A6}";
     /// A small arrow that opens a menu.
     pub const CHEVRON_DOWN: &str = "\u{E70D}";
+    /// A small arrow that points up.
+    pub const CHEVRON_UP: &str = "\u{E70E}";
     pub const CLOSE: &str = "\u{E711}";
     pub const ADD: &str = "\u{E710}";
     pub const DOCUMENT: &str = "\u{E8A5}";

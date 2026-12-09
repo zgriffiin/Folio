@@ -23,6 +23,7 @@ impl App {
             pinned: None,
             text_selection: None,
             waiting: Waiting::default(),
+            search: None,
         });
         self.next_tab += 1;
         self.active = self.tabs.len() - 1;

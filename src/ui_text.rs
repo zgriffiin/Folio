@@ -16,8 +16,8 @@ const MULTI_CLICK_DISTANCE: f32 = 6.0;
 const SCROLL_EDGE: f32 = 32.0;
 
 /// Where the text of a page is on screen.
-struct Placed {
-    text: Arc<PageText>,
+pub struct Placed {
+    pub text: Arc<PageText>,
     /// The page on screen.
     rect: Rect,
     /// Quarter turns from the upright text to the page as shown.
@@ -25,7 +25,7 @@ struct Placed {
 }
 
 impl Placed {
-    fn new(text: Arc<PageText>, page: PageRef, rect: Rect) -> Self {
+    pub fn new(text: Arc<PageText>, page: PageRef, rect: Rect) -> Self {
         let turns = (text.turns + page.turns) % 4;
         Self { text, rect, turns }
     }
@@ -43,7 +43,7 @@ impl Placed {
         )
     }
 
-    fn to_screen(&self, r: Rect) -> Rect {
+    pub fn to_screen(&self, r: Rect) -> Rect {
         let r = turn_rect(r, self.text.size, self.turns);
         let scale = self.scale();
         Rect::from_min_max(
@@ -134,7 +134,9 @@ pub fn text_layer(app: &mut App, ui: &mut Ui, rects: &[Rect], origin: Vec2, view
         .collect();
     settle(app, &pages);
     pointer(app, ui, &resp, &pages, &screen, area);
+    crate::ui_search::highlights(app, ui, &placed, &pages);
     paint(app, ui, &placed, p);
+    crate::ui_search::reveal(app, ui, &pages, &screen, area);
     let over_text = resp.hover_pos().is_some_and(|pos| {
         placed
             .iter()

@@ -18,7 +18,10 @@ const MAX_RENDER_WIDTH: u32 = 3200;
 pub fn viewer(app: &mut App, ui: &mut Ui, p: &Palette) {
     egui::CentralPanel::default()
         .frame(Frame::new().fill(theme::canvas(p)))
-        .show(ui, |ui| pages(app, ui, p));
+        .show(ui, |ui| {
+            pages(app, ui, p);
+            crate::ui_search::search_box(app, ui, p);
+        });
 }
 
 /// Page rectangles in content coordinates, and the content size.
