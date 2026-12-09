@@ -4,6 +4,7 @@
 //! document with `Edit::Insert`, so undo works like for any other change.
 
 use super::App;
+use super::tabs::apply_edit;
 use crate::doc::{Edit, PageRef};
 use crate::engine::Opened;
 use crate::worker::{Command, Placement};
@@ -34,41 +35,55 @@ impl App {
                 after,
             },
             size: self.page_size(page),
+            ticket: None,
         };
         self.blanking += 1;
         self.worker.send(command);
     }
 
     /// The worker made the blank page: insert it next to the page it was meant for, unless its
-    /// tab was closed, or that page is gone or shows more than once now.
-    pub(super) fn blank_ready(&mut self, tab: u64, place: Placement, result: Result<Opened, String>) {
+    /// tab was closed, that page is gone or shows more than once now, or the assistant's request
+    /// that asked for it (with `ticket`) was stopped.
+    pub(super) fn blank_ready(
+        &mut self,
+        tab: u64,
+        (place, ticket): (Placement, Option<u64>),
+        result: Result<Opened, String>,
+    ) {
         self.blanking = self.blanking.saturating_sub(1);
-        let opened = match result {
-            Ok(opened) => opened,
-            Err(error) => {
-                self.tell(format!("Could not add a blank page. {error}"), true);
-                return;
+        if ticket.is_some_and(|t| !self.blank_wanted(t)) {
+            // Known to `sizes`, the unused blank PDF is closed with the other unused sources.
+            if let Ok(opened) = result {
+                self.sizes.insert(opened.id, opened.sizes);
             }
-        };
-        let page = PageRef::new(opened.id, 0);
-        self.sizes.insert(opened.id, opened.sizes);
-        if let Some(index) = self.tabs.iter().position(|t| t.id == tab) {
-            match position_for(self.tabs[index].doc.pages(), place) {
-                Some(at) => {
-                    self.edit_tab(index, &Edit::Insert { pages: vec![page], at });
-                }
-                None => self.tell(
-                    "The page for the blank page changed meanwhile. No blank page was added.",
-                    true,
-                ),
-            }
+            return self.release_unused_sources();
+        }
+        let before = self.revision(tab).unwrap_or_default();
+        let outcome = self.insert_blank_page(tab, place, result);
+        if let Err(error) = &outcome {
+            self.tell(error.clone(), true);
+        }
+        if let Some(ticket) = ticket {
+            self.blank_answered(tab, (ticket, before), &outcome);
         }
         self.release_unused_sources();
+    }
+
+    fn insert_blank_page(&mut self, tab: u64, place: Placement, result: Result<Opened, String>) -> Result<(), String> {
+        let opened = result.map_err(|error| format!("Could not add a blank page. {error}"))?;
+        let page = PageRef::new(opened.id, 0);
+        self.sizes.insert(opened.id, opened.sizes);
+        let Some(index) = self.tabs.iter().position(|t| t.id == tab) else {
+            return Ok(());
+        };
+        let at = position_for(self.tabs[index].doc.pages(), place)
+            .ok_or("The page for the blank page changed meanwhile. No blank page was added.")?;
+        apply_edit(&mut self.tabs[index], &Edit::Insert { pages: vec![page], at }).map_err(|e| e.to_string())
     }
 }
 
 /// Which pages are in the list, in order, with their turns, which tell copies apart.
-fn fingerprint(pages: &[PageRef]) -> u64 {
+pub(super) fn fingerprint(pages: &[PageRef]) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
     pages.hash(&mut hasher);

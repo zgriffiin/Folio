@@ -1,6 +1,6 @@
 //! The header row: the tabs (when they are on top) and the toolbar, in one row.
 
-use crate::app::{Action, App, Tab, Zoom};
+use crate::app::{Act, Action, App, Tab, Zoom};
 use crate::doc::Edit;
 use crate::settings::TabsAt;
 use crate::theme::{Palette, icon};
@@ -95,6 +95,12 @@ fn view_tools(tab: &Tab) -> Vec<Item> {
             Action::SetZoom(Zoom::FitPage),
         ),
         Item::Separator,
+        tool(
+            icon::ASSISTANT,
+            "AI assistant (Ctrl+Shift+A)",
+            true,
+            Action::Assistant(Act::Toggle),
+        ),
         tool(icon::SETTINGS, "Open settings", true, Action::OpenSettings),
     ]
 }

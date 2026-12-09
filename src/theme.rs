@@ -33,6 +33,8 @@ pub mod icon {
     pub const DOCUMENT: &str = "\u{E8A5}";
     /// A gear.
     pub const SETTINGS: &str = "\u{E713}";
+    /// Two speech bubbles, for the assistant.
+    pub const ASSISTANT: &str = "\u{E8F2}";
 }
 
 #[derive(Clone, Copy)]

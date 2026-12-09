@@ -1,5 +1,9 @@
 //! App state and the actions the UI asks for. Drawing lives in the `ui_*` modules.
 
+mod assistant;
+mod assistant_events;
+mod assistant_summary;
+mod assistant_tools;
 mod blank;
 mod files;
 mod goto;
@@ -21,6 +25,7 @@ use crate::text::{TextSelection, Waiting};
 use crate::textures::Textures;
 use crate::theme;
 use crate::worker::{Command, Worker};
+pub use assistant::{Act, Assistant, Chat, Entry, Offer, Work};
 use eframe::egui;
 pub use goto::GoTo;
 pub use prefs::{KeyState, SettingsWindow};
@@ -134,6 +139,8 @@ pub enum Action {
     CloseSearch,
     /// Go to the next (`true`) or the previous match.
     SearchGo(bool),
+    /// A control of the assistant panel.
+    Assistant(Act),
 }
 
 pub enum Closing {
@@ -193,6 +200,7 @@ pub struct App {
     pub(crate) last_press: Option<(f64, egui::Pos2, u8)>,
     /// True while the pointer drags out a text selection.
     pub(crate) selecting_text: bool,
+    pub(crate) assistant: Assistant,
 }
 
 const LETTER: PageSize = PageSize {
@@ -202,7 +210,9 @@ const LETTER: PageSize = PageSize {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> Result<Self, String> {
-        Self::with_paths(cc, files, settings::default_path(), api_key::default_path())
+        let mut app = Self::with_paths(cc, files, settings::default_path(), api_key::default_path())?;
+        app.assistant.real_api = true;
+        Ok(app)
     }
 
     /// Like `new`, with settings read from and saved to `settings_path` instead of the user's
@@ -256,6 +266,7 @@ impl App {
             pending_copy: None,
             last_press: None,
             selecting_text: false,
+            assistant: Assistant::default(),
         };
         app.open(files);
         Ok(app)
@@ -339,6 +350,7 @@ impl App {
             Action::OpenSearch => self.open_search(),
             Action::CloseSearch => self.close_search(),
             Action::SearchGo(forward) => self.search_go(forward),
+            Action::Assistant(act) => self.assistant_act(ctx, act),
             Action::ClearTextSelection => {
                 if let Some(tab) = self.tab_mut() {
                     tab.text_selection = None;
@@ -346,15 +358,6 @@ impl App {
             }
         }
         ctx.request_repaint();
-    }
-
-    fn open_dialog(&mut self) {
-        if let Some(paths) = rfd::FileDialog::new()
-            .add_filter("PDF documents", &["pdf"])
-            .pick_files()
-        {
-            self.open(paths);
-        }
     }
 
     /// Opens files in new tabs, or switches to a tab that shows the file already. Paths are
