@@ -122,7 +122,10 @@ fn draw_pages(app: &mut App, ui: &Ui, rects: &[Rect], viewport: Rect, origin: eg
 /// GPU texture (`max_side`), so very large zooms scale up a smaller render.
 fn render_width(size: egui::Vec2, ppp: f32, max_side: usize) -> u32 {
     let limit = MAX_RENDER_WIDTH.min(widest_render(size, RENDER_STEP, max_side));
-    (((size.x * ppp) as u32).div_ceil(RENDER_STEP) * RENDER_STEP).clamp(RENDER_STEP, limit)
+    // `limit` wins over the minimum width: a thin page must still fit.
+    (((size.x * ppp) as u32).div_ceil(RENDER_STEP) * RENDER_STEP)
+        .max(RENDER_STEP)
+        .min(limit)
 }
 
 /// The page that covers the upper third of the view.

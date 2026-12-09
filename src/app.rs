@@ -212,7 +212,16 @@ impl App {
             }
         }
         let wanted = self.textures.take_wanted();
+        let max_side = ctx.input(|i| i.max_texture_side);
         for (key, result) in self.worker.exchange(wanted) {
+            // The GPU painter ends the app on a texture over its limit, so refuse it here.
+            let result = result.and_then(|image| {
+                if image.width().max(image.height()) > max_side {
+                    Err("The page is too thin or too wide to draw.".to_string())
+                } else {
+                    Ok(image)
+                }
+            });
             match result {
                 Ok(image) => self.textures.insert(ctx, key, image),
                 Err(error) => {

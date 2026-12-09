@@ -151,6 +151,45 @@ fn zooming_in_does_not_freeze_the_window() {
     assert!(slowest < Duration::from_millis(250), "a frame took {slowest:?}");
 }
 
+/// The sizes of the page textures the app has given the GPU.
+fn page_textures(harness: &Harness<'_, App>) -> Vec<[usize; 2]> {
+    let manager = harness.ctx.tex_manager();
+    let manager = manager.read();
+    manager
+        .allocated()
+        .filter(|(_, meta)| meta.name.starts_with("page-"))
+        .map(|(_, meta)| meta.size)
+        .collect()
+}
+
+fn assert_textures_fit(harness: &Harness<'_, App>) {
+    let max = harness.ctx.input(|i| i.max_texture_side);
+    let sizes = page_textures(harness);
+    assert!(
+        sizes.iter().all(|s| s[0] <= max && s[1] <= max),
+        "page textures {sizes:?} must fit the GPU limit of {max}"
+    );
+}
+
+/// The GPU painter ends the app, losing unsaved edits in every tab, when it gets a texture
+/// larger than its limit. A thin page is drawn narrower so it fits; a page too thin to draw
+/// at all is reported instead.
+#[test]
+fn pages_with_extreme_shapes_never_exceed_the_texture_limit() {
+    // Widths in points; every page is 200 points tall.
+    let files = make_pdfs("extreme", &[("x.pdf", &[0.4, 0.05, 0.01, 200.0])]);
+    let mut harness = start(files);
+    wait_for(&mut harness, "x.pdf");
+    wait_until(&mut harness, "the thin page to be drawn", |h| {
+        page_textures(h).iter().any(|s| s[1] >= 100 * s[0])
+    });
+    assert_textures_fit(&harness);
+    wait_until(&mut harness, "a report that a page could not be shown", |h| {
+        h.query_by_label_contains("could not be shown").is_some()
+    });
+    assert_textures_fit(&harness);
+}
+
 #[test]
 fn keys_do_not_change_documents_behind_the_close_dialog() {
     let files = make_pdfs("dialog-keys", &[("k.pdf", &[100.0, 150.0])]);

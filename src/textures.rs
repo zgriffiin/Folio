@@ -26,11 +26,14 @@ pub struct Textures {
 }
 
 /// The widest render, a multiple of `step`, at which a page shown at `size` still fits in one
-/// GPU texture of `max_side` pixels on each side.
+/// GPU texture of `max_side` pixels on each side. A page too thin for even one `step` gets
+/// the widest render below it that fits, and at least 1 pixel.
 pub fn widest_render(size: egui::Vec2, step: u32, max_side: usize) -> u32 {
+    // Some GPUs allow more than the engine renders.
+    let max_side = max_side.min(crate::engine::MAX_RENDER_SIDE as usize);
     let aspect = (size.x / size.y.max(1.0)).min(1.0);
     let fits = (max_side.saturating_sub(1) as f32 * aspect) as u32;
-    (fits / step * step).max(step)
+    if fits < step { fits.max(1) } else { fits / step * step }
 }
 
 #[derive(Clone, Copy)]
@@ -124,6 +127,33 @@ impl Textures {
             if let Some(entry) = self.entries.remove(&key) {
                 self.bytes -= entry.bytes;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A render at the widest width fits both the GPU and the engine's own limit, whichever is
+    /// smaller, so the engine never refuses a render the UI asked for.
+    #[test]
+    fn the_widest_render_fits_the_gpu_and_the_engine() {
+        let cases = [
+            (10.0, 2000.0, 32768),
+            (2.0, 1000.0, 16384),
+            (0.4, 200.0, 2048),
+            (612.0, 792.0, 32768),
+            (2000.0, 10.0, 32768),
+        ];
+        for (w, h, gpu) in cases {
+            let limit = gpu.min(crate::engine::MAX_RENDER_SIDE as usize) as f32;
+            let width = widest_render(egui::vec2(w, h), 64, gpu) as f32;
+            let height = (width * h / w).round();
+            assert!(
+                width <= limit && height <= limit,
+                "{w}x{h} on a {gpu} GPU: {width}x{height}"
+            );
         }
     }
 }
