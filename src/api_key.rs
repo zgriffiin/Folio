@@ -110,8 +110,8 @@ pub fn load(path: &Path, protector: &impl KeyProtector) -> Result<Option<ApiKey>
     ApiKey::new(&text).map(Some)
 }
 
-/// Deletes the stored key, and any backup copies of it that an interrupted save left in its
-/// folder (`.folio-*.old`). A key that is not there is not an error.
+/// Deletes the stored key, and any copies of it that an interrupted save left in its folder
+/// (`.folio-*.old` and `.folio-*.tmp`). A key that is not there is not an error.
 pub fn remove(path: &Path) -> io::Result<()> {
     let key = match std::fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -120,8 +120,8 @@ pub fn remove(path: &Path) -> io::Result<()> {
     key.and(remove_backups(path.parent()))
 }
 
-/// Deletes every backup that `write_atomically` names (`.folio-*.old`) in `folder`. It tries
-/// all of them, and reports the first failure.
+/// Deletes every backup and temporary file that `write_atomically` names (`.folio-*.old`,
+/// `.folio-*.tmp`) in `folder`. It tries all of them, and reports the first failure.
 fn remove_backups(folder: Option<&Path>) -> io::Result<()> {
     let Some(folder) = folder else { return Ok(()) };
     let entries = match std::fs::read_dir(folder) {
@@ -131,7 +131,7 @@ fn remove_backups(folder: Option<&Path>) -> io::Result<()> {
     let mut first_error = Ok(());
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(".folio-") && name.ends_with(".old") {
+        if name.starts_with(".folio-") && (name.ends_with(".old") || name.ends_with(".tmp")) {
             let removed = std::fs::remove_file(entry.path());
             first_error = first_error.and(removed);
         }
@@ -198,8 +198,8 @@ mod tests {
         let (_dir, path) = temp_key("backups");
         store(&path, &ApiKey::new(KEY).unwrap(), &TestProtector(7)).unwrap();
         let folder = path.parent().unwrap();
-        // What a save that was cut short can leave behind: copies of the old, wrapped key.
-        for name in [".folio-1-1.old", ".folio-22-3.old", "notes.txt"] {
+        // What a save that was cut short can leave behind: copies of the old or new wrapped key.
+        for name in [".folio-1-1.old", ".folio-22-3.old", ".folio-5-0.tmp", "notes.txt"] {
             std::fs::write(folder.join(name), b"wrapped").unwrap();
         }
         remove(&path).unwrap();
