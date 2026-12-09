@@ -73,17 +73,89 @@ fn rendering_applies_extra_rotation_to_the_bitmap() {
     }
 }
 
+/// The page shape comes from an untrusted PDF, so it must not size the bitmap without limit:
+/// a thin page would otherwise ask for gigabytes.
+#[test]
+fn rendering_refuses_bitmaps_longer_than_the_limit() {
+    let mut lib = Library::new().unwrap();
+    let pdf = lib
+        .open_bytes(lib.blank_pdf(&[size(0.01, 200.0), size(100.0, 200.0)]).unwrap())
+        .unwrap();
+    // (page, pixel width, whether it renders)
+    let cases = [(0, 1, false), (1, 8192, true), (1, 8193, false)];
+    for (index, width, renders) in cases {
+        let result = lib.render(PageRef::new(pdf.id, index), width);
+        assert_eq!(result.is_ok(), renders, "page {index} at width {width}");
+    }
+}
+
+/// `path` with `suffix` added to its file name.
+fn with_suffix(path: &std::path::Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+/// Saving over a file replaces its pages and nothing else. It keeps the file's alternate data
+/// streams, such as Windows' "downloaded from the internet" mark, so other PDF readers still
+/// treat the file with care. It never writes through or deletes a file that someone placed at
+/// a temporary name, and it leaves no temporary file behind.
 #[test]
 fn saving_over_an_open_source_file_works() {
     let mut lib = Library::new().unwrap();
     let path = scratch("overwrite.pdf");
     std::fs::write(&path, lib.blank_pdf(&[size(100.0, 100.0), size(200.0, 100.0)]).unwrap()).unwrap();
+    let mark = "[ZoneTransfer]\r\nZoneId=3\r\n";
+    std::fs::write(with_suffix(&path, ":Zone.Identifier"), mark).unwrap();
+    // The temporary names that a save picks first, now and in earlier versions.
+    let planted = [
+        with_suffix(&path, ".folio-tmp"),
+        with_suffix(&path, &format!(".{}-0.folio-tmp", std::process::id())),
+    ];
+    for file in &planted {
+        std::fs::write(file, "planted").unwrap();
+    }
     let opened = lib.open(&path).unwrap();
 
     lib.save(&[PageRef::new(opened.id, 1)], &path).unwrap();
 
     assert_eq!(lib.open(&path).unwrap().sizes, vec![size(200.0, 100.0)]);
-    assert!(!path.with_extension("pdf.folio-tmp").exists());
+    let kept = std::fs::read_to_string(with_suffix(&path, ":Zone.Identifier"));
+    assert_eq!(kept.ok().as_deref(), Some(mark), "the internet mark is kept");
+    for file in &planted {
+        assert_eq!(
+            std::fs::read_to_string(file).ok().as_deref(),
+            Some("planted"),
+            "{file:?}"
+        );
+        std::fs::remove_file(file).unwrap();
+    }
+    let leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("overwrite.pdf.") && name.ends_with(".folio-tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "temporary files left: {leftovers:?}");
+}
+
+/// A path longer than Windows' old 260-character limit saves like any other, both as a new
+/// file and over an existing one.
+#[test]
+fn saving_works_on_paths_longer_than_260_characters() {
+    let mut lib = Library::new().unwrap();
+    let dir = scratch("long-path").join("x".repeat(120)).join("y".repeat(120));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("long.pdf");
+    assert!(path.as_os_str().len() > 260);
+    let pdf = lib
+        .open_bytes(lib.blank_pdf(&[size(100.0, 100.0), size(200.0, 100.0)]).unwrap())
+        .unwrap();
+
+    lib.save(&[PageRef::new(pdf.id, 0), PageRef::new(pdf.id, 1)], &path)
+        .unwrap();
+    lib.save(&[PageRef::new(pdf.id, 1)], &path).unwrap();
+
+    assert_eq!(lib.open(&path).unwrap().sizes, vec![size(200.0, 100.0)]);
 }
 
 #[test]

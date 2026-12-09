@@ -18,7 +18,7 @@ Folio is a Windows-only PDF viewer and page editor in Rust: egui/eframe for the 
 
 - Every change to a document goes through `doc::Edit` and `Document::apply`. Buttons, shortcuts, drag and drop, and the planned AI assistant all use it, so undo and validation work the same everywhere. Do not change a page list directly.
 - PDFium runs only on the worker thread (`src/worker.rs`). The UI never calls `engine::Library` directly.
-- Saving writes a temporary file and renames it over the target (`engine::write_atomically`); keep that, so a failed save never damages the user's file.
+- Saving writes a new, exclusively created temporary file and replaces the target with `ReplaceFileW` (`engine::write_atomically`); keep that, so a failed save never damages the user's file, and the file keeps its permissions and its "downloaded from the internet" mark.
 - Pin new crates to versions at least 48 hours old.
 
 ## Commits

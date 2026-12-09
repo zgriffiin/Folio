@@ -2,9 +2,9 @@ $ErrorActionPreference = 'Stop'
 # Pinned PDFium build from bblanchon/pdfium-binaries (BSD-3-Clause / Apache-2.0).
 # The tag must match the pdfium_<n> feature of pdfium-render in Cargo.toml.
 # This is the build without V8, so PDF JavaScript never runs.
-$tag = 'chromium/8125'
+$tag = 'chromium/8179'
 $asset = 'pdfium-win-x64.tgz'
-$sha256 = '9a964261760cff52570aabf038ab346d3a5034dd8b30d0d5fe8861235d356b8b'
+$sha256 = '836a77c9053f624839c66010cddea7b675628a36b8831d2330178bb169d241b6'
 $root = Split-Path $PSScriptRoot -Parent
 $target = Join-Path $root 'deps\pdfium'
 $marker = Join-Path $target '.folio-verified'

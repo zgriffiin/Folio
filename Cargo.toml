@@ -11,8 +11,9 @@ publish = false
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
 egui = { version = "0.37", default-features = false }
 # The pdfium_<n> feature must match the PDFium build that scripts/get-pdfium.ps1 fetches.
-pdfium-render = { version = "=0.9.6", default-features = false, features = ["pdfium_8125", "thread_safe"] }
+pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdfium_8179", "thread_safe"] }
 rfd = { version = "0.18", default-features = false }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 egui_kittest = { version = "0.37", features = ["eframe"] }

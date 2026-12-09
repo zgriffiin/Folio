@@ -8,7 +8,7 @@ mod text;
 use crate::doc::{PageRef, SourceId};
 use pdfium_render::prelude::*;
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -32,6 +32,11 @@ impl PageSize {
         }
     }
 }
+
+/// The longest side of a render, in pixels. The page shape comes from an untrusted PDF, so a
+/// thin page could otherwise ask for a bitmap of gigabytes. Also the largest GPU texture
+/// side that is common.
+pub(crate) const MAX_RENDER_SIDE: u32 = 16384;
 
 /// A rendered page as RGBA pixels.
 pub struct Bitmap {
@@ -179,6 +184,9 @@ impl Library {
         .turned(page.turns);
         let width = width.max(1);
         let height = ((width as f32) * size.height / size.width).round().max(1.0) as u32;
+        if width.max(height) > MAX_RENDER_SIDE {
+            return Err("The page is too thin or too wide to draw.".into());
+        }
         // PDFium sizes the bitmap before rotating, so it is given the unrotated size.
         let (w, h) = if page.turns % 2 == 1 {
             (height, width)
@@ -251,20 +259,135 @@ fn runs(pages: &[PageRef]) -> Vec<&[PageRef]> {
     result
 }
 
-/// Writes to a temporary file in the same folder, flushes it to disk, then replaces the target.
-fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut temp = path.as_os_str().to_owned();
-    temp.push(".folio-tmp");
-    let temp = PathBuf::from(temp);
-    let result = (|| {
-        let mut file = std::fs::File::create(&temp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&temp, path)
-    })();
-    if result.is_err() {
+/// Writes to a new temporary file in the same folder, flushes it to disk, then replaces the
+/// target with it.
+fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let (temp, mut file) = create_temp(path)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(error) = written {
         let _ = std::fs::remove_file(&temp);
+        return Err(error);
     }
-    result
+    let Err(error) = replace(path, &temp) else {
+        return Ok(());
+    };
+    if !path.exists() {
+        // A failed replace may have moved the target away; the temporary file may be the only
+        // copy, so it stays.
+        let message = format!("{error} The saved document is in {}", temp.display());
+        return Err(io::Error::new(error.kind(), message));
+    }
+    let _ = std::fs::remove_file(&temp);
+    Err(error)
+}
+
+/// Creates a temporary file next to `path`. Creation is exclusive, so a file that someone
+/// placed at the name is never written through or deleted; the next name is tried instead.
+/// No one else can open the file while it is written.
+fn create_temp(path: &Path) -> io::Result<(PathBuf, std::fs::File)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    for n in 0..100 {
+        let mut name = path.as_os_str().to_owned();
+        name.push(format!(".{}-{n}.folio-tmp", std::process::id()));
+        let temp = PathBuf::from(name);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(&temp);
+        match file {
+            Ok(file) => return Ok((temp, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no free temporary file name",
+    ))
+}
+
+/// Moves `temp` over `target`. An existing target is replaced with `ReplaceFileW`, which keeps
+/// the target's permissions and alternate data streams, such as Windows' "downloaded from the
+/// internet" mark, so other PDF readers still treat the file with care.
+/// Permissions or streams that cannot be carried over do not stop the save.
+fn replace(target: &Path, temp: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_SYMLINK_NOT_SUPPORTED, ERROR_UNABLE_TO_MOVE_REPLACEMENT,
+        ERROR_UNABLE_TO_MOVE_REPLACEMENT_2,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        REPLACEFILE_IGNORE_ACL_ERRORS, REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW,
+    };
+
+    let (target_w, temp_w) = (verbatim(target)?, verbatim(temp)?);
+    // SAFETY: both names are NUL-terminated UTF-16 strings that live until the call returns,
+    // and the optional backup name, exclude and reserved arguments are null.
+    let replaced = unsafe {
+        ReplaceFileW(
+            target_w.as_ptr(),
+            temp_w.as_ptr(),
+            std::ptr::null(),
+            REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if replaced != 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error().and_then(|code| u32::try_from(code).ok()) {
+        // There is no file to replace yet; the target is a link, which a rename replaces as
+        // before; or ReplaceFileW moved the target away but could not move the new file in,
+        // which a rename finishes.
+        Some(
+            ERROR_FILE_NOT_FOUND
+            | ERROR_SYMLINK_NOT_SUPPORTED
+            | ERROR_UNABLE_TO_MOVE_REPLACEMENT
+            | ERROR_UNABLE_TO_MOVE_REPLACEMENT_2,
+        ) => std::fs::rename(temp, target),
+        _ => Err(error),
+    }
+}
+
+/// `path` as an absolute, NUL-terminated `\\?\` path, so a Windows call accepts it beyond 260
+/// characters, as the standard library's own file calls do.
+fn verbatim(path: &Path) -> io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Prefix};
+
+    let absolute = std::path::absolute(path)?;
+    let wide: Vec<u16> = absolute.as_os_str().encode_wide().collect();
+    // `\\server\share\…` becomes `\\?\UNC\server\share\…`; `C:\…` becomes `\\?\C:\…`.
+    let (prefix, skip) = match absolute.components().next() {
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)) => (r"\\?\", 0),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::UNC(..)) => (r"\\?\UNC", 1),
+        _ => ("", 0),
+    };
+    Ok(prefix
+        .encode_utf16()
+        .chain(wide[skip..].iter().copied())
+        .chain([0])
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verbatim_paths_keep_drive_and_network_paths_apart() {
+        let cases = [
+            (r"C:\docs\a.pdf", r"\\?\C:\docs\a.pdf"),
+            (r"C:\docs\..\a.pdf", r"\\?\C:\a.pdf"),
+            (r"\\server\share\a.pdf", r"\\?\UNC\server\share\a.pdf"),
+            (r"\\?\C:\docs\a.pdf", r"\\?\C:\docs\a.pdf"),
+        ];
+        for (path, expected) in cases {
+            let wide = verbatim(Path::new(path)).unwrap();
+            assert_eq!(String::from_utf16(&wide).unwrap(), format!("{expected}\0"), "{path}");
+        }
+    }
 }
