@@ -111,6 +111,8 @@ fn get_document_and_copy_to_clipboard() {
     let gate = fake.then_held(calls("t2", "copy_to_clipboard", json!({"text": "copied by Claude"})));
     fake.then(200, says("Done."));
     let mut harness = start_assistant(files, &fake, true);
+    // "Ask first" shows a copy as a card; this mode copies at once.
+    apply_straight_away(&mut harness);
     ask(&mut harness, "describe it and copy something");
     wait_requests(&mut harness, &fake, 2);
     gate.send(()).unwrap();

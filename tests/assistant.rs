@@ -14,12 +14,15 @@ fn three_pages(test: &str) -> Vec<std::path::PathBuf> {
     make_pdfs(test, &[("a.pdf", &[100.0, 110.0, 120.0])])
 }
 
+/// An answer as the API might send it: keys out of alphabetical order, and a block type Folio
+/// does not know. It must go back byte for byte.
+const UNSORTED: &str = r#"{"stop_reason":"tool_use","content":[{"type":"thinking","thinking":"","signature":"zz"},{"type":"fallback","z":1,"a":{"y":2,"b":3}},{"type":"tool_use","name":"delete_pages","id":"t1","input":{"pages":[2]}}]}"#;
+
 #[test]
 fn ask_first_shows_a_card_apply_deletes_the_page_and_ctrl_z_restores_it() {
-    let fake = FakeClaude::new(vec![
-        calls("t1", "delete_pages", json!({"pages": [2]})),
-        says("I deleted page 2."),
-    ]);
+    let fake = FakeClaude::empty();
+    fake.then_raw(UNSORTED);
+    fake.then(200, says("I deleted page 2."));
     let mut harness = start_assistant(three_pages("ai-apply"), &fake, true);
     ask(&mut harness, "delete page 2");
     wait_for(&mut harness, "Delete page 2");
@@ -45,9 +48,12 @@ fn ask_first_shows_a_card_apply_deletes_the_page_and_ctrl_z_restores_it() {
     // The request carried the key, the model and the answer as it came.
     assert_eq!(fake.header(0, "x-api-key").as_deref(), Some(TEST_KEY));
     assert_eq!(fake.body(1)["model"], "claude-opus-5-5");
-    assert_eq!(
-        fake.body(1)["messages"][1]["content"],
-        calls("t1", "delete_pages", json!({"pages": [2]}))["content"]
+    let content = &UNSORTED[UNSORTED.find("[{").unwrap()..UNSORTED.len() - 1];
+    assert!(
+        fake.raw(1)
+            .contains(&format!(r#"{{"role":"assistant","content":{content}}}"#)),
+        "the answer went back changed: {}",
+        fake.raw(1)
     );
 }
 
@@ -78,17 +84,14 @@ fn apply_straight_away_changes_the_pages_without_a_card() {
         says("Deleted page 3."),
     ]);
     let mut harness = start_assistant(three_pages("ai-now"), &fake, true);
-    harness.get_by_label("AI assistant (Ctrl+Shift+A)").click();
-    wait_for(&mut harness, "Apply straight away");
-    harness.get_by_label("Apply straight away").click();
-    harness.run_steps(2);
+    apply_straight_away(&mut harness);
     ask(&mut harness, "delete the last page");
     wait_for(&mut harness, "Deleted page 3.");
     assert!(harness.query_by_label("Page 3").is_none());
     assert!(harness.query_by_label("Apply").is_none(), "no card was shown");
     assert!(
         harness
-            .query_by_label("Delete page 3: done. Ctrl+Z undoes it.")
+            .query_by_label("Deleted page 3. Not saved yet: Ctrl+S saves, Ctrl+Z undoes.")
             .is_some()
     );
 
@@ -116,21 +119,46 @@ fn stop_ends_a_request_and_the_next_message_still_works() {
     wait_requests(&mut harness, &fake, 1);
     harness.get_by_label("Stop").click();
     wait_for(&mut harness, "Stopped.");
-    gate.send(()).unwrap();
-    harness.run_steps(5);
-    assert!(
-        harness.query_by_label("Apply").is_none(),
-        "the stopped request shows no card"
-    );
 
+    // The next message goes at once, without waiting for the abandoned request.
     ask(&mut harness, "hello");
     wait_for(&mut harness, "Hello again.");
-    // The stopped tool call got a result, so the conversation is still valid.
-    let results = fake.tool_results(1);
-    assert_eq!(results[0]["tool_use_id"], "t1");
-    assert_eq!(results[0]["is_error"], json!(true));
-    let last = fake.body(1)["messages"].as_array().unwrap().last().unwrap().clone();
-    assert_eq!(last["content"].as_array().unwrap().last().unwrap()["text"], "hello");
+    let messages = fake.body(1)["messages"].clone();
+    assert_eq!(
+        messages.as_array().unwrap().len(),
+        1,
+        "the abandoned answer is not kept"
+    );
+    let texts: Vec<&str> = messages[0]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(texts, ["delete page 1", "hello"]);
+
+    // The abandoned answer arrives late and changes nothing.
+    gate.send(()).unwrap();
+    harness.run_steps(10);
+    assert!(
+        harness.query_by_label("Apply").is_none(),
+        "no card from the old request"
+    );
+    assert!(harness.query_by_label("Page 1").is_some());
+}
+
+#[test]
+fn ctrl_shift_a_closes_the_panel_from_the_message_box() {
+    let fake = FakeClaude::empty();
+    let mut harness = start_assistant(three_pages("ai-toggle"), &fake, true);
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::A);
+    wait_for(&mut harness, MESSAGE_BOX);
+    // Opening the panel puts the keyboard in the message box.
+    harness.run_steps(2);
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::A);
+    wait_until(&mut harness, "the panel to close", |h| {
+        h.query_by_label(MESSAGE_BOX).is_none()
+    });
 }
 
 #[test]
@@ -158,17 +186,31 @@ fn the_panel_works_with_tabs_on_the_right_and_inserts_a_blank_page() {
 }
 
 #[test]
-fn without_a_key_the_panel_offers_settings_and_sends_nothing() {
-    let fake = FakeClaude::new(vec![says("never sent")]);
-    let mut harness = start_assistant(three_pages("ai-no-key"), &fake, false);
+fn without_a_key_the_panel_offers_settings_then_sends_the_message_again() {
+    let fake = FakeClaude::new(vec![says("Hello, I can help.")]);
+    let key_file = test_folder("folio-e2e-key", "ai-no-key").join("api-key.bin");
+    let mut harness = start_assistant_with_key_file(three_pages("ai-no-key"), &fake, key_file);
     ask(&mut harness, "hello");
-    wait_for(
-        &mut harness,
-        "Add your Claude API key in Settings to use the assistant.",
-    );
+    wait_until(&mut harness, "the missing key", |h| {
+        h.query_by_label_contains("Get a key at console.anthropic.com")
+            .is_some()
+    });
+    assert_eq!(fake.count(), 0);
+
     harness.get_by_label("Go to Settings").click();
     wait_for(&mut harness, "API key");
-    assert_eq!(fake.count(), 0);
+    harness.get_by_label("API key").click();
+    harness.run_steps(2);
+    harness.get_by_label("API key").type_text(TEST_KEY);
+    harness.run_steps(2);
+    harness.get_by_label("Save key").click();
+    wait_for(&mut harness, "Key saved, ending in 1234");
+    harness.get_by_label("Close").click();
+    wait_for(&mut harness, "Send again");
+    harness.get_by_label("Send again").click();
+    wait_for(&mut harness, "Hello, I can help.");
+    assert_eq!(fake.header(0, "x-api-key").as_deref(), Some(TEST_KEY));
+    assert_eq!(fake.body(0)["messages"][0]["content"][0]["text"], "hello");
 }
 
 #[test]

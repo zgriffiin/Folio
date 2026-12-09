@@ -97,6 +97,7 @@ impl App {
                 .insert((source, index), Arc::new(result.unwrap_or_default()), self.frame);
         }
         self.copy_when_ready(ctx);
+        self.assistant_text_arrived();
     }
 
     /// Copies the active tab's selected text once every selected page's text is read.

@@ -1,6 +1,6 @@
 //! The AI assistant: a conversation with Claude that reads the pages of one tab and changes them.
 //!
-//! Each conversation runs on its own thread, which sends the requests and runs the tool loop.
+//! Each request runs on its own thread, which sends the conversation and runs the tool loop.
 //! The thread never touches a document or PDFium: for each tool call it asks the window
 //! ([`Event::Tool`]), and the window answers from the tab, the text cache and the worker
 //! ([`Handle::answer`]). Edits go through `doc::Edit` like any other change.
@@ -14,12 +14,12 @@ pub mod tools;
 
 pub use api::{API_VERSION, BETA, MODEL};
 pub use http::{HttpRequest, HttpResponse, Transport, Ureq};
+pub use image::fit_width;
 pub use tools::ToolCall;
 
 use crate::api_key::ApiKey;
 use crate::engine::Bitmap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 /// Whether changes wait for the user's Apply or happen at once.
@@ -57,6 +57,8 @@ pub enum Finish {
     BadKey(String),
     /// Busy, overloaded or unreachable: the user may try again.
     Retry(String),
+    /// The API refused the request, for example as too large: a new conversation can help.
+    Rejected(String),
     Failed(String),
     /// The tool loop ran too many rounds.
     TooManySteps,
@@ -70,73 +72,89 @@ pub enum ToolAnswer {
     Pages(Vec<(usize, Result<Bitmap, String>)>),
 }
 
-enum Input {
-    Send { turn: u64, text: String, key: ApiKey },
-    Retry { turn: u64, key: ApiKey },
-    Answer { id: String, answer: ToolAnswer },
-}
-
-/// The window's side of one conversation. Dropping it stops the conversation and its thread.
+/// The window's side of one conversation. Dropping it stops the running request.
 pub struct Handle {
-    inbox: Sender<Input>,
+    shared: Arc<session::Shared>,
+    transport: Arc<dyn Transport>,
+    notify: Arc<dyn Fn() + Send + Sync>,
+    sender: Sender<(u64, Event)>,
     events: Receiver<(u64, Event)>,
-    /// The last turn the user stopped.
-    stopped: Arc<AtomicU64>,
+    /// The number of the latest request.
     turn: u64,
+    /// The user stopped the latest request.
+    stopped: bool,
 }
 
 impl Handle {
-    /// Starts the conversation's thread. `transport` replaces the HTTP client in tests; without
-    /// it, the thread makes one. `notify` is called whenever an event is ready.
-    pub fn start(transport: Option<Arc<dyn Transport>>, notify: impl Fn() + Send + 'static) -> Result<Self, String> {
-        let (inbox, inputs) = channel();
-        let (events_tx, events) = channel();
-        let stopped = Arc::new(AtomicU64::new(0));
-        let session = session::Session::new(inputs, events_tx, stopped.clone(), Box::new(notify));
-        std::thread::Builder::new()
-            .name("assistant".into())
-            .spawn(move || session.run(transport))
-            .map_err(|e| e.to_string())?;
-        Ok(Self {
-            inbox,
+    /// A new conversation. `transport` replaces the HTTP client in tests; without it, the
+    /// conversation makes one. `notify` is called whenever an event is ready.
+    pub fn new(transport: Option<Arc<dyn Transport>>, notify: impl Fn() + Send + Sync + 'static) -> Self {
+        let transport = transport.unwrap_or_else(|| Arc::new(Ureq::for_url(&http::api_url())));
+        let (sender, events) = channel();
+        Self {
+            shared: Arc::default(),
+            transport,
+            notify: Arc::new(notify),
+            sender,
             events,
-            stopped,
             turn: 0,
-        })
+            stopped: false,
+        }
     }
 
     /// Sends the user's message; the answer comes as events.
-    pub fn send(&mut self, text: String, key: ApiKey) {
-        self.turn += 1;
-        let _ = self.inbox.send(Input::Send {
-            turn: self.turn,
-            text,
-            key,
-        });
+    pub fn send(&mut self, text: &str, key: ApiKey) -> Result<(), String> {
+        self.start_turn(Some(text), key)
     }
 
     /// Sends the conversation again after a request failed.
-    pub fn retry(&mut self, key: ApiKey) {
+    pub fn retry(&mut self, key: ApiKey) -> Result<(), String> {
+        self.start_turn(None, key)
+    }
+
+    fn start_turn(&mut self, text: Option<&str>, key: ApiKey) -> Result<(), String> {
         self.turn += 1;
-        let _ = self.inbox.send(Input::Retry { turn: self.turn, key });
+        self.stopped = false;
+        if !self.shared.begin(self.turn, text) {
+            // Only a conversation that waits for Claude's answer can be sent again.
+            let _ = self.sender.send((self.turn, Event::Finished(Finish::Done)));
+            (self.notify)();
+            return Ok(());
+        }
+        let turn = session::Turn {
+            shared: self.shared.clone(),
+            turn: self.turn,
+            key,
+            transport: self.transport.clone(),
+            events: self.sender.clone(),
+            notify: self.notify.clone(),
+        };
+        let spawned = std::thread::Builder::new()
+            .name("assistant".into())
+            .spawn(move || turn.run());
+        spawned.map(drop).map_err(|error| {
+            self.shared.end();
+            error.to_string()
+        })
     }
 
-    /// Stops the running request. Its later events are dropped; tool calls that did not run
-    /// tell Claude the user stopped them.
-    pub fn stop(&self) {
-        self.stopped.store(self.turn, Ordering::SeqCst);
+    /// Stops the running request at once, without waiting for its HTTP call. Its later events
+    /// are dropped, and tool calls that did not run tell Claude the user stopped them.
+    pub fn stop(&mut self) {
+        self.stopped = true;
+        self.shared.end();
     }
 
+    /// The answer to a tool call of the running request.
     pub fn answer(&self, id: String, answer: ToolAnswer) {
-        let _ = self.inbox.send(Input::Answer { id, answer });
+        self.shared.answer(self.turn, id, answer);
     }
 
     /// The events of the running request, oldest first.
     pub fn events(&self) -> Vec<Event> {
-        let stopped = self.stopped.load(Ordering::SeqCst);
         self.events
             .try_iter()
-            .filter(|(turn, _)| *turn == self.turn && *turn > stopped)
+            .filter(|(turn, _)| !self.stopped && *turn == self.turn)
             .map(|(_, event)| event)
             .collect()
     }
@@ -144,6 +162,6 @@ impl Handle {
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        self.stopped.store(u64::MAX, Ordering::SeqCst);
+        self.shared.end();
     }
 }

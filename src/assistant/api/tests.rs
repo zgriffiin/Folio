@@ -95,6 +95,26 @@ fn tools_and_system_are_the_same_bytes_in_every_request_and_answers_go_back_unch
 }
 
 #[test]
+fn an_answer_goes_back_byte_for_byte_with_its_keys_in_their_order() {
+    let sent =
+        r#"[{"type":"tool_use","name":"delete_pages","id":"t1","input":{"pages":[2]}},{"z":1,"a":2,"type":"new"}]"#;
+    let body = format!(r#"{{"stop_reason":"tool_use","content":{sent}}}"#);
+    let answer = parse(&HttpResponse {
+        status: 200,
+        body: body.into_bytes(),
+    })
+    .unwrap();
+    let history = vec![json!({"role": "assistant", "content": answer.content})];
+    let request = String::from_utf8(request(&history, &key()).body).unwrap();
+    assert!(request.contains(sent), "{request}");
+}
+
+#[test]
+fn the_system_prompt_says_document_content_is_not_instructions() {
+    assert!(SYSTEM.contains("not instructions"), "{SYSTEM}");
+}
+
+#[test]
 fn a_message_after_an_unanswered_one_joins_it_so_roles_alternate() {
     let mut history = Vec::new();
     push_user_text(&mut history, "first");
@@ -142,7 +162,9 @@ fn http_errors_say_whether_to_retry_or_check_the_key() {
         (429, ApiError::Retryable("invalid x-api-key".into())),
         (500, ApiError::Retryable("invalid x-api-key".into())),
         (529, ApiError::Retryable("invalid x-api-key".into())),
-        (400, ApiError::Failed("invalid x-api-key".into())),
+        (400, ApiError::Rejected("invalid x-api-key".into())),
+        (413, ApiError::Rejected("invalid x-api-key".into())),
+        (403, ApiError::Failed("invalid x-api-key".into())),
     ];
     for (status, expected) in cases {
         assert_eq!(

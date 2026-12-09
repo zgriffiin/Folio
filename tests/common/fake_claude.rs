@@ -10,15 +10,16 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 enum Scripted {
-    Answer(u16, Value),
+    Answer(u16, Vec<u8>),
     /// An answer sent only once the test opens the gate.
-    Held(u16, Value, Receiver<()>),
+    Held(u16, Vec<u8>, Receiver<()>),
 }
 
 #[derive(Default)]
 struct State {
     script: VecDeque<Scripted>,
-    requests: Vec<(Vec<(String, String)>, Value)>,
+    /// Headers, and the body as sent.
+    requests: Vec<(Vec<(String, String)>, String)>,
 }
 
 /// Shared with the app through an `Arc`, so a test can tell when the conversation's thread has
@@ -40,11 +41,14 @@ impl FakeClaude {
     }
 
     pub fn then(&self, status: u16, answer: Value) {
-        self.0
-            .lock()
-            .unwrap()
-            .script
-            .push_back(Scripted::Answer(status, answer));
+        let bytes = serde_json::to_vec(&answer).unwrap();
+        self.0.lock().unwrap().script.push_back(Scripted::Answer(status, bytes));
+    }
+
+    /// Adds an answer sent exactly as written.
+    pub fn then_raw(&self, answer: &str) {
+        let bytes = answer.as_bytes().to_vec();
+        self.0.lock().unwrap().script.push_back(Scripted::Answer(200, bytes));
     }
 
     /// Adds an answer that waits; the request completes when the returned gate is sent to.
@@ -54,7 +58,7 @@ impl FakeClaude {
             .lock()
             .unwrap()
             .script
-            .push_back(Scripted::Held(200, answer, wait));
+            .push_back(Scripted::Held(200, serde_json::to_vec(&answer).unwrap(), wait));
         gate
     }
 
@@ -64,6 +68,11 @@ impl FakeClaude {
 
     /// The body of request `n` (0-based).
     pub fn body(&self, n: usize) -> Value {
+        serde_json::from_str(&self.raw(n)).unwrap()
+    }
+
+    /// The body of request `n` as sent, to compare bytes.
+    pub fn raw(&self, n: usize) -> String {
         self.0.lock().unwrap().requests[n].1.clone()
     }
 
@@ -107,9 +116,8 @@ impl Transport for FakeClaude {
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.clone()))
                 .collect();
-            state
-                .requests
-                .push((headers, serde_json::from_slice(&request.body).unwrap()));
+            let raw = String::from_utf8(request.body.clone()).unwrap();
+            state.requests.push((headers, raw));
             state.script.pop_front()
         };
         let (status, answer) = match next {
@@ -120,10 +128,7 @@ impl Transport for FakeClaude {
             }
             None => return Err("the test scripted no more answers".into()),
         };
-        Ok(HttpResponse {
-            status,
-            body: serde_json::to_vec(&answer).unwrap(),
-        })
+        Ok(HttpResponse { status, body: answer })
     }
 }
 
@@ -146,15 +151,32 @@ pub fn calls(id: &str, name: &str, input: Value) -> Value {
 pub const TEST_KEY: &str = "sk-ant-test-key-1234";
 
 /// Starts Folio on `files` with the assistant talking to `fake`, with a key when `key` is set.
+/// Without one, the assistant has no key: tests never read `ANTHROPIC_API_KEY`.
 pub fn start_assistant(files: Vec<PathBuf>, fake: &Arc<FakeClaude>, key: bool) -> Harness<'static, App> {
-    let names: Vec<String> = files.iter().map(|f| folio::app::file_name(f)).collect();
-    let mut harness = start(files);
-    for name in &names {
-        wait_for(&mut harness, &format!("Close {name}"));
-    }
+    let mut harness = start(files.clone());
+    wait_for_tabs(&mut harness, &files);
     let key = key.then(|| ApiKey::new(TEST_KEY).unwrap());
     harness.state_mut().use_assistant_backend(fake.clone(), key);
     harness
+}
+
+/// Like `start_assistant` without a key, with Settings keeping a key in `key_file`.
+pub fn start_assistant_with_key_file(
+    files: Vec<PathBuf>,
+    fake: &Arc<FakeClaude>,
+    key_file: PathBuf,
+) -> Harness<'static, App> {
+    let mut harness = start_with_key(files.clone(), None, key_file);
+    wait_for_tabs(&mut harness, &files);
+    harness.state_mut().use_assistant_backend(fake.clone(), None);
+    harness
+}
+
+fn wait_for_tabs(harness: &mut Harness<'_, App>, files: &[PathBuf]) {
+    let names: Vec<String> = files.iter().map(|f| folio::app::file_name(f)).collect();
+    for name in &names {
+        wait_for(harness, &format!("Close {name}"));
+    }
 }
 
 pub const MESSAGE_BOX: &str = "Message to Claude";
@@ -170,6 +192,16 @@ pub fn ask(harness: &mut Harness<'_, App>, text: &str) {
     harness.get_by_label(MESSAGE_BOX).type_text(text);
     harness.run_steps(1);
     harness.key_press(Key::Enter);
+    harness.run_steps(2);
+}
+
+/// Opens the panel and chooses "Apply straight away".
+pub fn apply_straight_away(harness: &mut Harness<'_, App>) {
+    if harness.query_by_label(MESSAGE_BOX).is_none() {
+        harness.get_by_label("AI assistant (Ctrl+Shift+A)").click();
+    }
+    wait_for(harness, "Apply straight away");
+    harness.get_by_label("Apply straight away").click();
     harness.run_steps(2);
 }
 

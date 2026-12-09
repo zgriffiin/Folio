@@ -59,8 +59,32 @@ pub fn describe(call: &ToolCall, len: usize) -> String {
         ToolCall::ReadText(read) => format!("Read the text of {}", pages(read)),
         ToolCall::ViewPages(viewed) => format!("Look at {}", pages(viewed)),
         ToolCall::GoTo(page) => format!("Go to page {page}"),
-        ToolCall::Copy(_) => "Copy text to the clipboard".into(),
+        ToolCall::Copy(text) => format!("Copy this text to the clipboard: \u{201c}{}\u{201d}", preview(text)),
     }
+}
+
+/// The longest preview of copied text, in characters.
+const PREVIEW: usize = 80;
+
+/// The start of `text` on one line, with "…" when it goes on.
+fn preview(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(PREVIEW) {
+        Some((at, _)) => format!("{}\u{2026}", &line[..at]),
+        None => line,
+    }
+}
+
+/// The sentence for a change that was made: "Delete page 3" becomes "Deleted page 3".
+pub fn past(text: &str) -> String {
+    let (verb, rest) = text.split_once(' ').unwrap_or((text, ""));
+    let done = match verb {
+        "Delete" | "Move" | "Rotate" => format!("{verb}d"),
+        "Insert" => "Inserted".into(),
+        "Copy" => "Copied".into(),
+        other => other.into(),
+    };
+    format!("{done} {rest}")
 }
 
 #[cfg(test)]
@@ -130,6 +154,37 @@ mod tests {
         ];
         for (call, expected) in cases {
             assert_eq!(describe(&call, 10), expected, "{call:?}");
+        }
+    }
+
+    #[test]
+    fn a_copy_shows_the_start_of_its_text_on_one_line() {
+        let short = ToolCall::Copy("Total: 42".into());
+        assert_eq!(
+            describe(&short, 3),
+            "Copy this text to the clipboard: \u{201c}Total: 42\u{201d}"
+        );
+        let long = ToolCall::Copy(format!("a\nb {}", "x".repeat(200)));
+        let shown = describe(&long, 3);
+        assert!(shown.contains("\u{201c}a b xxx"), "{shown}");
+        assert!(shown.ends_with("\u{2026}\u{201d}"), "{shown}");
+        assert!(shown.chars().count() < 130, "{shown}");
+    }
+
+    #[test]
+    fn a_change_that_was_made_reads_in_the_past() {
+        let cases = [
+            ("Delete page 3", "Deleted page 3"),
+            ("Move page 1 to the end", "Moved page 1 to the end"),
+            ("Rotate page 2 by 180°", "Rotated page 2 by 180°"),
+            ("Insert a blank page after page 1", "Inserted a blank page after page 1"),
+            (
+                "Copy this text to the clipboard: x",
+                "Copied this text to the clipboard: x",
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(past(text), expected);
         }
     }
 }

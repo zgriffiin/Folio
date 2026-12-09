@@ -1,19 +1,21 @@
 //! The assistant panel's state: one conversation per tab, and what the panel's buttons do.
 //!
-//! Nothing here runs until the user sends a message: the thread, the HTTP client and the key are
-//! made or read then. With no conversation, the per-frame cost is one look at an empty map.
+//! Nothing here runs until the user sends a message: the HTTP client and the key are made or
+//! read then. While no request runs, the per-frame cost is one look at a flag.
 
 use super::App;
 use crate::api_key::ApiKey;
-use crate::assistant::{Event, Finish, Handle, Mode, ToolAnswer, ToolCall, Transport};
+use crate::assistant::{Handle, Mode, ToolAnswer, ToolCall, Transport};
 use crate::doc::PageRef;
 use crate::engine::Bitmap;
-use crate::worker::Placement;
 use eframe::egui;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-const NO_KEY: &str = "Add your Claude API key in Settings to use the assistant.";
+const NO_KEY: &str = "Add your Claude API key in Settings to use the assistant. Get a key at \
+    console.anthropic.com.";
+const NOT_HERE: &str = "The assistant is not available in this run.";
 
 /// A line in the conversation.
 pub enum Entry {
@@ -25,8 +27,9 @@ pub enum Entry {
 }
 
 /// A button under the conversation that helps after a problem.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Offer {
+    #[default]
     None,
     Retry,
     Settings,
@@ -39,13 +42,8 @@ pub struct Pending {
 }
 
 pub enum Work {
-    /// "Ask first": a card waits for Apply or Skip. `revision` is the document's when the card
-    /// appeared; a change made since then makes the card's page numbers wrong.
-    Confirm {
-        call: ToolCall,
-        text: String,
-        revision: u64,
-    },
+    /// "Ask first": a card waits for Apply or Skip.
+    Confirm { call: ToolCall, text: String },
     /// Page text being read: page numbers and pages.
     Read(Vec<(usize, PageRef)>),
     /// Renders being made: tickets with page numbers, and the finished renders.
@@ -53,38 +51,37 @@ pub enum Work {
         tickets: Vec<(u64, usize)>,
         done: Vec<(usize, Result<Bitmap, String>)>,
     },
-    /// A blank page the worker is making.
-    Blank { place: Placement, text: String },
+    /// A blank page the worker is making, by ticket. Without this entry, the page is not
+    /// inserted when it comes.
+    Blank { ticket: u64, text: String },
 }
 
+#[derive(Default)]
 pub struct Chat {
     pub input: String,
     pub log: Vec<Entry>,
     pub running: bool,
     pub pending: Option<Pending>,
     pub offer: Offer,
+    /// A message that was not sent for want of a key, for "Send again".
+    pub unsent: Option<String>,
+    /// The document's revision when Claude last got a tool result, or when the conversation
+    /// began. After a change since then, Claude's page numbers may be wrong.
+    pub(super) seen: Option<u64>,
     handle: Option<Handle>,
 }
 
-impl Default for Chat {
-    fn default() -> Self {
-        Self {
-            input: String::new(),
-            log: Vec::new(),
-            running: false,
-            pending: None,
-            offer: Offer::None,
-            handle: None,
-        }
-    }
-}
-
 impl Chat {
-    /// Answers the pending tool call, or any call when `pending` was already taken.
-    pub(super) fn answer(&self, id: String, answer: ToolAnswer) {
+    /// Answers a tool call of the running request. `revision` is the document's now.
+    pub(super) fn answer(&mut self, id: String, answer: ToolAnswer, revision: Option<u64>) {
         if let Some(handle) = &self.handle {
             handle.answer(id, answer);
+            self.seen = revision.or(self.seen);
         }
+    }
+
+    pub(super) fn events(&self) -> Vec<crate::assistant::Event> {
+        self.handle.as_ref().map(Handle::events).unwrap_or_default()
     }
 }
 
@@ -92,11 +89,15 @@ impl Chat {
 pub enum Act {
     Toggle,
     Send,
+    /// Sends the message that waited for a key.
+    SendAgain,
     Stop,
     Retry,
     /// Apply (`true`) or skip the change on the card.
     Decide(bool),
     SetMode(Mode),
+    /// Ends the tab's conversation and starts an empty one.
+    NewConversation,
 }
 
 #[derive(Default)]
@@ -108,29 +109,35 @@ pub struct Assistant {
     /// Put the keyboard in the message box on the next frame.
     pub focus_input: bool,
     pub(super) next_ticket: u64,
+    /// Set by a request's thread when it has news, so frames without news skip the chats.
+    pub(super) wake: Arc<AtomicBool>,
+    /// Only `App::new` may use the real API and `ANTHROPIC_API_KEY`, so a test that forgot its
+    /// fake never sends anything.
+    pub(super) real_api: bool,
     /// For tests: replaces the HTTP client.
     transport: Option<Arc<dyn Transport>>,
-    /// For tests: replaces the key file and `ANTHROPIC_API_KEY`.
-    test_key: Option<Option<ApiKey>>,
+    /// For tests: a key that replaces the key file.
+    test_key: Option<ApiKey>,
 }
 
 impl App {
-    /// For tests: sends the assistant's requests to `transport` with `key`, and never reads the
-    /// key file or the environment.
+    /// For tests: sends the assistant's requests to `transport`, with `key` when given, or else
+    /// the key saved in Settings. The environment is never read.
     pub fn use_assistant_backend(&mut self, transport: Arc<dyn Transport>, key: Option<ApiKey>) {
         self.assistant.transport = Some(transport);
-        self.assistant.test_key = Some(key);
+        self.assistant.test_key = key;
     }
 
     /// The key for a request: the one saved in Settings, or else `ANTHROPIC_API_KEY`.
     fn assistant_key(&self) -> Result<ApiKey, String> {
         if let Some(key) = &self.assistant.test_key {
-            return key.clone().ok_or_else(|| NO_KEY.to_string());
+            return Ok(key.clone());
         }
         match self.load_api_key() {
             Ok(Some(key)) => Ok(key),
             Ok(None) => std::env::var("ANTHROPIC_API_KEY")
                 .ok()
+                .filter(|_| self.assistant.real_api)
                 .and_then(|text| ApiKey::new(&text).ok())
                 .ok_or_else(|| NO_KEY.to_string()),
             Err(error) => Err(format!(
@@ -139,134 +146,101 @@ impl App {
         }
     }
 
+    pub(super) fn revision(&self, tab: u64) -> Option<u64> {
+        self.tabs.iter().find(|t| t.id == tab).map(|t| t.doc.revision())
+    }
+
     pub(super) fn assistant_act(&mut self, ctx: &egui::Context, act: Act) {
-        let tab = self.tab().map(|t| t.id);
+        let tab = self.tab().map_or(0, |t| t.id);
         match act {
             Act::Toggle => {
                 self.assistant.open = !self.assistant.open;
                 self.assistant.focus_input = self.assistant.open;
             }
             Act::SetMode(mode) => self.assistant.mode = mode,
-            Act::Send => self.assistant_send(ctx),
-            Act::Retry => self.assistant_retry(),
+            _ if tab == 0 => {}
+            Act::Send => self.assistant_send(ctx, tab),
+            Act::SendAgain => {
+                if let Some(text) = self.assistant.chats.get_mut(&tab).and_then(|c| c.unsent.take()) {
+                    self.start_request(ctx, tab, Some(text));
+                }
+            }
+            Act::Retry => self.start_request(ctx, tab, None),
             Act::Stop => {
-                let Some(chat) = tab.and_then(|id| self.assistant.chats.get_mut(&id)) else {
-                    return;
-                };
-                if let Some(handle) = chat.handle.as_ref().filter(|_| chat.running) {
-                    handle.stop();
+                if let Some(chat) = self.assistant.chats.get_mut(&tab).filter(|c| c.running) {
+                    if let Some(handle) = chat.handle.as_mut() {
+                        handle.stop();
+                    }
                     chat.running = false;
                     chat.pending = None;
                     chat.log.push(Entry::Note("Stopped.".into()));
                 }
             }
-            Act::Decide(apply) => {
-                if let Some(id) = tab {
-                    self.decide(ctx, id, apply);
-                }
+            Act::Decide(apply) => self.decide(ctx, tab, apply),
+            Act::NewConversation => {
+                // Dropping the conversation stops its request; a blank page it waits for is
+                // not inserted.
+                self.assistant.chats.insert(tab, Chat::default());
+                self.assistant.focus_input = true;
             }
         }
     }
 
-    fn assistant_send(&mut self, ctx: &egui::Context) {
-        let Some(tab) = self.tab().map(|t| t.id) else { return };
-        let key = self.assistant_key();
-        let transport = self.assistant.transport.clone();
+    fn assistant_send(&mut self, ctx: &egui::Context, tab: u64) {
         let chat = self.assistant.chats.entry(tab).or_default();
         let text = chat.input.trim().to_string();
         if text.is_empty() || chat.running {
             return;
         }
         chat.input.clear();
-        chat.offer = Offer::None;
         chat.log.push(Entry::User(text.clone()));
+        self.start_request(ctx, tab, Some(text));
+    }
+
+    /// Sends `text`, or the conversation again when `text` is `None`.
+    fn start_request(&mut self, ctx: &egui::Context, tab: u64, text: Option<String>) {
+        let key = match (&self.assistant.transport, self.assistant.real_api) {
+            (None, false) => Err((NOT_HERE.to_string(), Offer::None)),
+            _ => self.assistant_key().map_err(|problem| (problem, Offer::Settings)),
+        };
+        let revision = self.revision(tab);
+        let transport = self.assistant.transport.clone();
+        let notify = self.notify(ctx);
+        let Some(chat) = self.assistant.chats.get_mut(&tab).filter(|c| !c.running) else {
+            return;
+        };
+        chat.offer = Offer::None;
         let key = match key {
             Ok(key) => key,
-            Err(problem) => {
+            Err((problem, offer)) => {
                 chat.log.push(Entry::Problem(problem));
-                chat.offer = Offer::Settings;
+                chat.offer = offer;
+                chat.unsent = text;
                 return;
             }
         };
-        if chat.handle.is_none() {
-            let repaint = ctx.clone();
-            match Handle::start(transport, move || repaint.request_repaint()) {
-                Ok(handle) => chat.handle = Some(handle),
-                Err(error) => {
-                    chat.log
-                        .push(Entry::Problem(format!("The assistant could not start. {error}")));
-                    return;
-                }
-            }
-        }
-        if let Some(handle) = chat.handle.as_mut() {
-            handle.send(text, key);
-            chat.running = true;
-        }
-    }
-
-    fn assistant_retry(&mut self) {
-        let Some(tab) = self.tab().map(|t| t.id) else { return };
-        let key = self.assistant_key();
-        let Some(chat) = self.assistant.chats.get_mut(&tab) else {
-            return;
+        let handle = chat.handle.get_or_insert_with(|| Handle::new(transport, notify));
+        let sent = match &text {
+            Some(text) => handle.send(text, key),
+            None => handle.retry(key),
         };
-        let Some(handle) = chat.handle.as_mut().filter(|_| !chat.running) else {
-            return;
-        };
-        chat.offer = Offer::None;
-        match key {
-            Ok(key) => {
-                handle.retry(key);
+        match sent {
+            Ok(()) => {
                 chat.running = true;
+                chat.seen = chat.seen.or(revision);
             }
-            Err(problem) => {
-                chat.log.push(Entry::Problem(problem));
-                chat.offer = Offer::Settings;
-            }
+            Err(error) => chat
+                .log
+                .push(Entry::Problem(format!("The assistant could not start. {error}"))),
         }
     }
 
-    /// Handles what the conversations' threads sent. Called every frame.
-    pub(super) fn poll_assistant(&mut self, ctx: &egui::Context) {
-        if self.assistant.chats.is_empty() {
-            return;
-        }
-        let ids: Vec<u64> = self
-            .assistant
-            .chats
-            .iter()
-            .filter(|(_, c)| c.running)
-            .map(|(id, _)| *id)
-            .collect();
-        for tab in ids {
-            let events = self
-                .assistant
-                .chats
-                .get(&tab)
-                .and_then(|c| c.handle.as_ref())
-                .map(Handle::events);
-            for event in events.into_iter().flatten() {
-                self.assistant_event(ctx, tab, event);
-            }
-            self.finish_read(tab);
-        }
-    }
-
-    fn assistant_event(&mut self, ctx: &egui::Context, tab: u64, event: Event) {
-        match event {
-            Event::Said(text) => self.chat_log(tab, Entry::Claude(text)),
-            Event::Tool { id, call } => self.start_tool(ctx, tab, id, call),
-            Event::Finished(finish) => {
-                let Some(chat) = self.assistant.chats.get_mut(&tab) else {
-                    return;
-                };
-                chat.running = false;
-                chat.pending = None;
-                let (problem, offer) = finish_message(finish);
-                chat.log.extend(problem.map(Entry::Problem));
-                chat.offer = offer;
-            }
+    /// What a request's thread calls when it has news: it marks the news and asks for a frame.
+    fn notify(&self, ctx: &egui::Context) -> impl Fn() + Send + Sync + 'static {
+        let (repaint, wake) = (ctx.clone(), self.assistant.wake.clone());
+        move || {
+            wake.store(true, Ordering::Release);
+            repaint.request_repaint();
         }
     }
 
@@ -287,38 +261,5 @@ impl App {
             })
             .flatten()
             .map(|(_, page)| (page.source, page.index))
-    }
-}
-
-/// What the panel says when a request ends, and the button it offers.
-fn finish_message(finish: Finish) -> (Option<String>, Offer) {
-    let problem = |text: String, offer| (Some(text), offer);
-    match finish {
-        Finish::Done => (None, Offer::None),
-        Finish::CutOff => problem(
-            "The answer was cut off because it got too long. Ask for less at a time.".into(),
-            Offer::None,
-        ),
-        Finish::Refused(category) => {
-            let reason = category.map(|c| format!(" Reason given: {c}.")).unwrap_or_default();
-            problem(format!("Claude declined this request.{reason}"), Offer::None)
-        }
-        Finish::Unexpected(reason) => problem(
-            format!("Claude stopped for a reason Folio does not know ({reason})."),
-            Offer::None,
-        ),
-        Finish::BadKey(message) => problem(
-            format!("Claude did not accept the API key. Check it in Settings. ({message})"),
-            Offer::Settings,
-        ),
-        Finish::Retry(message) => problem(
-            format!("Claude is busy or could not be reached. {message}"),
-            Offer::Retry,
-        ),
-        Finish::Failed(message) => problem(format!("The request failed. {message}"), Offer::None),
-        Finish::TooManySteps => problem(
-            "The assistant stopped after many steps. Send a message to continue.".into(),
-            Offer::None,
-        ),
     }
 }

@@ -1,6 +1,8 @@
 //! App state and the actions the UI asks for. Drawing lives in the `ui_*` modules.
 
 mod assistant;
+mod assistant_events;
+mod assistant_summary;
 mod assistant_tools;
 mod blank;
 mod files;
@@ -208,7 +210,9 @@ const LETTER: PageSize = PageSize {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> Result<Self, String> {
-        Self::with_paths(cc, files, settings::default_path(), api_key::default_path())
+        let mut app = Self::with_paths(cc, files, settings::default_path(), api_key::default_path())?;
+        app.assistant.real_api = true;
+        Ok(app)
     }
 
     /// Like `new`, with settings read from and saved to `settings_path` instead of the user's

@@ -33,11 +33,13 @@ pub enum Command {
         source: SourceId,
         index: u32,
     },
-    /// Make a one-page blank PDF of `size`, to insert at `place` in tab `tab`.
+    /// Make a one-page blank PDF of `size`, to insert at `place` in tab `tab`. The assistant's
+    /// blank pages carry a ticket, so a stopped request's page is not inserted.
     Blank {
         tab: u64,
         place: Placement,
         size: PageSize,
+        ticket: Option<u64>,
     },
     /// Render a page for the AI assistant. It waits, like text reads, until no page in view
     /// waits to be drawn.
@@ -93,6 +95,7 @@ pub enum Reply {
     Blank {
         tab: u64,
         place: Placement,
+        ticket: Option<u64>,
         result: Result<Opened, String>,
     },
     Snapshot {
@@ -244,9 +247,19 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
             index,
             result: library.text(source, index),
         },
-        Command::Blank { tab, place, size } => {
+        Command::Blank {
+            tab,
+            place,
+            size,
+            ticket,
+        } => {
             let result = library.blank_pdf(&[size]).and_then(|bytes| library.open_bytes(bytes));
-            Reply::Blank { tab, place, result }
+            Reply::Blank {
+                tab,
+                place,
+                ticket,
+                result,
+            }
         }
         Command::Snapshot { ticket, page, width } => Reply::Snapshot {
             ticket,
