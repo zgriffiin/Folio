@@ -4,7 +4,7 @@ use crate::app::{Action, App, plural};
 use crate::settings::TabsAt;
 use crate::theme::{self, Palette, icon};
 use crate::widgets::{self, Kind};
-use crate::{ui_dialogs, ui_goto, ui_header, ui_keys, ui_tabs, ui_thumbs, ui_viewer};
+use crate::{ui_dialogs, ui_goto, ui_header, ui_keys, ui_recent, ui_tabs, ui_thumbs, ui_viewer};
 use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Ui, ViewportCommand};
 use std::time::Duration;
 
@@ -141,6 +141,7 @@ fn welcome(app: &mut App, ui: &mut Ui, p: &Palette) {
                 {
                     app.actions.push(Action::OpenDialog);
                 }
+                ui_recent::start_list(app, ui, p);
             });
         });
 }

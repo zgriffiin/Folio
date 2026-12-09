@@ -3,12 +3,14 @@
 mod blank;
 mod files;
 mod goto;
+mod prefs;
+mod recent;
 mod tabs;
 mod text;
 
 use crate::doc::{Document, Edit, PageRef, SourceId};
 use crate::engine::PageSize;
-use crate::settings::{self, Settings, TabsAt};
+use crate::settings::{self, Settings};
 use crate::text::{PageText, TextSelection};
 use crate::textures::Textures;
 use crate::theme;
@@ -89,6 +91,8 @@ pub enum Action {
     InsertBlank(bool),
     /// Open the box for typing a page number.
     OpenGoTo,
+    /// Open a file from the recent files list.
+    OpenRecent(PathBuf),
     SetZoom(Zoom),
     ZoomBy(f32),
     ToggleTabsAt,
@@ -134,6 +138,7 @@ pub struct App {
     blanking: usize,
     /// The open "Go to page" box.
     pub(crate) goto: Option<GoTo>,
+    pub(crate) recent: recent::Recent,
     pub(crate) settings: Settings,
     /// Where settings are saved; `None` keeps them for this run only.
     settings_path: Option<PathBuf>,
@@ -185,6 +190,7 @@ impl App {
             opening: Vec::new(),
             blanking: 0,
             goto: None,
+            recent: recent::Recent::default(),
             settings: settings_path.as_deref().map(Settings::load).unwrap_or_default(),
             settings_path,
             texts: HashMap::new(),
@@ -234,6 +240,7 @@ impl App {
     // ------------------------------------------------------------ worker replies
 
     pub(crate) fn poll(&mut self, ctx: &egui::Context) {
+        self.poll_recent();
         let replies: Vec<Reply> = self.worker.replies().collect();
         for reply in replies {
             match reply {
@@ -276,9 +283,13 @@ impl App {
                     .collect();
                 self.sizes.insert(opened.id, opened.sizes);
                 let name = file_name(&path);
+                self.remember_recent(&path);
                 self.add_tab(Some(path), name, Document::from_file(pages));
             }
-            Err(error) => self.tell(format!("Could not open {}. {error}", file_name(&path)), true),
+            Err(error) => {
+                self.note_open_failed(&path);
+                self.tell(format!("Could not open {}. {error}", file_name(&path)), true);
+            }
         }
     }
 
@@ -308,6 +319,7 @@ impl App {
             Action::CopyToNewTab => self.copy_to_new_tab(),
             Action::InsertBlank(after) => self.insert_blank(after),
             Action::OpenGoTo => self.open_goto(),
+            Action::OpenRecent(path) => self.open_recent(path),
             Action::SetZoom(zoom) => self.set_zoom(zoom),
             Action::ZoomBy(factor) => self.zoom_by(factor),
             Action::ToggleTabsAt => self.toggle_tabs_at(),
@@ -320,18 +332,6 @@ impl App {
             }
         }
         ctx.request_repaint();
-    }
-
-    fn toggle_tabs_at(&mut self) {
-        self.settings.tabs_at = match self.settings.tabs_at {
-            TabsAt::Top => TabsAt::Right,
-            TabsAt::Right => TabsAt::Top,
-        };
-        if let Some(path) = &self.settings_path
-            && let Err(error) = self.settings.save(path)
-        {
-            self.tell(format!("Could not save your settings. {error}"), true);
-        }
     }
 
     fn open_dialog(&mut self) {

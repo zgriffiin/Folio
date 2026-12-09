@@ -24,6 +24,8 @@ pub mod icon {
     pub const ZOOM_IN: &str = "\u{E8A3}";
     pub const ZOOM_OUT: &str = "\u{E71F}";
     pub const FIT_WIDTH: &str = "\u{E9A6}";
+    /// A small arrow that opens a menu.
+    pub const CHEVRON_DOWN: &str = "\u{E70D}";
     pub const CLOSE: &str = "\u{E711}";
     pub const ADD: &str = "\u{E710}";
     pub const DOCUMENT: &str = "\u{E8A5}";

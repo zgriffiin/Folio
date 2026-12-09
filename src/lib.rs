@@ -12,6 +12,7 @@ mod ui_dialogs;
 mod ui_goto;
 mod ui_header;
 mod ui_keys;
+mod ui_recent;
 mod ui_tabs;
 mod ui_text;
 mod ui_thumbs;

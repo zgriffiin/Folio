@@ -3,6 +3,7 @@
 use crate::app::{Action, App, PageDrag, Tab};
 use crate::settings::TabsAt;
 use crate::theme::{self, Palette, icon};
+use crate::ui_recent;
 use crate::widgets::one_line;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Frame, Id, Margin, Rect, RichText, Sense, Stroke, Ui, Vec2,
@@ -26,7 +27,7 @@ pub fn tab_strip(app: &mut App, ui: &mut Ui, p: &Palette) {
     ui.spacing_mut().item_spacing.x = SPACING;
     let count = app.tabs.len().max(1) as f32;
     // The open button stays in view after the strip, however far the tabs scroll.
-    let room = ui.available_width() - TAB_HEIGHT - SPACING;
+    let room = ui.available_width() - TAB_HEIGHT - ui_recent::BUTTON_WIDTH - 2.0 * SPACING;
     let width = (room / count - SPACING).clamp(NARROWEST_TAB, WIDEST_TAB);
     egui::ScrollArea::horizontal()
         .id_salt("tab-strip")
@@ -35,7 +36,7 @@ pub fn tab_strip(app: &mut App, ui: &mut Ui, p: &Palette) {
         .show(ui, |ui| {
             ui.horizontal(|ui| tab_list(app, ui, p, vec2(width, TAB_HEIGHT)));
         });
-    open_button(app, ui, p);
+    open_buttons(app, ui, p);
 }
 
 /// Tabs as a list in a resizable panel on the right.
@@ -61,7 +62,7 @@ pub fn tab_panel(app: &mut App, ui: &mut Ui, p: &Palette) {
                 let width = ui.available_width();
                 ui.vertical(|ui| {
                     tab_list(app, ui, p, vec2(width, TAB_HEIGHT));
-                    open_button(app, ui, p);
+                    ui.horizontal(|ui| open_buttons(app, ui, p));
                 });
             });
         });
@@ -100,6 +101,12 @@ fn active_tab_changed(ui: &Ui, active: Option<(u64, TabsAt)>) -> bool {
         d.insert_temp(key, active);
         changed
     })
+}
+
+/// The open button, with the list of recent files beside it.
+fn open_buttons(app: &mut App, ui: &mut Ui, p: &Palette) {
+    open_button(app, ui, p);
+    ui_recent::menu_button(app, ui, p, TAB_HEIGHT);
 }
 
 fn open_button(app: &mut App, ui: &mut Ui, p: &Palette) {

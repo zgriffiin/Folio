@@ -5,6 +5,7 @@ A fast, simple PDF viewer and page editor for Windows.
 ## Features
 
 - **Tabs:** open several PDFs at once (Ctrl+O, drag files onto the window, or pass them on the command line).
+- **Recent files:** the last 10 files you opened are listed in the menu beside the open button and on the start screen. Files that no longer exist are marked as missing.
 - **Viewer:** continuous scrolling, fit to width (Ctrl+0), fit a whole page (Ctrl+9), and zoom (Ctrl+Plus, Ctrl+Minus, Ctrl+mouse wheel).
 - **Go to a page:** click "Page N of M" or press Ctrl+G, then type a page number.
 - **Select and copy text:** drag across words, lines, and pages; double-click selects a word and triple-click a paragraph, and dragging after either grows by whole words or paragraphs. Shift+click extends the selection, Ctrl+A selects all, Escape clears it. Ctrl+C copies paragraphs as flowing text, with wrapped lines joined and split words rejoined; right-click offers "Copy with original line breaks". Scanned pages have no text until OCR arrives.
