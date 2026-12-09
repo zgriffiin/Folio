@@ -121,6 +121,56 @@ fn dragging_selects_text_across_pages() {
     );
 }
 
+/// Four pages of a book: odd pages have the book's title at the top left, even pages the
+/// chapter's at the top right, and each page has its number at the bottom.
+const BOOK: [&[(f32, f32, f32, &str)]; 4] = [
+    &[
+        (72.0, 20.0, 9.0, "Book Title"),
+        (72.0, 60.0, 12.0, "We ran it for a week and the results"),
+        (300.0, 250.0, 9.0, "1"),
+    ],
+    &[
+        (400.0, 20.0, 9.0, "Chapter 3 Methods"),
+        (72.0, 60.0, 12.0, "show that it works."),
+        (300.0, 250.0, 9.0, "2"),
+    ],
+    &[
+        (72.0, 20.0, 9.0, "Book Title"),
+        (72.0, 60.0, 12.0, "More text."),
+        (300.0, 250.0, 9.0, "3"),
+    ],
+    &[
+        (400.0, 20.0, 9.0, "Chapter 3 Methods"),
+        (72.0, 60.0, 12.0, "More text."),
+        (300.0, 250.0, 9.0, "4"),
+    ],
+];
+
+#[test]
+fn copying_across_pages_leaves_out_headers_found_on_pages_around_the_selection() {
+    let size = PageSize {
+        width: 612.0,
+        height: 260.0,
+    };
+    let mut harness = start(vec![make_text_pdf("text-book", size, &BOOK)]);
+    wait_for(&mut harness, "Viewer page 2");
+    harness.hover_at(at(&harness, 1, 80.0, 56.0));
+    wait_until(&mut harness, "the text of page 1", |h| {
+        h.output().platform_output.cursor_icon == CursorIcon::Text
+    });
+    // Page 4 is out of view, so its text is read only when the copy asks for it, after the
+    // text of the selected pages. Only page 4 repeats the header of page 2.
+    let window = harness.ctx.content_rect();
+    let page_4 = harness.query_by_label("Viewer page 4").map(|n| n.rect());
+    assert!(page_4.is_none_or(|r| !r.intersects(window)), "page 4 is out of view");
+    let (from, to) = (at(&harness, 1, 70.0, 56.0), at(&harness, 2, 250.0, 58.0));
+    drag(&mut harness, from, to);
+    assert_eq!(
+        copy(&mut harness).as_deref(),
+        Some("We ran it for a week and the results show that it works.")
+    );
+}
+
 #[test]
 fn double_click_selects_a_word_and_triple_click_a_paragraph() {
     let mut harness = open("text-clicks");

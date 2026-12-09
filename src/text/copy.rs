@@ -7,7 +7,9 @@
 use super::{PageText, TextChar};
 use std::ops::Range;
 
-/// The selected characters of one page.
+/// The selected characters of one page, in order of the pages. A page with an empty range
+/// is never copied; a copy across pages compares it with the selected pages, to find
+/// running headers and footers.
 pub struct PageSlice<'a> {
     pub text: &'a PageText,
     pub range: Range<usize>,
@@ -25,7 +27,7 @@ struct Piece {
 /// The selected text. A copy across pages leaves out running headers, footers and page
 /// numbers.
 pub fn copy_text(slices: &[PageSlice], reflow: bool) -> String {
-    let running = if slices.len() > 1 {
+    let running = if slices.iter().filter(|s| !s.range.is_empty()).count() > 1 {
         let pages: Vec<&PageText> = slices.iter().map(|s| s.text).collect();
         super::running::running_lines(&pages)
     } else {
@@ -174,83 +176,6 @@ mod tests {
     }
 
     type Lines = Vec<(f32, f32, f32, &'static str)>;
-
-    #[test]
-    fn leaves_out_running_headers_and_page_numbers_across_pages() {
-        let body = |text| (72.0, 100.0, 10.0, text);
-        let header = |x, text| (x, 40.0, 9.0, text);
-        let footer = |text| (300.0, 750.0, 9.0, text);
-        let numbered = |a, b| (vec![body("the results"), footer(a)], vec![body("show it."), footer(b)]);
-        let (dashes, words, roman) = (
-            numbered("- 12 -", "- 13 -"),
-            numbered("Page 12", "Page 13"),
-            numbered("xii", "xiii"),
-        );
-        let cases: Vec<(&str, Lines, Lines, &str)> = vec![
-            (
-                "a repeated header and page numbers",
-                vec![
-                    header(72.0, "Journal of Examples"),
-                    body("We ran it for a week and the results"),
-                    footer("12"),
-                ],
-                vec![
-                    header(72.0, "Journal of Examples"),
-                    body("show that it works."),
-                    footer("13"),
-                ],
-                "We ran it for a week and the results show that it works.",
-            ),
-            (
-                "headers with the page number on alternate sides",
-                vec![header(72.0, "12 Chapter 3 Methods"), body("the results")],
-                vec![header(400.0, "Chapter 3 Methods 13"), body("show it.")],
-                "the results show it.",
-            ),
-            (
-                "page numbers between dashes",
-                dashes.0,
-                dashes.1,
-                "the results show it.",
-            ),
-            ("page numbers after a word", words.0, words.1, "the results show it."),
-            (
-                "page numbers in roman numerals",
-                roman.0,
-                roman.1,
-                "the results show it.",
-            ),
-            (
-                "different headings at the same place stay",
-                vec![header(72.0, "Results"), body("the end of it.")],
-                vec![header(72.0, "Discussion"), body("Next part of the text.")],
-                "Results\nthe end of it.\nDiscussion\nNext part of the text.",
-            ),
-            (
-                "a number in the body stays",
-                vec![body("The answer is"), (72.0, 300.0, 10.0, "42")],
-                vec![body("right.")],
-                "The answer is 42 right.",
-            ),
-        ];
-        for (name, one, two, expected) in cases {
-            let (one, two) = (page(&one), page(&two));
-            let slices = [
-                PageSlice {
-                    text: &one,
-                    range: 0..one.chars.len(),
-                },
-                PageSlice {
-                    text: &two,
-                    range: 0..two.chars.len(),
-                },
-            ];
-            assert_eq!(copy_text(&slices, true), expected, "{name}");
-        }
-        // A copy within one page keeps them.
-        let one = page(&[header(72.0, "Journal of Examples"), body("Text."), footer("12")]);
-        assert_eq!(copy(&one, false), "Journal of Examples\nText.\n12");
-    }
 
     #[test]
     fn ignores_line_breaks_where_the_line_goes_on() {

@@ -18,14 +18,24 @@ pub(super) fn same_line(line: Rect, c: Rect) -> bool {
 }
 
 /// The direction, in quarter turns from the page's text, in which `c` continues the line of
-/// boxes `line`. A line of one character continues upright if it can, and else in the
-/// direction where `c` comes right after it.
-fn continues(line: Rect, turns: Option<u8>, c: Rect) -> Option<u8> {
+/// boxes `line`. A line of one character continues upright if it can. Else it turns
+/// sideways only where `c` and the character after it, `next`, follow it in one direction,
+/// so a sideways run has at least three characters.
+fn continues(line: Rect, turns: Option<u8>, c: Rect, next: impl FnOnce() -> Option<Rect>) -> Option<u8> {
     match turns {
         Some(t) => same_line(turn::upright_rect(line, t), turn::upright_rect(c, t)).then_some(t),
         None if same_line(line, c) => Some(0),
-        None => (1..4).find(|&t| comes_after(line, c, t)),
+        None => {
+            let next = next()?;
+            (1..4).find(|&t| comes_after(line, c, t) && comes_after(c, next, t))
+        }
     }
+}
+
+/// The box of the first character after `i` with a box, before any line break.
+fn next_box(chars: &[TextChar], i: usize) -> Option<Rect> {
+    let after = chars[i + 1..].iter().take_while(|c| !is_break(c.ch));
+    after.map(|c| c.rect).find(|r| r.is_positive())
 }
 
 /// True when `c` comes right after the character `first` in a line that runs at `turns`.
@@ -43,10 +53,11 @@ struct Lines {
 }
 
 impl Lines {
-    fn add(&mut self, i: usize, c: &TextChar) {
+    fn add(&mut self, chars: &[TextChar], i: usize) {
+        let c = &chars[i];
         if c.has_box() {
             if self.rect.is_positive() {
-                match continues(self.rect, self.turns, c.rect) {
+                match continues(self.rect, self.turns, c.rect, || next_box(chars, i)) {
                     Some(t) => self.turns = Some(t),
                     None => self.close(i),
                 }
@@ -76,8 +87,8 @@ pub(super) fn split_lines(chars: &[TextChar]) -> Vec<Line> {
         rect: Rect::NOTHING,
         turns: None,
     };
-    for (i, c) in chars.iter().enumerate() {
-        lines.add(i, c);
+    for i in 0..chars.len() {
+        lines.add(chars, i);
     }
     lines.close(chars.len());
     lines.lines
@@ -109,14 +120,34 @@ fn push_line(lines: &mut Vec<Line>, chars: Range<usize>, rect: Rect, turns: u8) 
 mod tests {
     use super::super::PageText;
     use super::super::tests::{PAGE, copy_all, line_break, page, sideways};
+    use std::ops::Range;
+
+    /// A case: runs of text as (left, top, text) with no line break between them, and the
+    /// characters of each line found.
+    type Runs = (&'static str, [(f32, f32, &'static str); 2], Vec<Range<usize>>);
 
     #[test]
     fn splits_lines_by_position_even_without_line_breaks() {
-        let mut chars = page(&[(50.0, 100.0, 10.0, "ab")]).chars;
-        chars.extend(page(&[(50.0, 112.0, 10.0, "cd")]).chars);
-        let text = PageText::new(chars, PAGE);
-        let ranges: Vec<_> = text.lines.iter().map(|l| l.chars.clone()).collect();
-        assert_eq!(ranges, vec![0..2, 2..4]);
+        let cases: [Runs; 2] = [
+            (
+                "one line under another",
+                [(50.0, 100.0, "ab"), (50.0, 112.0, "cd")],
+                vec![0..2, 2..4],
+            ),
+            (
+                "one character right above the next line is not sideways text",
+                [(50.0, 100.0, "1"), (50.0, 113.0, "2x")],
+                vec![0..1, 1..3],
+            ),
+        ];
+        for (name, runs, expected) in cases {
+            let chars = runs
+                .iter()
+                .flat_map(|&(x, top, text)| page(&[(x, top, 10.0, text)]).chars);
+            let text = PageText::new(chars.collect(), PAGE);
+            let ranges: Vec<_> = text.lines.iter().map(|l| l.chars.clone()).collect();
+            assert_eq!(ranges, expected, "{name}");
+        }
     }
 
     #[test]
