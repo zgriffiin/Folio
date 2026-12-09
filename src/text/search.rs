@@ -149,6 +149,10 @@ fn spelled(ch: char) -> Vec<char> {
         'ﬃ' => "ffi",
         'ﬄ' => "ffl",
         'ﬅ' | 'ﬆ' => "st",
+        // Letters whose lowercase form is not the one case-insensitive matching uses.
+        'ß' | 'ẞ' => "ss",
+        'ς' => "σ",
+        'ſ' => "s",
         _ => return ch.to_lowercase().collect(),
     };
     ligature.chars().collect()
@@ -216,6 +220,8 @@ mod tests {
                 "cooperate",
                 &["co\u{00AD}\r\noperate"],
             ),
+            ("a final sigma", &["ΟΔΟΣ"], "οδος", &["ΟΔΟΣ"]),
+            ("a sharp s", &["Straße"], "STRASSE", &["Straße"]),
             ("no match", &["nothing here"], "needle", &[]),
             ("an empty phrase", &["nothing here"], "", &[]),
             ("a phrase of spaces", &["nothing here"], "   ", &[]),

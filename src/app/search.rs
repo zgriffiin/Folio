@@ -170,6 +170,10 @@ impl Search {
     fn refresh(&mut self, pages: &[PageRef], revision: u64, view: usize) {
         if self.revision != revision {
             self.revision = revision;
+            // A page asked for that left the document is not waited for: its PDF can be let
+            // go with it, and then its text never comes.
+            let present: HashSet<Key> = pages.iter().map(|&p| key(p)).collect();
+            self.reading.retain(|&p| present.contains(&key(p)));
             self.queue(pages, view);
             self.dirty = true;
         }

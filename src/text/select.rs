@@ -207,15 +207,18 @@ impl PageText {
     pub fn band_iter<'a>(&'a self, range: &'a Range<usize>) -> impl Iterator<Item = Rect> + 'a {
         // Lines are in order of their characters, so only the lines the range touches are looked at.
         let first = self.lines.partition_point(|l| l.chars.end <= range.start);
-        let touched = self.lines.iter().enumerate().skip(first);
-        touched
-            .take_while(|(_, l)| l.chars.start < range.end)
-            .filter_map(|(n, line)| self.band(n, line, range))
+        self.lines[first..]
+            .iter()
+            .take_while(|l| l.chars.start < range.end)
+            .filter_map(|line| self.band(line, range))
     }
 
-    /// The band of line `n` for the selected characters `range`, if it has any.
-    fn band(&self, n: usize, line: &Line, range: &Range<usize>) -> Option<Rect> {
-        let mut selected = self.boxed(n).filter(|i| range.contains(i)).peekable();
+    /// The band of `line` for the selected characters `range`, if it has any.
+    fn band(&self, line: &Line, range: &Range<usize>) -> Option<Rect> {
+        // Only the line's characters in the range are looked at, so a line with many matches
+        // is not walked once for each.
+        let span = range.start.max(line.chars.start)..range.end.min(line.chars.end);
+        let mut selected = span.filter(|&i| self.chars[i].has_box()).peekable();
         let &first = selected.peek()?;
         let last = selected.last().unwrap_or(first);
         // Measured with the line's text upright, then turned back.

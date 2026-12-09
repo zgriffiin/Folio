@@ -33,7 +33,7 @@ impl App {
     /// Called once a frame: lets go of the page text that was used least recently when the
     /// cache is over its limit.
     pub(super) fn trim_texts(&mut self) {
-        if self.texts.over_limit() {
+        if self.texts.over_limit(self.frame) {
             let keep = self.protected_pages();
             self.texts.trim(self.frame, &keep);
         }

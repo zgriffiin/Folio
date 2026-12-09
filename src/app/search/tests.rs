@@ -37,6 +37,17 @@ fn next_and_previous_walk_the_matches_in_page_order_and_wrap() {
 }
 
 #[test]
+fn a_page_asked_for_that_leaves_the_document_is_not_waited_for() {
+    // Its PDF can be let go with it, and then its text never comes.
+    let pages = pages(3);
+    let mut search = Search::new();
+    search.query = Query::new("x");
+    search.reading.extend([pages[0], pages[2]]);
+    search.refresh(&pages[..2], 1, 0);
+    assert_eq!(search.reading, [pages[0]]);
+}
+
+#[test]
 fn the_current_match_follows_its_page_when_pages_change() {
     let pages = pages(4);
     let mut search = searched(&pages, &[1, 1, 1, 1]);

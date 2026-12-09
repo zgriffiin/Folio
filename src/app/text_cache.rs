@@ -35,6 +35,8 @@ pub struct TextCache {
     limit: usize,
     /// A page was added since the last trim.
     grown: bool,
+    /// The last trim left the cache over its limit with pages in use: the frame to look again.
+    retry: Option<u64>,
 }
 
 impl TextCache {
@@ -44,6 +46,7 @@ impl TextCache {
             chars: 0,
             limit,
             grown: false,
+            retry: None,
         }
     }
 
@@ -98,11 +101,12 @@ impl TextCache {
             .sum();
     }
 
-    /// True when pages were added since the last trim and the cache holds more than its
-    /// limit. A cache that stays over because everything in it is in use is not looked at
-    /// again until another page arrives.
-    pub fn over_limit(&self) -> bool {
-        self.grown && self.chars > self.limit
+    /// True when the cache holds more than its limit and pages were added since the last
+    /// trim, or that trim could not let go of pages that were in use then. A cache that stays
+    /// over because the pages the caller named are in it is not looked at again until another
+    /// page arrives.
+    pub fn over_limit(&self, frame: u64) -> bool {
+        self.chars > self.limit && (self.grown || self.retry.is_some_and(|f| frame >= f))
     }
 
     /// Lets go of the pages used least recently, down to three quarters of the limit, so
@@ -110,12 +114,15 @@ impl TextCache {
     /// `frame` or the frame before, stay.
     pub fn trim(&mut self, frame: u64, keep: &HashSet<Key>) {
         self.grown = false;
+        let mut in_use = false;
         let mut candidates: Vec<(u64, Key, usize)> = self
             .entries
             .iter()
             .filter_map(|(key, entry)| match entry {
-                Entry::Ready { text, used } if used + 1 < frame && !keep.contains(key) => {
-                    Some((*used, *key, text.chars.len()))
+                Entry::Ready { text, used } if !keep.contains(key) => {
+                    let old = used + 1 < frame;
+                    in_use |= !old;
+                    old.then_some((*used, *key, text.chars.len()))
                 }
                 _ => None,
             })
@@ -129,6 +136,8 @@ impl TextCache {
             self.entries.remove(&key);
             self.chars -= len;
         }
+        // The pages in use now can be let go two frames on.
+        self.retry = (in_use && self.chars > self.limit).then_some(frame + 2);
     }
 }
 
@@ -193,10 +202,26 @@ mod tests {
         ];
         for (name, frame, keep, left) in cases {
             let mut cache = cache();
-            assert!(cache.over_limit(), "{name}: 150 characters over a limit of 100");
+            assert!(cache.over_limit(frame), "{name}: 150 characters over a limit of 100");
             cache.trim(frame, &keep.iter().map(|&n| (0, n)).collect());
             assert_eq!(kept(&cache), left, "{name}");
             assert_eq!(cache.chars(), 30 * left.len(), "{name}: the count follows");
         }
+    }
+
+    #[test]
+    fn a_cache_left_over_its_limit_by_pages_in_use_is_trimmed_once_they_are_not() {
+        // As after a copy of the whole document: every page was used in the last frames, and
+        // no page arrives after it to start another trim.
+        let mut cache = cache();
+        cache.trim(1, &HashSet::new());
+        assert_eq!(kept(&cache), [0, 1, 2, 3, 4], "all in use");
+        for frame in 2..10 {
+            if cache.over_limit(frame) {
+                cache.trim(frame, &HashSet::new());
+            }
+        }
+        assert_eq!(kept(&cache), [2, 3, 4], "the oldest go, until it is under the limit");
+        assert!(!cache.over_limit(10), "nothing more to do");
     }
 }
