@@ -294,3 +294,41 @@ fn tabs_move_to_the_right_take_dropped_pages_and_stay_there() {
         "back in the header"
     );
 }
+
+/// Selects the page with `label`, so shortcuts and buttons act on it.
+fn select(harness: &mut Harness<'_, App>, label: &str) {
+    harness.get_by_label(label).click();
+    harness.run_steps(2);
+}
+
+#[test]
+fn a_blank_page_gets_the_size_of_its_neighbour_and_undo_removes_it() {
+    let files = make_pdfs("blank", &[("n.pdf", &[100.0, 150.0])]);
+    let n = files[0].clone();
+    let mut harness = start(files);
+    wait_for(&mut harness, "n.pdf");
+
+    // Ctrl+B adds a page after the selected page, with that page's width.
+    select(&mut harness, "Page 2");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::B);
+    wait_for(&mut harness, "Page 3");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    wait_for(&mut harness, "n.pdf");
+    assert_eq!(widths_on_disk(&n), vec![100.0, 150.0, 150.0]);
+
+    // Undo takes the page out again.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    wait_until(&mut harness, "the blank page to go", |h| {
+        h.query_by_label("Page 3").is_none()
+    });
+
+    // The toolbar menu adds one before the selected page.
+    select(&mut harness, "Page 1");
+    harness.get_by_label("Insert a blank page").click();
+    harness.run_steps(2);
+    harness.get_by_label_contains("Insert blank page before").click();
+    wait_for(&mut harness, "Page 3");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    wait_for(&mut harness, "n.pdf");
+    assert_eq!(widths_on_disk(&n), vec![100.0, 100.0, 150.0]);
+}

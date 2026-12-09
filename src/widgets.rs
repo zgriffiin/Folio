@@ -65,6 +65,7 @@ pub fn icon_button(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> Respo
         match icon {
             theme::icon::ROTATE_LEFT => rotate_icon(ui, rect.center(), color, false),
             theme::icon::ROTATE_RIGHT => rotate_icon(ui, rect.center(), color, true),
+            theme::icon::BLANK_PAGE => blank_page_icon(ui, rect.center(), color),
             _ => {
                 ui.painter().text(
                     rect.center(),
@@ -100,6 +101,16 @@ fn rotate_icon(ui: &Ui, center: egui::Pos2, color: Color32, clockwise: bool) {
         tip - out * 3.2 - along * 0.8,
     ];
     ui.painter().add(Shape::convex_polygon(head, color, Stroke::NONE));
+}
+
+/// A page outline with a plus inside.
+fn blank_page_icon(ui: &Ui, center: egui::Pos2, color: Color32) {
+    let stroke = Stroke::new(1.5, color);
+    let page = Rect::from_center_size(center, vec2(12.0, 16.0));
+    ui.painter()
+        .rect_stroke(page, CornerRadius::same(1), stroke, StrokeKind::Inside);
+    ui.painter().hline(center.x - 3.0..=center.x + 3.0, center.y, stroke);
+    ui.painter().vline(center.x, center.y - 3.0..=center.y + 3.0, stroke);
 }
 
 fn focus_ring(ui: &Ui, resp: &Response, rect: Rect, p: &Palette) {

@@ -5,7 +5,7 @@
 //! so pages the user has scrolled past are never rendered.
 
 use crate::doc::{PageRef, SourceId};
-use crate::engine::{Library, Opened};
+use crate::engine::{Library, Opened, PageSize};
 use crate::text::PageText;
 use eframe::egui::ColorImage;
 use std::collections::VecDeque;
@@ -33,6 +33,12 @@ pub enum Command {
         source: SourceId,
         index: u32,
     },
+    /// Make a one-page blank PDF of `size`, to insert at `at` in tab `tab`.
+    Blank {
+        tab: u64,
+        at: usize,
+        size: PageSize,
+    },
     /// The wanted list changed.
     Wake,
 }
@@ -51,6 +57,11 @@ pub enum Reply {
         source: SourceId,
         index: u32,
         result: Result<PageText, String>,
+    },
+    Blank {
+        tab: u64,
+        at: usize,
+        result: Result<Opened, String>,
     },
 }
 
@@ -191,6 +202,10 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
             index,
             result: library.text(source, index),
         },
+        Command::Blank { tab, at, size } => {
+            let result = library.blank_pdf(&[size]).and_then(|bytes| library.open_bytes(bytes));
+            Reply::Blank { tab, at, result }
+        }
         Command::Close(ids) => {
             for id in ids {
                 library.close(id);

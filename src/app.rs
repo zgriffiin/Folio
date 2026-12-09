@@ -1,6 +1,8 @@
 //! App state and the actions the UI asks for. Drawing lives in the `ui_*` modules.
 
+mod blank;
 mod files;
+mod tabs;
 mod text;
 
 use crate::doc::{Document, Edit, PageRef, SourceId};
@@ -69,6 +71,8 @@ pub enum Action {
         at: usize,
     },
     CopyToNewTab,
+    /// Insert a blank page after (`true`) or before the selected pages.
+    InsertBlank(bool),
     SetZoom(Zoom),
     ZoomBy(f32),
     ToggleTabsAt,
@@ -110,6 +114,8 @@ pub struct App {
     quit_ready: bool,
     /// Files being opened, so a second request for the same file is ignored.
     opening: Vec<PathBuf>,
+    /// Blank pages the worker is still making.
+    blanking: usize,
     pub(crate) settings: Settings,
     /// Where settings are saved; `None` keeps them for this run only.
     settings_path: Option<PathBuf>,
@@ -159,6 +165,7 @@ impl App {
             quit_after_saves: None,
             quit_ready: false,
             opening: Vec::new(),
+            blanking: 0,
             settings: settings_path.as_deref().map(Settings::load).unwrap_or_default(),
             settings_path,
             texts: HashMap::new(),
@@ -179,7 +186,7 @@ impl App {
     }
 
     pub fn is_busy(&self) -> bool {
-        !self.opening.is_empty() || !self.saving.is_empty() || self.pending_copy.is_some()
+        !self.opening.is_empty() || self.blanking > 0 || !self.saving.is_empty() || self.pending_copy.is_some()
     }
 
     /// The page's size in points as shown, including extra rotation.
@@ -209,6 +216,7 @@ impl App {
                 Reply::Opened { path, result } => self.opened(path, result),
                 Reply::Saved { tab, path, result } => self.saved(ctx, tab, path, result),
                 Reply::Text { source, index, result } => self.text_read(ctx, source, index, result),
+                Reply::Blank { tab, at, result } => self.blank_ready(tab, at, result),
             }
         }
         let wanted = self.textures.take_wanted();
@@ -274,6 +282,7 @@ impl App {
             Action::Redo => self.history(Document::redo),
             Action::Drop { from, pages, to, at } => self.drop_pages(from, &pages, to, at),
             Action::CopyToNewTab => self.copy_to_new_tab(),
+            Action::InsertBlank(after) => self.insert_blank(after),
             Action::SetZoom(zoom) => self.set_zoom(zoom),
             Action::ZoomBy(factor) => self.zoom_by(factor),
             Action::ToggleTabsAt => self.toggle_tabs_at(),
@@ -327,139 +336,6 @@ impl App {
             self.worker.send(Command::Open(path));
         }
     }
-
-    fn add_tab(&mut self, path: Option<PathBuf>, name: String, doc: Document) {
-        self.tabs.push(Tab {
-            id: self.next_tab,
-            path,
-            name,
-            doc,
-            selection: BTreeSet::new(),
-            anchor: None,
-            zoom: Zoom::FitWidth,
-            shown_scale: 1.0,
-            scroll_to: None,
-            current: 0,
-            text_selection: None,
-        });
-        self.next_tab += 1;
-        self.active = self.tabs.len() - 1;
-    }
-
-    fn activate(&mut self, index: usize) {
-        if index < self.tabs.len() {
-            self.active = index;
-        }
-    }
-
-    fn cycle_tab(&mut self, step: isize) {
-        if !self.tabs.is_empty() {
-            let len = self.tabs.len() as isize;
-            self.active = (self.active as isize + step).rem_euclid(len) as usize;
-        }
-    }
-
-    /// Applies an edit to the active tab. Returns false and shows why when it is rejected.
-    fn edit(&mut self, edit: &Edit) -> bool {
-        let Some(tab) = self.tab_mut() else { return false };
-        match tab.doc.apply(edit) {
-            Ok(affected) => {
-                select_after_edit(tab, affected);
-                tab.text_selection = None;
-                true
-            }
-            Err(error) => {
-                self.tell(error.to_string(), true);
-                false
-            }
-        }
-    }
-
-    fn history(&mut self, step: fn(&mut Document) -> bool) {
-        if let Some(tab) = self.tab_mut()
-            && step(&mut tab.doc)
-        {
-            tab.selection.clear();
-            tab.text_selection = None;
-            tab.anchor = None;
-        }
-    }
-
-    /// Drops dragged pages: a move within one tab, a copy into another.
-    fn drop_pages(&mut self, from: u64, pages: &[usize], to: u64, at: usize) {
-        let Some(target) = self.tabs.iter().position(|t| t.id == to) else {
-            return;
-        };
-        self.active = target;
-        if from == to {
-            self.edit(&Edit::Move {
-                pages: pages.to_vec(),
-                to: at,
-            });
-            return;
-        }
-        let Some(source) = self.tabs.iter().find(|t| t.id == from) else {
-            return;
-        };
-        let copied: Vec<PageRef> = pages
-            .iter()
-            .filter_map(|&i| source.doc.pages().get(i).copied())
-            .collect();
-        let count = copied.len();
-        if !self.edit(&Edit::Insert { pages: copied, at }) {
-            return;
-        }
-        let name = self.tabs[target].name.clone();
-        self.tell(
-            format!(
-                "Copied {count} page{} into {name}. Save {name} to keep them.",
-                plural(count)
-            ),
-            false,
-        );
-    }
-
-    fn copy_to_new_tab(&mut self) {
-        let Some(tab) = self.tab() else { return };
-        let pages: Vec<PageRef> = tab
-            .selection
-            .iter()
-            .filter_map(|&i| tab.doc.pages().get(i).copied())
-            .collect();
-        if pages.is_empty() {
-            self.tell("Select the pages to copy first.", true);
-            return;
-        }
-        let name = format!("Untitled {}", self.next_tab);
-        self.add_tab(None, name, Document::unsaved(pages));
-    }
-
-    fn set_zoom(&mut self, zoom: Zoom) {
-        if let Some(tab) = self.tab_mut() {
-            tab.zoom = zoom;
-            tab.scroll_to = Some(tab.current);
-        }
-    }
-
-    fn zoom_by(&mut self, factor: f32) {
-        if let Some(tab) = self.tab_mut() {
-            let base = match tab.zoom {
-                Zoom::FitWidth => tab.shown_scale,
-                Zoom::Scale(s) => s,
-            };
-            tab.zoom = Zoom::Scale((base * factor).clamp(0.1, 8.0));
-        }
-    }
-}
-
-fn select_after_edit(tab: &mut Tab, affected: Vec<usize>) {
-    tab.anchor = affected.first().copied();
-    if let Some(&first) = affected.first() {
-        tab.scroll_to = Some(first);
-    }
-    tab.selection = affected.into_iter().collect();
-    let len = tab.doc.len();
-    tab.current = tab.current.min(len.saturating_sub(1));
 }
 
 pub fn file_name(path: &Path) -> String {

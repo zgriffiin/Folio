@@ -17,6 +17,10 @@ enum Item {
     },
     Text(String),
     Separator,
+    /// The button that opens the "insert a blank page" menu.
+    BlankPage {
+        enabled: bool,
+    },
 }
 
 fn tool(icon: &'static str, label: &str, enabled: bool, action: Action) -> Item {
@@ -67,6 +71,7 @@ fn edit_tools(tab: &Tab) -> Vec<Item> {
             "Copy pages to a new document (Ctrl+N)",
             Action::CopyToNewTab,
         ),
+        Item::BlankPage { enabled: has_selection },
     ]
 }
 
@@ -112,8 +117,29 @@ fn draw(ui: &mut Ui, p: &Palette, items: impl Iterator<Item = Item>, actions: &m
                 ui.add_sized([48.0, 32.0], egui::Label::new(RichText::new(text).color(p.text_weak)));
             }
             Item::Separator => separator(ui, p),
+            Item::BlankPage { enabled } => blank_page_menu(ui, enabled, actions),
         }
     }
+}
+
+/// A button with a menu: insert a blank page before or after the selected page.
+fn blank_page_menu(ui: &mut Ui, enabled: bool, actions: &mut Vec<Action>) {
+    let label = if enabled {
+        "Insert a blank page"
+    } else {
+        "Insert a blank page: select a page first"
+    };
+    let button = icon_button(ui, icon::BLANK_PAGE, label, enabled);
+    egui::Popup::menu(&button).show(|ui| {
+        for (text, shortcut, after) in [
+            ("Insert blank page before", "Ctrl+Shift+B", false),
+            ("Insert blank page after", "Ctrl+B", true),
+        ] {
+            if ui.add(egui::Button::new(text).shortcut_text(shortcut)).clicked() {
+                actions.push(Action::InsertBlank(after));
+            }
+        }
+    });
 }
 
 pub fn header(app: &mut App, ui: &mut Ui, p: &Palette) {
