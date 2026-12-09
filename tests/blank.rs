@@ -5,13 +5,15 @@ mod common;
 use common::*;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use folio::app::App;
 
 /// Selects the page with `label`, so shortcuts and buttons act on it.
 fn select(harness: &mut Harness<'_, App>, label: &str) {
     harness.get_by_label(label).click();
     harness.run_steps(2);
+    let toggled = harness.get_by_label(label).accesskit_node().toggled();
+    assert_eq!(toggled, Some(egui::accesskit::Toggled::True), "{label} is selected");
 }
 
 fn save(harness: &mut Harness<'_, App>, name: &str) {
@@ -72,10 +74,19 @@ fn no_blank_page_is_added_when_its_neighbour_is_gone_by_the_time_it_is_ready() {
     select(&mut harness, "Page 2");
 
     // In one frame the blank page is asked for and the page it goes next to is deleted, so the
-    // worker's reply finds the page gone.
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::B);
-    harness.key_press(Key::Delete);
-    harness.run_steps(1);
+    // worker's reply finds the page gone. The harness runs a frame for each queued event, so
+    // both key presses go straight into one frame's input instead.
+    let key = |key, modifiers| egui::Event::Key {
+        key,
+        pressed: true,
+        modifiers,
+        repeat: false,
+        physical_key: None,
+    };
+    let input = harness.input_mut();
+    input.events.push(key(Key::B, Modifiers::COMMAND));
+    input.events.push(key(Key::Delete, Modifiers::NONE));
+    harness.step();
     wait_for(
         &mut harness,
         "The page for the blank page changed meanwhile. No blank page was added.",

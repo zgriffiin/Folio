@@ -3,7 +3,7 @@
 
 use egui::Pos2;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use folio::app::App;
 use folio::engine::{Library, PageSize};
 use std::cell::RefCell;
@@ -125,11 +125,25 @@ pub fn start(files: Vec<PathBuf>) -> Harness<'static, App> {
 pub fn wait_until(harness: &mut Harness<'_, App>, what: &str, done: impl Fn(&Harness<'_, App>) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !done(harness) {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {what}; on screen: {:?}",
+            labels(harness)
+        );
         harness.step();
         std::thread::sleep(Duration::from_millis(10));
     }
     harness.run_steps(2);
+}
+
+/// The labels on screen, so a test that times out shows what it saw instead.
+fn labels(harness: &Harness<'_, App>) -> Vec<String> {
+    harness
+        .root()
+        .children_recursive()
+        .filter_map(|node| node.accesskit_node().label())
+        .filter(|label| !label.is_empty())
+        .collect()
 }
 
 pub fn wait_for(harness: &mut Harness<'_, App>, label: &str) {
