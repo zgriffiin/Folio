@@ -104,8 +104,9 @@ fn join(out: &mut String, prev: &Piece, next: &Piece, reflow: bool) {
     let same_paragraph = if prev.page == next.page {
         prev.paragraph == next.paragraph
     } else {
-        // A sentence that runs on to the next page.
-        !super::ends_sentence(&prev.text) && starts_lowercase(&next.text)
+        // A sentence that runs on to the next page. A table row, with its tabs, never does.
+        let row = |p: &Piece| p.text.contains('\t');
+        !row(prev) && !row(next) && !super::ends_sentence(&prev.text) && starts_lowercase(&next.text)
     };
     if !(reflow && same_paragraph) {
         out.truncate(out.trim_end().len());
@@ -234,5 +235,33 @@ mod tests {
     fn drops_invisible_characters() {
         let text = page(&[(50.0, 100.0, 10.0, "soft\u{00AD}ware\u{00A0}x\u{FFFE}")]);
         assert_eq!(copy(&text, true), "software x");
+    }
+
+    #[test]
+    fn keeps_table_rows_apart_across_pages() {
+        let cell = |x: f32, top: f32, text: &'static str| (x, top, 10.0, text);
+        let first = super::super::tests::turned(
+            &[
+                cell(50.0, 100.0, "Name"),
+                cell(50.0, 112.0, "Alice"),
+                cell(150.0, 100.0, "Age"),
+                cell(150.0, 112.0, "30"),
+            ],
+            1,
+        );
+        let second = super::super::tests::turned(
+            &[
+                cell(50.0, 100.0, "bob"),
+                cell(50.0, 112.0, "carl"),
+                cell(150.0, 100.0, "40"),
+                cell(150.0, 112.0, "50"),
+            ],
+            1,
+        );
+        let slices = [&first, &second].map(|text| PageSlice {
+            text,
+            range: 0..text.chars.len(),
+        });
+        assert_eq!(copy_text(&slices, true), "Name\tAge\nAlice\t30\nbob\t40\ncarl\t50");
     }
 }

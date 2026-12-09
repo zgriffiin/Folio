@@ -11,6 +11,9 @@ use eframe::egui::Rect;
 /// The most of the distance to the next column that the widest cell of a table column
 /// fills. A column of text fills nearly all of it.
 const MAX_FILL: f32 = 0.75;
+/// The most columns a table has. Each row gets a tab for each column, so a page of a few
+/// cells cannot make its text much longer.
+const MAX_COLUMNS: usize = 32;
 
 pub(super) struct Table {
     /// The rows top to bottom; each lists its cells left to right as (column, line).
@@ -50,7 +53,7 @@ pub(super) fn table_chars(chars: &[TextChar], lines: &[Line], table: &Table, out
             out.extend(std::iter::repeat_n(mark('\t'), c - column));
             column = c;
             let cell = &chars[lines[line].chars.clone()];
-            let end = cell.iter().rposition(TextChar::has_box).map_or(0, |e| e + 1);
+            let end = cell.iter().rposition(|c| !c.ch.is_whitespace()).map_or(0, |e| e + 1);
             out.extend_from_slice(&cell[..end]);
         }
         out.extend(['\r', '\n'].map(mark));
@@ -139,7 +142,10 @@ impl Grid {
             .columns
             .windows(2)
             .all(|w| w[0].1 - w[0].0 < MAX_FILL * (w[1].0 - w[0].0));
-        let table = self.rows.len() >= 2 && short && (self.columns.len() >= 3 || self.has_numbers(chars, lines));
+        let table = self.rows.len() >= 2
+            && self.columns.len() <= MAX_COLUMNS
+            && short
+            && (self.columns.len() >= 3 || self.has_numbers(chars, lines));
         let rect = self
             .rows
             .iter()
@@ -172,4 +178,55 @@ fn is_number(text: impl Iterator<Item = char>) -> bool {
         }
     }
     digits > 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{PAGE, copy_all, page, turned};
+    use super::super::{PageText, turn};
+
+    #[test]
+    fn keeps_a_last_character_without_a_box() {
+        let cell = |x: f32, top: f32, text: &'static str| (x, top, 10.0, text);
+        let lines = [
+            cell(150.0, 124.0, "40"),
+            cell(150.0, 112.0, "30"),
+            cell(150.0, 100.0, "Age"),
+            cell(50.0, 124.0, "Bob"),
+            cell(50.0, 112.0, "Alice😀"),
+            cell(50.0, 100.0, "Name"),
+        ];
+        let mut chars = page(&lines).chars;
+        for c in chars.iter_mut().filter(|c| c.has_box()) {
+            c.rect = turn::turn_rect(c.rect, PAGE, 1);
+        }
+        // PDFium could not measure the emoji.
+        chars
+            .iter_mut()
+            .filter(|c| c.ch == '😀')
+            .for_each(|c| c.rect = eframe::egui::Rect::NOTHING);
+        let text = PageText::new(chars, turn::turned_size(PAGE, 1));
+        assert_eq!(copy_all(&text), "Name\tAge\nAlice😀\t30\nBob\t40");
+    }
+
+    #[test]
+    fn a_wide_sparse_grid_stays_small() {
+        // A header of 150 cells, then 100 rows with a cell in the first and the last column:
+        // read as a table, each row would get 149 tabs.
+        // Lines of body text above it show which way the page is turned.
+        let body = "Some lines of body text that show which way the text of this page runs.";
+        let mut lines: Vec<(f32, f32, f32, &str)> = (0..4).map(|n| (50.0, 20.0 + 5.0 * n as f32, 4.0, body)).collect();
+        lines.extend((0..150).map(|c| (50.0 + 4.0 * c as f32, 50.0, 4.0, "a")));
+        for row in 1..=100 {
+            let top = 50.0 + 5.0 * row as f32;
+            lines.extend([(50.0, top, 4.0, "1"), (50.0 + 4.0 * 149.0, top, 4.0, "2")]);
+        }
+        let text = turned(&lines, 1);
+        let input = page(&lines).chars.len();
+        assert!(
+            text.chars.len() < 2 * input,
+            "{} characters from {input}",
+            text.chars.len()
+        );
+    }
 }
