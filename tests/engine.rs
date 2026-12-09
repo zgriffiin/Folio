@@ -79,10 +79,10 @@ fn rendering_applies_extra_rotation_to_the_bitmap() {
 fn rendering_refuses_bitmaps_longer_than_the_limit() {
     let mut lib = Library::new().unwrap();
     let pdf = lib
-        .open_bytes(lib.blank_pdf(&[size(0.01, 200.0), size(100.0, 200.0)]).unwrap())
+        .open_bytes(lib.blank_pdf(&[size(0.01, 200.0), size(1.0, 200.0)]).unwrap())
         .unwrap();
-    // (page, pixel width, whether it renders)
-    let cases = [(0, 1, false), (1, 8192, true), (1, 8193, false)];
+    // (page, pixel width, whether it renders): page 1 is 16200 pixels tall at width 81.
+    let cases = [(0, 1, false), (1, 81, true), (1, 82, false)];
     for (index, width, renders) in cases {
         let result = lib.render(PageRef::new(pdf.id, index), width);
         assert_eq!(result.is_ok(), renders, "page {index} at width {width}");
@@ -103,14 +103,20 @@ fn with_suffix(path: &std::path::Path, suffix: &str) -> std::path::PathBuf {
 #[test]
 fn saving_over_an_open_source_file_works() {
     let mut lib = Library::new().unwrap();
-    let path = scratch("overwrite.pdf");
+    // A folder of its own, so files that other tests save at the same time are not counted.
+    let dir = scratch("overwrite");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("overwrite.pdf");
     std::fs::write(&path, lib.blank_pdf(&[size(100.0, 100.0), size(200.0, 100.0)]).unwrap()).unwrap();
     let mark = "[ZoneTransfer]\r\nZoneId=3\r\n";
     std::fs::write(with_suffix(&path, ":Zone.Identifier"), mark).unwrap();
-    // The temporary names that a save picks first, now and in earlier versions.
+    // The temporary and backup names that a save picks first, now and in earlier versions.
+    let pid = std::process::id();
     let planted = [
         with_suffix(&path, ".folio-tmp"),
-        with_suffix(&path, &format!(".{}-0.folio-tmp", std::process::id())),
+        with_suffix(&path, &format!(".{pid}-0.folio-tmp")),
+        dir.join(format!(".folio-{pid}-0.tmp")),
+        dir.join(format!(".folio-{pid}-0.old")),
     ];
     for file in &planted {
         std::fs::write(file, "planted").unwrap();
@@ -130,22 +136,21 @@ fn saving_over_an_open_source_file_works() {
         );
         std::fs::remove_file(file).unwrap();
     }
-    let leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+    let files: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("overwrite.pdf.") && name.ends_with(".folio-tmp"))
         .collect();
-    assert!(leftovers.is_empty(), "temporary files left: {leftovers:?}");
+    assert_eq!(files, ["overwrite.pdf"], "no temporary or backup file is left");
 }
 
-/// A path longer than Windows' old 260-character limit saves like any other, both as a new
-/// file and over an existing one.
+/// A path longer than Windows' old 260-character limit, with a file name near the 255-character
+/// limit for one name, saves like any other, both as a new file and over an existing one.
 #[test]
-fn saving_works_on_paths_longer_than_260_characters() {
+fn saving_works_on_long_paths_and_long_file_names() {
     let mut lib = Library::new().unwrap();
     let dir = scratch("long-path").join("x".repeat(120)).join("y".repeat(120));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("long.pdf");
+    let path = dir.join(format!("{}.pdf", "z".repeat(240)));
     assert!(path.as_os_str().len() > 260);
     let pdf = lib
         .open_bytes(lib.blank_pdf(&[size(100.0, 100.0), size(200.0, 100.0)]).unwrap())
