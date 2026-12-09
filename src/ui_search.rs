@@ -124,7 +124,8 @@ pub fn reveal(app: &mut App, ui: &Ui, pages: &[PageRef], screen: &[Rect], area: 
     ) else {
         return;
     };
-    // The page was read to find the match, so its text is at hand.
+    // The page was read to find the match, but the text cache may have let it go since; then
+    // this asks for it again, and the match is revealed once it is back.
     let Some(text) = app.page_text(page) else {
         return;
     };

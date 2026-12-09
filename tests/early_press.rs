@@ -8,6 +8,7 @@ mod common;
 use common::*;
 use egui::{CursorIcon, Key, Modifiers, PointerButton, Pos2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use folio::app::App;
 use folio::engine::PageSize;
 
@@ -22,6 +23,13 @@ fn row(n: usize) -> String {
 /// Opens a page of 30 rows, and below them 1,000 lines of tiny text, and waits for the page
 /// to appear. Its text is not read yet.
 fn open(test: &str) -> Harness<'static, App> {
+    let mut harness = start(vec![heavy_pdf(test)]);
+    wait_for(&mut harness, "Viewer page 1");
+    harness
+}
+
+/// Writes the page that `open` shows: 30 rows, and below them 1,000 lines of tiny text.
+fn heavy_pdf(test: &str) -> std::path::PathBuf {
     let rows: Vec<_> = (0..30).map(|n| (72.0, 10.0 + 5.0 * n as f32, 4.0, row(n))).collect();
     let tiny: Vec<_> = (0..1000)
         .map(|n| (72.0, 170.0 + 0.6 * n as f32, 0.5, format!("tiny{n:03} {WORDS}")))
@@ -35,9 +43,7 @@ fn open(test: &str) -> Harness<'static, App> {
         width: 612.0,
         height: 792.0,
     };
-    let mut harness = start(vec![make_text_pdf(test, size, &[&items])]);
-    wait_for(&mut harness, "Viewer page 1");
-    harness
+    make_text_pdf(test, size, &[&items])
 }
 
 /// A place level with row `n`, `x` points from the left edge of the page.
@@ -125,4 +131,20 @@ fn a_copy_asked_for_before_the_text_is_read_waits_for_it() {
     drag_along(&mut harness, 20);
     // No waiting for the text: the copy itself waits, and then copies the dragged row.
     assert_eq!(copy(&mut harness), Some(row(20)));
+}
+
+#[test]
+fn a_copy_waiting_for_a_press_is_dropped_when_the_user_switches_tabs() {
+    let other = make_pdfs("early-switch", &[("other.pdf", &[300.0])]).remove(0);
+    let mut harness = start(vec![other, heavy_pdf("early-switch")]);
+    // The files open in order, so the heavy page's tab opens last and is the active one.
+    wait_until(&mut harness, "the heavy page in view", |h| {
+        h.state().tab().is_some_and(|t| t.name == "text.pdf") && h.query_by_label("Viewer page 1").is_some()
+    });
+    drag_along(&mut harness, 20);
+    harness.event(egui::Event::Copy);
+    harness.step();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Tab);
+    // The press can only settle in its own tab, so the copy must not wait for it in the other.
+    wait_until(&mut harness, "the copy to stop waiting", |h| !h.state().is_busy());
 }

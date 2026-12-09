@@ -113,8 +113,14 @@ impl App {
             self.pending_copy = None;
             return;
         };
-        // A press or a drag that waits for text has not made its selection yet.
+        // A press or a drag that waits for text has not made its selection yet. It settles only
+        // in the active tab, so a copy whose tab is no longer active would wait forever.
         if !tab.waiting.is_empty() && tab.text_selection.is_some() {
+            if self.tab().map(|t| t.id) != Some(tab_id) {
+                self.pending_copy = None;
+                self.tell("The copy was cancelled because you switched tabs. Copy again.", false);
+                return;
+            }
             self.tell("Getting the text ready to copy…", false);
             return;
         }
