@@ -4,10 +4,11 @@
 //! - Case is ignored, and ligatures are spelled out (a "ﬁ" matches "fi").
 //! - A run of spaces, tabs and line breaks is one space, so a phrase that wraps onto the next
 //!   line is found, and two spaces in the phrase match one on the page. The phrase is trimmed.
+//!   Each line is apart from the next, even with no line break between them.
 //! - A line that ends with a hyphen is joined to the next: "well-" and "known" on two lines
-//!   match "well-known", and when PDFium marked the hyphen as splitting a word, they match
-//!   "wellknown" as well.
-//! - Soft hyphens and zero-width marks are ignored.
+//!   match "well-known", or "wellknown" when PDFium marked the hyphen as splitting a word. A
+//!   line that ends with a soft hyphen is joined to the next with no hyphen.
+//! - Soft hyphens and zero-width marks are otherwise ignored.
 //!
 //! Matches do not overlap: after a match, the search goes on behind it.
 
@@ -20,7 +21,7 @@ pub struct Query(Vec<char>);
 
 impl Query {
     pub fn new(phrase: &str) -> Self {
-        Self(fold(phrase.chars().map(|ch| (ch, false))).0)
+        Self(fold(phrase.chars().map(|ch| (ch, false, false))).0)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -34,7 +35,17 @@ pub fn find_matches(text: &PageText, query: &Query) -> Vec<Range<usize>> {
     if needle.is_empty() {
         return Vec::new();
     }
-    let (hay, at) = fold(text.chars.iter().map(|c| (c.ch, c.hyphen)));
+    // A line can start with no line break before it, as when PDFium lists turned lines out
+    // of order: it is apart from the line before all the same.
+    let mut starts = text.lines.iter().skip(1).map(|l| l.chars.start).peekable();
+    let chars = text.chars.iter().enumerate().map(|(i, c)| {
+        let mut starts_line = false;
+        while starts.next_if(|&s| s <= i).is_some() {
+            starts_line = true;
+        }
+        (c.ch, c.hyphen, starts_line)
+    });
+    let (hay, at) = fold(chars);
     let mut found = Vec::new();
     let mut i = 0;
     while i + needle.len() <= hay.len() {
@@ -48,11 +59,20 @@ pub fn find_matches(text: &PageText, query: &Query) -> Vec<Range<usize>> {
     found
 }
 
-/// The folded characters of `chars` (each a character and whether PDFium marked it as a
-/// hyphen that splits a word), and for each the position of the character it came from.
-fn fold(chars: impl Iterator<Item = (char, bool)>) -> (Vec<char>, Vec<usize>) {
+/// The folded characters of `chars` (each a character, whether PDFium marked it as a hyphen
+/// that splits a word, and whether it starts a line), and for each the position of the
+/// character it came from.
+fn fold(chars: impl Iterator<Item = (char, bool, bool)>) -> (Vec<char>, Vec<usize>) {
     let mut out = Folded::default();
-    for (i, (ch, hyphen)) in chars.enumerate() {
+    for (i, (ch, hyphen, starts_line)) in chars.enumerate() {
+        if starts_line {
+            out.gap.get_or_insert((i, true)).1 = true;
+        }
+        // A soft hyphen joins its word to the next line, as a copy does.
+        if ch == '\u{00AD}' && !hyphen {
+            out.soft_hyphen();
+            continue;
+        }
         // PDFium gives a hyphen that splits a word as a control character.
         if ignored(ch) && !hyphen {
             continue;
@@ -95,6 +115,13 @@ impl Folded {
         }
     }
 
+    /// A soft hyphen right after a character: a line break after it joins the two lines.
+    fn soft_hyphen(&mut self) {
+        if self.gap.is_none() && !self.chars.is_empty() {
+            self.hyphen = Some(false);
+        }
+    }
+
     /// Puts one space where a run of whitespace was, but not at the start, and not after a
     /// hyphen at the end of a line: that joins the two lines.
     fn close_gap(&mut self, start: usize, breaks: bool) {
@@ -129,7 +156,7 @@ fn spelled(ch: char) -> Vec<char> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{line_break, page};
+    use super::super::tests::{line_break, page, turned};
     use super::*;
     use crate::text::TextChar;
     use eframe::egui::Rect;
@@ -183,6 +210,12 @@ mod tests {
                 "cooperate",
                 &["co\u{00AD}operate"],
             ),
+            (
+                "a soft hyphen at the end of a line",
+                &["co\u{00AD}", "operate"],
+                "cooperate",
+                &["co\u{00AD}\r\noperate"],
+            ),
             ("no match", &["nothing here"], "needle", &[]),
             ("an empty phrase", &["nothing here"], "", &[]),
             ("a phrase of spaces", &["nothing here"], "   ", &[]),
@@ -190,6 +223,17 @@ mod tests {
         ];
         for &(name, lines, phrase, expected) in cases {
             assert_eq!(found(lines, phrase), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn lines_with_no_break_between_them_are_apart() {
+        // PDFium lists turned lines out of order, so the line read first comes last, with no
+        // line break after it.
+        let lines = [(50.0, 100.0, 10.0, "the quick brown"), (50.0, 120.0, 10.0, "fox jumps")];
+        let text = turned(&lines, 1);
+        for (phrase, expected) in [("brown fox", 1), ("brownfox", 0)] {
+            assert_eq!(find_matches(&text, &Query::new(phrase)).len(), expected, "{phrase}");
         }
     }
 
