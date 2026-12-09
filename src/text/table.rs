@@ -54,7 +54,8 @@ pub(super) fn table_chars(chars: &[TextChar], lines: &[Line], table: &Table, out
             column = c;
             let cell = &chars[lines[line].chars.clone()];
             let end = cell.iter().rposition(|c| !c.ch.is_whitespace()).map_or(0, |e| e + 1);
-            out.extend_from_slice(&cell[..end]);
+            // A cell stays on its row, even where PDFium broke its line at a font switch.
+            out.extend(cell[..end].iter().filter(|c| !super::is_break(c.ch)).cloned());
         }
         out.extend(['\r', '\n'].map(mark));
     }
@@ -182,7 +183,7 @@ fn is_number(text: impl Iterator<Item = char>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{PAGE, copy_all, page, turned};
+    use super::super::tests::{PAGE, copy_all, line_break, page, turned};
     use super::super::{PageText, turn};
 
     #[test]
@@ -196,17 +197,24 @@ mod tests {
             cell(50.0, 112.0, "Alice😀"),
             cell(50.0, 100.0, "Name"),
         ];
-        let mut chars = page(&lines).chars;
-        for c in chars.iter_mut().filter(|c| c.has_box()) {
-            c.rect = turn::turn_rect(c.rect, PAGE, 1);
+        // PDFium could not measure the emoji, and may put a line break before its font.
+        for break_before in [false, true] {
+            let mut chars = page(&lines).chars;
+            for c in chars.iter_mut().filter(|c| c.has_box()) {
+                c.rect = turn::turn_rect(c.rect, PAGE, 1);
+            }
+            let emoji = chars.iter().position(|c| c.ch == '😀').unwrap_or_default();
+            chars[emoji].rect = eframe::egui::Rect::NOTHING;
+            if break_before {
+                chars.splice(emoji..emoji, line_break());
+            }
+            let text = PageText::new(chars, turn::turned_size(PAGE, 1));
+            assert_eq!(
+                copy_all(&text),
+                "Name\tAge\nAlice😀\t30\nBob\t40",
+                "break before: {break_before}"
+            );
         }
-        // PDFium could not measure the emoji.
-        chars
-            .iter_mut()
-            .filter(|c| c.ch == '😀')
-            .for_each(|c| c.rect = eframe::egui::Rect::NOTHING);
-        let text = PageText::new(chars, turn::turned_size(PAGE, 1));
-        assert_eq!(copy_all(&text), "Name\tAge\nAlice😀\t30\nBob\t40");
     }
 
     #[test]

@@ -22,6 +22,8 @@ struct Piece {
     paragraph: usize,
     /// It ends with a hyphen that splits a word.
     hyphen: bool,
+    /// Its line is a table row: it has a tab, even if the selected part does not.
+    row: bool,
 }
 
 /// The selected text. A copy across pages leaves out running headers, footers and page
@@ -70,6 +72,7 @@ fn pieces(page: usize, slice: &PageSlice, skip: &[usize]) -> Vec<Piece> {
                 page,
                 paragraph: line.paragraph,
                 hyphen,
+                row: chars[line.chars.clone()].iter().any(|c| c.ch == '\t'),
             })
         })
         .collect()
@@ -105,8 +108,7 @@ fn join(out: &mut String, prev: &Piece, next: &Piece, reflow: bool) {
         prev.paragraph == next.paragraph
     } else {
         // A sentence that runs on to the next page. A table row, with its tabs, never does.
-        let row = |p: &Piece| p.text.contains('\t');
-        !row(prev) && !row(next) && !super::ends_sentence(&prev.text) && starts_lowercase(&next.text)
+        !prev.row && !next.row && !super::ends_sentence(&prev.text) && starts_lowercase(&next.text)
     };
     if !(reflow && same_paragraph) {
         out.truncate(out.trim_end().len());
@@ -263,5 +265,16 @@ mod tests {
             range: 0..text.chars.len(),
         });
         assert_eq!(copy_text(&slices, true), "Name\tAge\nAlice\t30\nbob\t40\ncarl\t50");
+        // A selection that starts in the last cell of a row, before text on the next page.
+        let prose = page(&[(50.0, 100.0, 10.0, "continued here.")]);
+        let from_30 = PageSlice {
+            text: &first,
+            range: first.chars.iter().position(|c| c.ch == '3').unwrap_or_default()..first.chars.len(),
+        };
+        let rest = PageSlice {
+            text: &prose,
+            range: 0..prose.chars.len(),
+        };
+        assert_eq!(copy_text(&[from_30, rest], true), "30\ncontinued here.");
     }
 }
