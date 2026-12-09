@@ -7,6 +7,9 @@ use crate::worker::Command;
 use eframe::egui;
 use std::sync::Arc;
 
+/// How many pages before and after a copy across pages are read to compare with it.
+const AROUND: usize = 2;
+
 impl App {
     /// The text of a page, or `None` while the worker reads it. The first call asks for it.
     pub(crate) fn page_text(&mut self, page: PageRef) -> Option<Arc<PageText>> {
@@ -59,8 +62,13 @@ impl App {
             self.pending_copy = None;
             return;
         };
-        let last = selection.end.page.min(pages.len().saturating_sub(1));
-        let texts: Vec<_> = (selection.start.page..=last)
+        let last_page = pages.len().saturating_sub(1);
+        let last = selection.end.page.min(last_page);
+        // A copy across pages also reads the pages around the selection. They are never
+        // copied; their running headers and footers show which lines to leave out.
+        let around = if selection.start.page < last { AROUND } else { 0 };
+        let first = selection.start.page.saturating_sub(around);
+        let texts: Vec<_> = (first..=(last + around).min(last_page))
             .map(|i| self.page_text(pages[i]))
             .collect();
         if texts.iter().any(Option::is_none) {
@@ -70,10 +78,10 @@ impl App {
         let slices: Vec<PageSlice> = texts
             .iter()
             .flatten()
-            .zip(selection.start.page..)
-            .filter_map(|(text, page)| {
-                let range = selection.on_page(page, text.chars.len())?;
-                Some(PageSlice { text, range })
+            .zip(first..)
+            .map(|(text, page)| PageSlice {
+                text,
+                range: selection.on_page(page, text.chars.len()).unwrap_or(0..0),
             })
             .collect();
         let copied = copy_text(&slices, reflow);
