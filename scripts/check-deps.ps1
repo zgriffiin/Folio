@@ -15,6 +15,8 @@ $denyVerified = "$denyVersion $denySha256"
 
 # Days the pinned PDFium may trail the newest release. To update PDFium, change $tag and
 # $sha256 in get-pdfium.ps1 and the pdfium_<n> feature of pdfium-render in Cargo.toml.
+# When pdfium-render has no feature for the new tag yet, keep its newest feature: the engine
+# tests in cargo test show whether the newer DLL works with it.
 $maxPdfiumLagDays = 60
 
 if (-not ((Test-Path $denyMarker) -and "$(Get-Content $denyMarker -Raw)".Trim() -eq $denyVerified -and (Test-Path $deny))) {
@@ -52,15 +54,17 @@ $tag = $tagLine.Matches[0].Groups[1].Value
 # reaches quickly. CI sets GITHUB_TOKEN; locally, a signed-in GitHub CLI gives one.
 $token = $env:GITHUB_TOKEN
 if (-not $token -and (Get-Command gh -ErrorAction SilentlyContinue)) {
-    $token = try { gh auth token 2>$null } catch { $null }
+    # The github.com token only, never one for another GitHub host.
+    $token = try { gh auth token --hostname github.com 2>$null } catch { $null }
 }
 $headers = @{}
 if ($token) { $headers.Authorization = "Bearer $token" }
 $api = 'https://api.github.com/repos/bblanchon/pdfium-binaries/releases'
 $pinned = Invoke-RestMethod -Headers $headers "$api/tags/$tag"
 $latest = Invoke-RestMethod -Headers $headers "$api/latest"
-$lag = [int]([DateTimeOffset]$latest.published_at - [DateTimeOffset]$pinned.published_at).TotalDays
-if ($lag -gt $maxPdfiumLagDays) {
+$lagDays = ([DateTimeOffset]$latest.published_at - [DateTimeOffset]$pinned.published_at).TotalDays
+$lag = [math]::Floor($lagDays)
+if ($lagDays -gt $maxPdfiumLagDays) {
     throw "PDFium $tag is $lag days older than the newest release, $($latest.tag_name) (limit $maxPdfiumLagDays). Update it to get its security fixes."
 }
 Write-Host "PDFium $tag is $lag days older than the newest release, $($latest.tag_name) (limit $maxPdfiumLagDays)"

@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 # Pinned PDFium build from bblanchon/pdfium-binaries (BSD-3-Clause / Apache-2.0).
-# The tag must match the pdfium_<n> feature of pdfium-render in Cargo.toml.
+# The tag must match the pdfium_<n> feature of pdfium-render in Cargo.toml (see the
+# exception in scripts/check-deps.ps1).
 # This is the build without V8, so PDF JavaScript never runs.
 $tag = 'chromium/8179'
 $asset = 'pdfium-win-x64.tgz'

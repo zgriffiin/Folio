@@ -7,4 +7,10 @@ targets = ["x86_64-pc-windows-msvc"]
 [advisories]
 # Vulnerable or unsound crates fail anywhere in the tree. Unmaintained crates fail only when
 # Folio uses them directly, because Folio cannot replace a crate deep inside egui's tree.
+unsound = "all"
 unmaintained = "workspace"
+
+[sources]
+# Crates come only from crates.io; a git or other registry source fails.
+unknown-registry = "deny"
+unknown-git = "deny"
