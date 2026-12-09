@@ -6,25 +6,27 @@ mod goto;
 mod prefs;
 mod recent;
 mod replies;
+mod search;
 mod settings_writer;
 mod tabs;
 mod text;
+mod text_cache;
 
 use crate::api_key;
 use crate::doc::{Document, Edit, PageRef, SourceId};
 use crate::engine::PageSize;
 use crate::fsutil::same_path;
 use crate::settings::{self, Settings, TabsAt};
-use crate::text::{PageText, TextSelection};
+use crate::text::{TextSelection, Waiting};
 use crate::textures::Textures;
 use crate::theme;
 use crate::worker::{Command, Worker};
 use eframe::egui;
 pub use goto::GoTo;
 pub use prefs::{KeyState, SettingsWindow};
+pub use search::{PAGES_PER_FRAME, Search};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,6 +67,10 @@ pub struct Tab {
     pub pinned: Option<Pin>,
     /// Selected text in the page view. Page edits clear it.
     pub text_selection: Option<TextSelection>,
+    /// The parts of the selection that wait for the text of a page to be read.
+    pub waiting: Waiting,
+    /// The open search box and what it found.
+    pub search: Option<Search>,
 }
 
 /// Where the view was when it was sent to a page. A zoom or a resize changes the scale or the
@@ -124,6 +130,10 @@ pub enum Action {
     CopyText(bool),
     SelectAllText,
     ClearTextSelection,
+    OpenSearch,
+    CloseSearch,
+    /// Go to the next (`true`) or the previous match.
+    SearchGo(bool),
 }
 
 pub enum Closing {
@@ -174,7 +184,9 @@ pub struct App {
     key_path: Option<PathBuf>,
     pub(crate) settings_window: prefs::SettingsWindow,
     /// Page text by source page; `None` while the worker reads it.
-    texts: HashMap<(SourceId, u32), Option<Arc<PageText>>>,
+    texts: text_cache::TextCache,
+    /// Counts frames, to tell which page text was used lately.
+    frame: u64,
     /// A copy waiting for page text: the tab, and whether to join wrapped lines.
     pending_copy: Option<(u64, bool)>,
     /// The last press in the page view, to count double and triple clicks.
@@ -239,7 +251,8 @@ impl App {
             egui_ctx: cc.egui_ctx.clone(),
             key_path,
             settings_window: prefs::SettingsWindow::default(),
-            texts: HashMap::new(),
+            texts: text_cache::TextCache::new(text_cache::LIMIT),
+            frame: 0,
             pending_copy: None,
             last_press: None,
             selecting_text: false,
@@ -262,7 +275,11 @@ impl App {
     }
 
     pub fn is_busy(&self) -> bool {
-        !self.opening.is_empty() || self.blanking > 0 || !self.saving.is_empty() || self.pending_copy.is_some()
+        !self.opening.is_empty()
+            || self.blanking > 0
+            || !self.saving.is_empty()
+            || self.pending_copy.is_some()
+            || self.tab().and_then(|t| t.search.as_ref()).is_some_and(Search::busy)
     }
 
     /// The page's size in points as shown, including extra rotation.
@@ -319,6 +336,9 @@ impl App {
             Action::RemoveApiKey => self.remove_api_key(),
             Action::CopyText(reflow) => self.copy_selection(ctx, reflow),
             Action::SelectAllText => self.select_all_text(),
+            Action::OpenSearch => self.open_search(),
+            Action::CloseSearch => self.close_search(),
+            Action::SearchGo(forward) => self.search_go(forward),
             Action::ClearTextSelection => {
                 if let Some(tab) = self.tab_mut() {
                     tab.text_selection = None;

@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use egui::{CursorIcon, Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Vec2, vec2};
+use egui::{CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use folio::app::App;
@@ -42,22 +42,6 @@ fn open(test: &str) -> Harness<'static, App> {
     harness
 }
 
-/// The screen position of a point on page `page`, in points from its top-left corner.
-fn at(harness: &Harness<'_, App>, page: usize, x: f32, y: f32) -> Pos2 {
-    let rect = harness.get_by_label(&format!("Viewer page {page}")).rect();
-    rect.min + vec2(x, y) * (rect.width() / 612.0)
-}
-
-fn button(harness: &mut Harness<'_, App>, pos: Pos2, button: PointerButton, pressed: bool) {
-    harness.event(Event::PointerButton {
-        pos,
-        button,
-        pressed,
-        modifiers: Modifiers::NONE,
-    });
-    harness.step();
-}
-
 /// Clicks `times` times in quick succession at `pos`.
 fn click(harness: &mut Harness<'_, App>, pos: Pos2, times: usize) {
     harness.hover_at(pos);
@@ -67,28 +51,6 @@ fn click(harness: &mut Harness<'_, App>, pos: Pos2, times: usize) {
         button(harness, pos, PointerButton::Primary, false);
     }
     harness.run_steps(2);
-}
-
-/// Presses Ctrl+C, as the window reports it, and returns what was copied.
-fn copy(harness: &mut Harness<'_, App>) -> Option<String> {
-    harness.event(Event::Copy);
-    copied(harness)
-}
-
-fn copied(harness: &mut Harness<'_, App>) -> Option<String> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        harness.step();
-        let text = harness.output().platform_output.commands.iter().find_map(|c| match c {
-            OutputCommand::CopyText(text) => Some(text.clone()),
-            _ => None,
-        });
-        if text.is_some() {
-            return text;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    None
 }
 
 #[test]

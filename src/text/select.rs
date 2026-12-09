@@ -1,7 +1,7 @@
 //! Finding text under the pointer, and the selection: a range between two caret positions
 //! that may span pages.
 
-use super::{PageText, turn};
+use super::{Line, PageText, turn};
 use eframe::egui::{Pos2, Rect, pos2};
 use std::ops::Range;
 
@@ -200,22 +200,36 @@ impl PageText {
 
     /// One highlight band per line for the selected characters `range`.
     pub fn bands(&self, range: &Range<usize>) -> Vec<Rect> {
-        let mut bands = Vec::new();
-        for (n, line) in self.lines.iter().enumerate() {
-            let mut selected = self.boxed(n).filter(|i| range.contains(i)).peekable();
-            let Some(&first) = selected.peek() else { continue };
-            let last = selected.last().unwrap_or(first);
-            // Measured with the line's text upright, then turned back.
-            let upright = |r: Rect| turn::upright_rect(r, line.turns);
-            let (left, right) = (
-                upright(self.chars[first].rect).left(),
-                upright(self.chars[last].rect).right(),
-            );
-            let span = upright(line.rect);
-            let band = Rect::from_min_max(pos2(left, span.top()), pos2(right, span.bottom()));
-            bands.push(turn::upright_rect(band, (4 - line.turns) % 4));
-        }
-        bands
+        self.band_iter(range).collect()
+    }
+
+    /// The bands of `bands`, one at a time, without a list.
+    pub fn band_iter<'a>(&'a self, range: &'a Range<usize>) -> impl Iterator<Item = Rect> + 'a {
+        // Lines are in order of their characters, so only the lines the range touches are looked at.
+        let first = self.lines.partition_point(|l| l.chars.end <= range.start);
+        self.lines[first..]
+            .iter()
+            .take_while(|l| l.chars.start < range.end)
+            .filter_map(|line| self.band(line, range))
+    }
+
+    /// The band of `line` for the selected characters `range`, if it has any.
+    fn band(&self, line: &Line, range: &Range<usize>) -> Option<Rect> {
+        // Only the line's characters in the range are looked at, so a line with many matches
+        // is not walked once for each.
+        let span = range.start.max(line.chars.start)..range.end.min(line.chars.end);
+        let mut selected = span.filter(|&i| self.chars[i].has_box()).peekable();
+        let &first = selected.peek()?;
+        let last = selected.last().unwrap_or(first);
+        // Measured with the line's text upright, then turned back.
+        let upright = |r: Rect| turn::upright_rect(r, line.turns);
+        let (left, right) = (
+            upright(self.chars[first].rect).left(),
+            upright(self.chars[last].rect).right(),
+        );
+        let span = upright(line.rect);
+        let band = Rect::from_min_max(pos2(left, span.top()), pos2(right, span.bottom()));
+        Some(turn::upright_rect(band, (4 - line.turns) % 4))
     }
 }
 

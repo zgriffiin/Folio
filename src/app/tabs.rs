@@ -2,6 +2,7 @@
 
 use super::{App, Tab, Zoom, plural};
 use crate::doc::{Document, Edit, PageRef};
+use crate::text::Waiting;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -21,6 +22,8 @@ impl App {
             current: 0,
             pinned: None,
             text_selection: None,
+            waiting: Waiting::default(),
+            search: None,
         });
         self.next_tab += 1;
         self.active = self.tabs.len() - 1;

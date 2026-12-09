@@ -131,7 +131,7 @@ impl App {
     /// Unloads source PDFs that no tab can reach any more, including through undo.
     pub(super) fn release_unused_sources(&mut self) {
         let used: HashSet<SourceId> = self.tabs.iter().flat_map(|t| t.doc.sources()).collect();
-        self.texts.retain(|(source, _), _| used.contains(source));
+        self.texts.retain_sources(&used);
         let unused: Vec<SourceId> = self.sizes.keys().filter(|id| !used.contains(id)).copied().collect();
         if unused.is_empty() {
             return;

@@ -1,10 +1,10 @@
 //! Selecting text in the page view: pressing and dragging, double and triple clicks, the
 //! highlight, the text cursor, and the right-click menu.
 
-use crate::app::{Action, App};
+use crate::app::{Action, App, Tab};
 use crate::doc::PageRef;
 use crate::text::turn::{turn_rect, turned_size, unturn};
-use crate::text::{PageText, TextPos, TextSelection, Unit};
+use crate::text::{PageText, Spot, TextPos, TextSelection, Unit, Waiting};
 use crate::theme::Palette;
 use eframe::egui::{self, CornerRadius, CursorIcon, Pos2, Rect, Response, Sense, Ui, Vec2, WidgetInfo, vec2};
 use std::sync::Arc;
@@ -16,8 +16,8 @@ const MULTI_CLICK_DISTANCE: f32 = 6.0;
 const SCROLL_EDGE: f32 = 32.0;
 
 /// Where the text of a page is on screen.
-struct Placed {
-    text: Arc<PageText>,
+pub struct Placed {
+    pub text: Arc<PageText>,
     /// The page on screen.
     rect: Rect,
     /// Quarter turns from the upright text to the page as shown.
@@ -25,7 +25,7 @@ struct Placed {
 }
 
 impl Placed {
-    fn new(text: Arc<PageText>, page: PageRef, rect: Rect) -> Self {
+    pub fn new(text: Arc<PageText>, page: PageRef, rect: Rect) -> Self {
         let turns = (text.turns + page.turns) % 4;
         Self { text, rect, turns }
     }
@@ -43,7 +43,7 @@ impl Placed {
         )
     }
 
-    fn to_screen(&self, r: Rect) -> Rect {
+    pub fn to_screen(&self, r: Rect) -> Rect {
         let r = turn_rect(r, self.text.size, self.turns);
         let scale = self.scale();
         Rect::from_min_max(
@@ -56,6 +56,8 @@ impl Placed {
 /// A pointer position resolved to a page.
 struct Hit {
     page: usize,
+    /// The page on screen.
+    rect: Rect,
     placed: Option<Placed>,
     /// Below the middle of the page; used while its text is still being read.
     low: bool,
@@ -71,6 +73,47 @@ impl Hit {
         };
         let at = |caret| TextPos { page: self.page, caret };
         (at(range.start), at(range.end))
+    }
+
+    /// The place of `pos` on the page, to settle when the page's text is read.
+    fn spot(&self, pos: Pos2, unit: Unit) -> Spot {
+        Spot {
+            page: self.page,
+            at: (pos - self.rect.min) / self.rect.size(),
+            unit,
+        }
+    }
+}
+
+/// The page, with its text laid out on a square of side 1: `Spot::at` is a place on it.
+fn unit_square(app: &mut App, pages: &[PageRef], page: usize) -> Option<Placed> {
+    let page_ref = *pages.get(page)?;
+    let rect = Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0));
+    Some(Placed::new(app.page_text(page_ref)?, page_ref, rect))
+}
+
+/// The carets a spot selects, or `None` while its page's text is unread.
+fn resolve(app: &mut App, pages: &[PageRef], spot: &Spot) -> Option<(TextPos, TextPos)> {
+    let placed = unit_square(app, pages, spot.page)?;
+    let range = placed.text.unit_at(placed.to_text(spot.at.to_pos2()), spot.unit);
+    let at = |caret| TextPos { page: spot.page, caret };
+    Some((at(range.start), at(range.end)))
+}
+
+/// Settles the parts of the selection that waited for text, with the text read since.
+fn settle(app: &mut App, pages: &[PageRef]) {
+    let Some(tab) = app.tab_mut().filter(|t| !t.waiting.is_empty()) else {
+        return;
+    };
+    let mut waiting = std::mem::take(&mut tab.waiting);
+    // An edit clears the selection, and with it what waited.
+    let Some(mut selection) = tab.text_selection.take() else {
+        return;
+    };
+    waiting.settle(&mut selection, |spot| resolve(app, pages, spot));
+    if let Some(tab) = app.tab_mut() {
+        tab.text_selection = Some(selection);
+        tab.waiting = waiting;
     }
 }
 
@@ -89,8 +132,13 @@ pub fn text_layer(app: &mut App, ui: &mut Ui, rects: &[Rect], origin: Vec2, view
         .filter(|&i| rects[i].intersects(viewport))
         .filter_map(|i| Some((i, Placed::new(app.page_text(pages[i])?, pages[i], screen[i]))))
         .collect();
+    settle(app, &pages);
+    // A copy that waited for a press to settle goes on.
+    app.copy_when_ready(ui.ctx());
     pointer(app, ui, &resp, &pages, &screen, area);
+    crate::ui_search::highlights(app, ui, &placed, &pages);
     paint(app, ui, &placed, p);
+    crate::ui_search::reveal(app, ui, &pages, &screen, area);
     let over_text = resp.hover_pos().is_some_and(|pos| {
         placed
             .iter()
@@ -149,25 +197,42 @@ fn press(app: &mut App, pages: &[PageRef], screen: &[Rect], pos: Pos2, time: f64
         return;
     };
     let Some(tab) = app.tab_mut() else { return };
-    match tab.text_selection.as_mut() {
-        Some(selection) if shift => selection.extend_to(hit.unit(pos, selection.unit)),
-        _ => {
-            let unit = match count {
-                1 => Unit::Char,
-                2 => Unit::Word,
-                _ => Unit::Paragraph,
-            };
-            tab.text_selection = Some(TextSelection::new(unit, hit.unit(pos, unit)));
-        }
+    if shift && tab.text_selection.is_some() {
+        // The press that waits for text stays; only where the pointer was is replaced.
+        tab.waiting.focus = None;
+        grow(tab, &hit, pos);
+    } else {
+        tab.waiting = Waiting::default();
+        let unit = match count {
+            1 => Unit::Char,
+            2 => Unit::Word,
+            _ => Unit::Paragraph,
+        };
+        // A press on a page whose text is unread selects nothing yet; it waits for the text.
+        tab.text_selection = Some(TextSelection::new(unit, hit.unit(pos, unit)));
+        tab.waiting.anchor = hit.placed.is_none().then(|| hit.spot(pos, unit));
     }
     app.selecting_text = true;
 }
 
 fn extend(app: &mut App, pages: &[PageRef], screen: &[Rect], pos: Pos2) {
-    let Some(hit) = hit(app, pages, screen, pos) else {
+    if let Some(hit) = hit(app, pages, screen, pos)
+        && let Some(tab) = app.tab_mut()
+    {
+        grow(tab, &hit, pos);
+    }
+}
+
+/// Grows the selection to the pointer. When the text there, or at the press, is unread, the
+/// pointer's place waits for it instead.
+fn grow(tab: &mut Tab, hit: &Hit, pos: Pos2) {
+    let Some(selection) = tab.text_selection.as_mut() else {
         return;
     };
-    if let Some(selection) = app.tab_mut().and_then(|t| t.text_selection.as_mut()) {
+    if hit.placed.is_none() || tab.waiting.anchor.is_some() {
+        tab.waiting.focus = Some(hit.spot(pos, selection.unit));
+    } else {
+        tab.waiting.focus = None;
         selection.extend_to(hit.unit(pos, selection.unit));
     }
 }
@@ -182,6 +247,7 @@ fn hit(app: &mut App, pages: &[PageRef], screen: &[Rect], pos: Pos2) -> Option<H
         .map(|text| Placed::new(text, pages[page], rect));
     Some(Hit {
         page,
+        rect,
         placed,
         low: pos.y > rect.center().y,
     })
@@ -209,7 +275,7 @@ fn paint(app: &App, ui: &Ui, placed: &[(usize, Placed)], p: &Palette) {
         let Some(range) = selection.on_page(*page, placed.text.chars.len()) else {
             continue;
         };
-        for band in placed.text.bands(&range) {
+        for band in placed.text.band_iter(&range) {
             ui.painter()
                 .rect_filled(placed.to_screen(band), CornerRadius::same(2), color);
         }

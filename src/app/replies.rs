@@ -25,6 +25,8 @@ impl App {
                 Reply::Blank { tab, place, result } => self.blank_ready(tab, place, result),
             }
         }
+        self.search_step(ctx);
+        self.trim_texts();
         let wanted = self.textures.take_wanted();
         let max_side = ctx.input(|i| i.max_texture_side);
         for (key, result) in self.worker.exchange(wanted) {
