@@ -49,8 +49,10 @@ pub enum Command {
 pub struct Placement {
     pub source: SourceId,
     pub index: u32,
-    /// Where the page was when it was selected; this tells copies of the same page apart.
+    /// Where the page was when it was selected, and a fingerprint of the page list then. While
+    /// the list is the same, the position tells copies of the same page apart.
     pub position: usize,
+    pub list: u64,
     pub after: bool,
 }
 

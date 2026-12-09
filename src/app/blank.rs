@@ -30,6 +30,7 @@ impl App {
                 source: page.source,
                 index: page.index,
                 position: index,
+                list: fingerprint(tab.doc.pages()),
                 after,
             },
             size: self.page_size(page),
@@ -66,11 +67,22 @@ impl App {
     }
 }
 
-/// Where a blank page goes in `pages`: next to the page it was meant for. That is the page still
-/// at its old position, or else the only copy of it.
+/// Which pages are in the list, in order. Turns do not count: they do not move pages.
+fn fingerprint(pages: &[PageRef]) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    for page in pages {
+        (page.source, page.index).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// Where a blank page goes in `pages`: next to the page it was meant for. While the list is the
+/// same, that is the page at its old position; after a change, the only copy of it.
 fn position_for(pages: &[PageRef], place: Placement) -> Option<usize> {
     let is_it = |p: &PageRef| p.source == place.source && p.index == place.index;
-    let index = if pages.get(place.position).is_some_and(is_it) {
+    let unchanged = fingerprint(pages) == place.list;
+    let index = if unchanged && pages.get(place.position).is_some_and(is_it) {
         place.position
     } else {
         let mut found = pages.iter().enumerate().filter(|(_, p)| is_it(p));
@@ -89,32 +101,38 @@ mod tests {
         let page = |source, index| PageRef::new(source, index);
         let mut turned = page(1, 1);
         turned.turns = 1;
-        // Page (1, 1) was selected at position 1.
-        let place = |after| Placement {
+        let one = vec![page(1, 0), page(1, 1), page(1, 2)];
+        let copies = vec![page(1, 0), page(1, 1), page(1, 1), page(1, 1)];
+        // Page (1, 1) was selected at position 1 of the list `before`.
+        let place = |before: &[PageRef], after| Placement {
             source: 1,
             index: 1,
             position: 1,
+            list: fingerprint(before),
             after,
         };
-        // (pages now, after, where the blank page goes)
+        // (pages before, pages now, after, where the blank page goes)
         let cases = [
-            (vec![page(1, 0), page(1, 1), page(1, 2)], true, Some(2)),
-            (vec![page(1, 0), page(1, 1), page(1, 2)], false, Some(1)),
+            (&one, vec![page(1, 0), page(1, 1), page(1, 2)], true, Some(2)),
+            (&one, vec![page(1, 0), page(1, 1), page(1, 2)], false, Some(1)),
             // Pages moved or were deleted before it.
-            (vec![page(1, 2), page(1, 1)], true, Some(2)),
-            (vec![page(1, 1)], false, Some(0)),
+            (&one, vec![page(1, 2), page(1, 1)], true, Some(2)),
+            (&one, vec![page(1, 1)], false, Some(0)),
             // The page was turned meanwhile: still the same page.
-            (vec![page(1, 0), turned], true, Some(2)),
+            (&one, vec![page(1, 0), turned, page(1, 2)], true, Some(2)),
             // The page is gone.
-            (vec![page(1, 0), page(1, 2)], true, None),
-            // Two copies: the one still where it was selected.
-            (vec![page(1, 0), page(1, 1), page(1, 1)], true, Some(2)),
-            (vec![page(1, 0), page(1, 1), page(1, 1)], false, Some(1)),
-            // Two copies, and neither is where it was selected: which one is unknown.
-            (vec![page(1, 1), page(2, 0), page(1, 1)], true, None),
+            (&one, vec![page(1, 0), page(1, 2)], true, None),
+            // Copies, and nothing changed: the selected copy.
+            (&copies, copies.clone(), true, Some(2)),
+            (&copies, copies.clone(), false, Some(1)),
+            // The selected copy was deleted, and another slid into its place.
+            (&copies, vec![page(1, 0), page(1, 1), page(1, 1)], true, None),
+            // Copies moved: which one was selected is unknown.
+            (&one, vec![page(1, 1), page(2, 0), page(1, 1)], true, None),
         ];
-        for (pages, after, expected) in cases {
-            assert_eq!(position_for(&pages, place(after)), expected, "{pages:?} {after}");
+        for (before, pages, after, expected) in cases {
+            let got = position_for(&pages, place(before, after));
+            assert_eq!(got, expected, "{before:?} -> {pages:?} {after}");
         }
     }
 }
