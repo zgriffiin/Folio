@@ -1,5 +1,5 @@
 //! Search in the page view: the box over the pages, the highlights of matches, scrolling to a
-//! match, and the count in the status bar.
+//! match, and the count of matches beside the field.
 
 use crate::app::{Action, App, Search};
 use crate::doc::PageRef;
@@ -7,8 +7,8 @@ use crate::theme::{self, Palette};
 use crate::ui_text::Placed;
 use crate::widgets::icon_button;
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, Frame, Id, Key, Margin, Order, Rect, RichText, Role, Stroke, TextEdit,
-    Ui, WidgetInfo, vec2,
+    self, Align, Align2, Color32, CornerRadius, Frame, Id, Key, Label, Margin, Order, Rect, RichText, Role, Stroke,
+    TextEdit, Ui, WidgetInfo, vec2,
 };
 
 /// A match that is not the current one, and the current one.
@@ -16,6 +16,8 @@ const MATCH: Color32 = Color32::from_rgba_premultiplied(110, 85, 0, 110);
 const CURRENT: Color32 = Color32::from_rgba_premultiplied(170, 76, 0, 170);
 /// The current match scrolls into view when it is closer than this to the edge of the view.
 const EDGE: f32 = 48.0;
+/// The width of the count of matches in the box, enough for "1234 matches so far…".
+const COUNT_WIDTH: f32 = 130.0;
 
 /// The search box, at the top right of the page view.
 pub fn search_box(app: &mut App, ui: &Ui, p: &Palette) {
@@ -37,13 +39,13 @@ pub fn search_box(app: &mut App, ui: &Ui, p: &Palette) {
                 .shadow(ui.visuals().popup_shadow)
                 .inner_margin(Margin::same(6))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| action = row(ui, search));
+                    ui.horizontal(|ui| action = row(ui, search, p));
                 });
         });
     app.actions.extend(action);
 }
 
-fn row(ui: &mut Ui, search: &mut Search) -> Option<Action> {
+fn row(ui: &mut Ui, search: &mut Search, p: &Palette) -> Option<Action> {
     let edit = TextEdit::singleline(&mut search.text)
         .hint_text("Find in document")
         .desired_width(220.0);
@@ -62,26 +64,24 @@ fn row(ui: &mut Ui, search: &mut Search) -> Option<Action> {
     if resp.lost_focus() && enter {
         resp.request_focus();
         action = Some(Action::SearchGo(!shift));
-    } else if resp.lost_focus() && escape {
+    } else if (resp.lost_focus() || resp.has_focus()) && escape {
         action = Some(Action::CloseSearch);
     }
-    if icon_button(ui, theme::icon::CHEVRON_UP, "Previous match (Shift+Enter)", true).clicked() {
+    // The count has a fixed width, so the box does not change size while pages are read.
+    let count = RichText::new(search.summary().unwrap_or_default()).size(12.0);
+    let color = if search.found_nothing() { p.danger } else { p.text_weak };
+    ui.add_sized(vec2(COUNT_WIDTH, 20.0), Label::new(count.color(color)));
+    let has_matches = search.has_matches();
+    if icon_button(ui, theme::icon::CHEVRON_UP, "Previous match (Shift+Enter)", has_matches).clicked() {
         action = Some(Action::SearchGo(false));
     }
-    if icon_button(ui, theme::icon::CHEVRON_DOWN, "Next match (Enter)", true).clicked() {
+    if icon_button(ui, theme::icon::CHEVRON_DOWN, "Next match (Enter)", has_matches).clicked() {
         action = Some(Action::SearchGo(true));
     }
-    if icon_button(ui, theme::icon::CLOSE, "Close search (Escape)", true).clicked() {
+    if icon_button(ui, theme::icon::CLOSE, "Close search (Esc)", true).clicked() {
         action = Some(Action::CloseSearch);
     }
     action
-}
-
-/// The count of matches in the status bar.
-pub fn count_label(app: &App, ui: &mut Ui, p: &Palette) {
-    if let Some(summary) = app.search_summary() {
-        ui.label(RichText::new(summary).size(12.0).color(p.text_weak));
-    }
 }
 
 /// Highlights the matches on the pages in view; `placed` are those pages, with their text.

@@ -89,7 +89,7 @@ impl Search {
         !self.pending.is_empty() || !self.reading.is_empty()
     }
 
-    /// The count for the status bar: "3 of 41", "41 matches so far…", or "No matches".
+    /// The count beside the search field: "3 of 41 matches", "41 matches so far…", or "No matches".
     pub fn summary(&self) -> Option<String> {
         if self.query.is_empty() {
             return None;
@@ -99,9 +99,14 @@ impl Search {
             (0, true, _) => "Searching…".into(),
             (0, false, _) => "No matches".into(),
             (n, true, _) => format!("{} so far…", matches(n)),
-            (n, false, Some((_, ordinal))) => format!("{} of {n}", ordinal + 1),
+            (n, false, Some((_, ordinal))) => format!("{} of {}", ordinal + 1, matches(n)),
             (n, false, None) => matches(n),
         })
+    }
+
+    /// True when there is a match to go to.
+    pub fn has_matches(&self) -> bool {
+        self.total > 0
     }
 
     /// True when the phrase has no match and every page has been read.
@@ -334,7 +339,7 @@ impl App {
         self.tab().and_then(|t| t.search.as_ref()).map_or(0, |s| s.matched)
     }
 
-    /// The text of the status bar's search count for the active tab.
+    /// The count of matches shown in the search box for the active tab.
     pub fn search_summary(&self) -> Option<String> {
         self.tab()?.search.as_ref()?.summary()
     }
