@@ -15,7 +15,7 @@ use crate::doc::{Document, Edit, PageRef, SourceId};
 use crate::engine::PageSize;
 use crate::fsutil::same_path;
 use crate::settings::{self, Settings, TabsAt};
-use crate::text::{PageText, TextSelection};
+use crate::text::{PageText, TextSelection, Waiting};
 use crate::textures::Textures;
 use crate::theme;
 use crate::worker::{Command, Worker};
@@ -65,6 +65,8 @@ pub struct Tab {
     pub pinned: Option<Pin>,
     /// Selected text in the page view. Page edits clear it.
     pub text_selection: Option<TextSelection>,
+    /// The parts of the selection that wait for the text of a page to be read.
+    pub waiting: Waiting,
 }
 
 /// Where the view was when it was sent to a page. A zoom or a resize changes the scale or the

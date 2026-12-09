@@ -13,9 +13,11 @@ mod running;
 mod select;
 mod table;
 pub mod turn;
+mod waiting;
 
 pub use copy::{PageSlice, copy_text};
 pub use select::{TextPos, TextSelection, Unit};
+pub use waiting::{Spot, Waiting};
 
 use eframe::egui::{Rect, Vec2};
 use lines::{is_break, split_lines};
