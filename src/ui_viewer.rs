@@ -59,7 +59,9 @@ fn fit_scale(app: &App, view: egui::Vec2, whole_page: bool) -> f32 {
     } else {
         by_width
     };
-    fitted.max(0.05)
+    // Low enough that the tallest PDF page (14,400 points) fits the smallest window; the floor
+    // only keeps the scale positive when the view is narrower than its margins.
+    fitted.max(0.01)
 }
 
 fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {

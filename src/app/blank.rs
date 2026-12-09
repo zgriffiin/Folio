@@ -29,6 +29,7 @@ impl App {
             place: Placement {
                 source: page.source,
                 index: page.index,
+                position: index,
                 after,
             },
             size: self.page_size(page),
@@ -65,15 +66,18 @@ impl App {
     }
 }
 
-/// Where a blank page goes in `pages`: next to the page it was meant for, which must be there
-/// exactly once.
+/// Where a blank page goes in `pages`: next to the page it was meant for. That is the page still
+/// at its old position, or else the only copy of it.
 fn position_for(pages: &[PageRef], place: Placement) -> Option<usize> {
-    let mut found = pages
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.source == place.source && p.index == place.index);
-    let (index, _) = found.next()?;
-    found.next().is_none().then_some(index + usize::from(place.after))
+    let is_it = |p: &PageRef| p.source == place.source && p.index == place.index;
+    let index = if pages.get(place.position).is_some_and(is_it) {
+        place.position
+    } else {
+        let mut found = pages.iter().enumerate().filter(|(_, p)| is_it(p));
+        let (index, _) = found.next()?;
+        found.next().is_none().then_some(index)?
+    };
+    Some(index + usize::from(place.after))
 }
 
 #[cfg(test)]
@@ -85,9 +89,11 @@ mod tests {
         let page = |source, index| PageRef::new(source, index);
         let mut turned = page(1, 1);
         turned.turns = 1;
+        // Page (1, 1) was selected at position 1.
         let place = |after| Placement {
             source: 1,
             index: 1,
+            position: 1,
             after,
         };
         // (pages now, after, where the blank page goes)
@@ -99,8 +105,12 @@ mod tests {
             (vec![page(1, 1)], false, Some(0)),
             // The page was turned meanwhile: still the same page.
             (vec![page(1, 0), turned], true, Some(2)),
-            // The page is gone, or there are two copies of it.
+            // The page is gone.
             (vec![page(1, 0), page(1, 2)], true, None),
+            // Two copies: the one still where it was selected.
+            (vec![page(1, 0), page(1, 1), page(1, 1)], true, Some(2)),
+            (vec![page(1, 0), page(1, 1), page(1, 1)], false, Some(1)),
+            // Two copies, and neither is where it was selected: which one is unknown.
             (vec![page(1, 1), page(2, 0), page(1, 1)], true, None),
         ];
         for (pages, after, expected) in cases {

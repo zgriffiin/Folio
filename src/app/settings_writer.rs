@@ -19,7 +19,8 @@ pub struct SettingsWriter {
 }
 
 impl SettingsWriter {
-    pub fn start(path: PathBuf) -> std::io::Result<Self> {
+    /// `wake` is called after a change could not be written, so the window shows the message.
+    pub fn start(path: PathBuf, wake: impl Fn() + Send + 'static) -> std::io::Result<Self> {
         let (changes, queue) = channel::<Change>();
         let (problem_sender, problems) = channel();
         let (finished_sender, finished) = channel();
@@ -27,6 +28,7 @@ impl SettingsWriter {
             for change in queue {
                 if let Err(error) = update_file(&path, &change) {
                     let _ = problem_sender.send(format!("Could not save your settings. {error}"));
+                    wake();
                 }
             }
             let _ = finished_sender.send(());
@@ -56,5 +58,30 @@ impl Drop for SettingsWriter {
     fn drop(&mut self) {
         self.changes = None;
         let _ = self.finished.recv_timeout(WAIT_AT_EXIT);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fsutil::TempDir;
+    use crate::settings::TabsAt;
+
+    #[test]
+    fn a_change_that_cannot_be_written_wakes_the_window_to_say_so() {
+        let dir = TempDir::new("writer-fails");
+        // The settings folder would be a file, so the write fails.
+        let blocker = dir.path().join("Folio");
+        std::fs::write(&blocker, b"").unwrap();
+        let (woke, wakes) = channel();
+        let writer = SettingsWriter::start(blocker.join("settings.txt"), move || {
+            let _ = woke.send(());
+        })
+        .unwrap();
+        writer.send(Change::SetTabs(TabsAt::Right));
+        wakes
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the window is woken");
+        assert_eq!(writer.problems().count(), 1);
     }
 }

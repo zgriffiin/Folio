@@ -80,6 +80,19 @@ fn fit_page_shows_a_whole_page_where_fit_width_does_not() {
     });
 }
 
+/// A very tall page (PDF pages go up to 14,400 points) still shows whole with "Fit page".
+#[test]
+fn fit_page_shows_a_very_tall_page_whole() {
+    let tall = make_sized_pdf("fit-tall", "t.pdf", &[(200.0, 14_400.0)]);
+    let mut harness = start(vec![tall]);
+    wait_for(&mut harness, "Viewer page 1");
+    harness.get_by_label("Fit page (Ctrl+9)").click();
+    wait_until(&mut harness, "the whole page to be in view", |h| {
+        let page = h.get_by_label("Viewer page 1").rect();
+        page.top() >= 0.0 && page.bottom() < h.get_by_label("Page 1 of 1").rect().top()
+    });
+}
+
 /// After "go to" the last page, the indicator must show it, even when the view cannot scroll far
 /// enough to put that page at the top: a short document that scrolls a little, and one that fits.
 #[test]

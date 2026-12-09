@@ -15,8 +15,9 @@ pub enum TabsAt {
 /// How many recently opened files are kept.
 pub const MAX_RECENT: usize = 10;
 
-/// One change to the settings. It is applied to what the file holds when it is written, so two
-/// Folio windows do not undo each other's changes.
+/// One change to the settings. It is applied to what the file holds when it is written, so a
+/// change in one Folio window does not undo an earlier change from another. Two windows that
+/// write in the same moment can still lose one of the two changes; nothing locks the file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     AddRecent(PathBuf),

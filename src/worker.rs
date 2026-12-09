@@ -43,12 +43,14 @@ pub enum Command {
     Wake,
 }
 
-/// Where a blank page goes: next to a page, found again by what it is and not where it is,
+/// Where a blank page goes: next to a page, found again by what it is and not only where it is,
 /// because the list of pages may change while the worker works. Turns do not count.
 #[derive(Clone, Copy, Debug)]
 pub struct Placement {
     pub source: SourceId,
     pub index: u32,
+    /// Where the page was when it was selected; this tells copies of the same page apart.
+    pub position: usize,
     pub after: bool,
 }
 

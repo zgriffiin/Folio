@@ -168,6 +168,8 @@ pub struct App {
     settings_path: Option<PathBuf>,
     /// Writes settings changes in the background; started with the first change.
     settings_writer: Option<settings_writer::SettingsWriter>,
+    /// Lets background threads wake the window.
+    egui_ctx: egui::Context,
     /// Where the encrypted API key is kept; `None` keeps no key.
     key_path: Option<PathBuf>,
     pub(crate) settings_window: prefs::SettingsWindow,
@@ -234,6 +236,7 @@ impl App {
             settings: settings_path.as_deref().map(Settings::load).unwrap_or_default(),
             settings_path,
             settings_writer: None,
+            egui_ctx: cc.egui_ctx.clone(),
             key_path,
             settings_window: prefs::SettingsWindow::default(),
             texts: HashMap::new(),

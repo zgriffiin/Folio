@@ -42,7 +42,8 @@ impl App {
     pub(super) fn persist(&mut self, change: Change) {
         let Some(path) = self.settings_path.clone() else { return };
         if self.settings_writer.is_none() {
-            match SettingsWriter::start(path) {
+            let ctx = self.egui_ctx.clone();
+            match SettingsWriter::start(path, move || ctx.request_repaint()) {
                 Ok(writer) => self.settings_writer = Some(writer),
                 Err(error) => {
                     self.tell(format!("Could not save your settings. {error}"), true);
