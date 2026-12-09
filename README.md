@@ -27,7 +27,7 @@ Copy `deps\pdfium\bin\pdfium.dll` next to `target\release\folio.exe`. PDFium is 
 ## Roadmap
 
 1. View and organize pages (this version).
-2. An AI assistant that can carry out page changes on request, and OCR for scanned pages through an AI model rather than a local OCR engine.
+2. An AI assistant that can carry out page changes on request. It reads page images, so it also works on scanned pages; Folio does no OCR of its own.
 3. Highlights, notes, ink, form filling, and signatures.
 4. Printing.
 
