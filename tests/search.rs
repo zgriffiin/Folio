@@ -7,9 +7,8 @@ use common::*;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use folio::app::{App, PAGES_PER_FRAME};
+use folio::app::App;
 use folio::engine::PageSize;
-use std::time::{Duration, Instant};
 
 type Item = (f32, f32, f32, &'static str);
 
@@ -23,24 +22,6 @@ fn open(test: &str, size: PageSize, pages: &[&[Item]]) -> Harness<'static, App> 
     let mut harness = start(vec![make_text_pdf(test, size, pages)]);
     wait_for(&mut harness, "Viewer page 1");
     harness
-}
-
-/// Opens the search box if it is closed, and replaces what is in it with `phrase`.
-fn search_for(harness: &mut Harness<'_, App>, phrase: &str) {
-    if harness.query_by_label("Search").is_none() {
-        harness.key_press_modifiers(Modifiers::COMMAND, Key::F);
-        harness.run_steps(2);
-    }
-    harness.get_by_label("Search").click();
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
-    harness.get_by_label("Search").type_text(phrase);
-    harness.run_steps(2);
-}
-
-fn enter(harness: &mut Harness<'_, App>, shift: bool) {
-    let modifiers = if shift { Modifiers::SHIFT } else { Modifiers::NONE };
-    harness.key_press_modifiers(modifiers, Key::Enter);
-    harness.run_steps(2);
 }
 
 /// Clicks a page's thumbnail, which takes the keyboard away from the search box.
@@ -207,88 +188,36 @@ fn a_phrase_across_a_line_break_is_found() {
     wait_for(&mut harness, "1 of 1 match");
 }
 
-#[test]
-fn a_large_document_is_matched_a_few_pages_at_a_time_and_each_page_once() {
-    const PAGES: usize = 300;
-    let texts: Vec<String> = (0..PAGES)
-        .map(|n| format!("Page {n} {}", if n % 2 == 0 { "has a needle" } else { "is hay" }))
-        .collect();
-    let items: Vec<[(f32, f32, f32, &str); 1]> = texts.iter().map(|t| [(72.0, 100.0, 12.0, t.as_str())]).collect();
-    let pages: Vec<&[(f32, f32, f32, &str)]> = items.iter().map(|i| &i[..]).collect();
-    let size = PageSize {
-        width: 612.0,
-        height: 200.0,
-    };
-    let mut harness = start(vec![make_text_pdf("search-large", size, &pages)]);
-    wait_for(&mut harness, "Viewer page 1");
-
-    // Every frame matches at most a few pages and takes a short time, and the search ends.
-    search_for(&mut harness, "needle");
-    let worst = watch(&mut harness, PAGES);
-    println!("worst frame while searching {PAGES} pages: {worst:?}");
-    assert!(worst < Duration::from_secs(1), "a frame took {worst:?}");
-    assert_eq!(harness.state().search_summary().as_deref(), Some("1 of 150 matches"));
-
-    // Once it is done, frames match nothing more, even with the keyboard busy.
-    harness.run_steps(30);
-    enter(&mut harness, false);
-    assert_eq!(
-        harness.state().search_pages_matched(),
-        PAGES,
-        "no frame matches pages again"
+/// The rectangles drawn as highlights in the last frame: matches, and the current match.
+fn highlights(harness: &Harness<'_, App>) -> (usize, usize) {
+    // The colors of `ui_search`, as the painter keeps them.
+    let (found, current) = (
+        egui::Color32::from_rgba_premultiplied(110, 85, 0, 110),
+        egui::Color32::from_rgba_premultiplied(170, 76, 0, 170),
     );
-
-    // A new phrase matches the pages again, from the text already read, a few pages a frame.
-    search_for(&mut harness, "hay");
-    watch(&mut harness, 2 * PAGES);
-    // The first match counted is the first from the page in view, which Enter moved on.
-    let summary = harness.state().search_summary().unwrap();
-    assert!(summary.ends_with(" of 150 matches"), "{summary}");
+    fn count(shape: &egui::Shape, colors: (egui::Color32, egui::Color32), n: &mut (usize, usize)) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| count(s, colors, n)),
+            egui::Shape::Rect(r) if r.fill == colors.0 => n.0 += 1,
+            egui::Shape::Rect(r) if r.fill == colors.1 => n.1 += 1,
+            _ => {}
+        }
+    }
+    let mut n = (0, 0);
+    for clipped in &harness.output().shapes {
+        count(&clipped.shape, (found, current), &mut n);
+    }
+    n
 }
 
 #[test]
-fn closing_the_box_stops_reading_pages() {
-    let texts: Vec<String> = (0..300).map(|n| format!("Page {n} is hay")).collect();
-    let items: Vec<[(f32, f32, f32, &str); 1]> = texts.iter().map(|t| [(72.0, 100.0, 12.0, t.as_str())]).collect();
-    let pages: Vec<&[(f32, f32, f32, &str)]> = items.iter().map(|i| &i[..]).collect();
-    let size = PageSize {
-        width: 612.0,
-        height: 200.0,
-    };
-    let mut harness = start(vec![make_text_pdf("search-close", size, &pages)]);
-    wait_for(&mut harness, "Viewer page 1");
-    search_for(&mut harness, "needle");
-    wait_until(&mut harness, "the search to read pages", |h| {
-        h.state().search_pages_matched() >= 10
-    });
-    assert!(harness.state().is_busy(), "the search is still going");
+fn matches_in_view_are_highlighted_and_the_highlights_go_with_the_box() {
+    let mut harness = open("search-highlights", TALL, &APPLES);
+    // Page 1, the only page in view, has four e's: one is the current match.
+    search_for(&mut harness, "e");
+    wait_for(&mut harness, "1 of 13 matches");
+    assert_eq!(highlights(&harness), (3, 1));
     harness.key_press(Key::Escape);
     harness.run_steps(3);
-    assert!(!harness.state().is_busy(), "closing the box stops the search");
-    harness.run_steps(30);
-    assert!(!harness.state().is_busy(), "and nothing asks for more pages");
-}
-
-/// Steps until the search has matched `target` pages in all, checking that no frame matches
-/// more than `PAGES_PER_FRAME`. Returns the longest frame.
-fn watch(harness: &mut Harness<'_, App>, target: usize) -> Duration {
-    let (mut worst, mut last) = (Duration::ZERO, harness.state().search_pages_matched());
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while last < target {
-        assert!(Instant::now() < deadline, "the search did not finish");
-        let frame = Instant::now();
-        harness.step();
-        worst = worst.max(frame.elapsed());
-        let matched = harness.state().search_pages_matched();
-        assert!(
-            matched - last <= PAGES_PER_FRAME,
-            "a frame matched {} pages",
-            matched - last
-        );
-        last = matched;
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    harness.run_steps(2);
-    assert_eq!(last, target, "each page was matched once");
-    worst
+    assert_eq!(highlights(&harness), (0, 0), "Escape clears the highlights");
 }

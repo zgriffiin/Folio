@@ -133,6 +133,8 @@ pub fn text_layer(app: &mut App, ui: &mut Ui, rects: &[Rect], origin: Vec2, view
         .filter_map(|i| Some((i, Placed::new(app.page_text(pages[i])?, pages[i], screen[i]))))
         .collect();
     settle(app, &pages);
+    // A copy that waited for a press to settle goes on.
+    app.copy_when_ready(ui.ctx());
     pointer(app, ui, &resp, &pages, &screen, area);
     crate::ui_search::highlights(app, ui, &placed, &pages);
     paint(app, ui, &placed, p);
@@ -195,10 +197,12 @@ fn press(app: &mut App, pages: &[PageRef], screen: &[Rect], pos: Pos2, time: f64
         return;
     };
     let Some(tab) = app.tab_mut() else { return };
-    tab.waiting = Waiting::default();
     if shift && tab.text_selection.is_some() {
+        // The press that waits for text stays; only where the pointer was is replaced.
+        tab.waiting.focus = None;
         grow(tab, &hit, pos);
     } else {
+        tab.waiting = Waiting::default();
         let unit = match count {
             1 => Unit::Char,
             2 => Unit::Word,
@@ -271,7 +275,7 @@ fn paint(app: &App, ui: &Ui, placed: &[(usize, Placed)], p: &Palette) {
         let Some(range) = selection.on_page(*page, placed.text.chars.len()) else {
             continue;
         };
-        for band in placed.text.bands(&range) {
+        for band in placed.text.band_iter(&range) {
             ui.painter()
                 .rect_filled(placed.to_screen(band), CornerRadius::same(2), color);
         }

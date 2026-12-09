@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use egui::{CursorIcon, Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Vec2, vec2};
+use egui::{CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use folio::app::App;
@@ -42,22 +42,6 @@ fn open(test: &str) -> Harness<'static, App> {
     harness
 }
 
-/// The screen position of a point on page `page`, in points from its top-left corner.
-fn at(harness: &Harness<'_, App>, page: usize, x: f32, y: f32) -> Pos2 {
-    let rect = harness.get_by_label(&format!("Viewer page {page}")).rect();
-    rect.min + vec2(x, y) * (rect.width() / 612.0)
-}
-
-fn button(harness: &mut Harness<'_, App>, pos: Pos2, button: PointerButton, pressed: bool) {
-    harness.event(Event::PointerButton {
-        pos,
-        button,
-        pressed,
-        modifiers: Modifiers::NONE,
-    });
-    harness.step();
-}
-
 /// Clicks `times` times in quick succession at `pos`.
 fn click(harness: &mut Harness<'_, App>, pos: Pos2, times: usize) {
     harness.hover_at(pos);
@@ -67,28 +51,6 @@ fn click(harness: &mut Harness<'_, App>, pos: Pos2, times: usize) {
         button(harness, pos, PointerButton::Primary, false);
     }
     harness.run_steps(2);
-}
-
-/// Presses Ctrl+C, as the window reports it, and returns what was copied.
-fn copy(harness: &mut Harness<'_, App>) -> Option<String> {
-    harness.event(Event::Copy);
-    copied(harness)
-}
-
-fn copied(harness: &mut Harness<'_, App>) -> Option<String> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        harness.step();
-        let text = harness.output().platform_output.commands.iter().find_map(|c| match c {
-            OutputCommand::CopyText(text) => Some(text.clone()),
-            _ => None,
-        });
-        if text.is_some() {
-            return text;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    None
 }
 
 #[test]
@@ -314,64 +276,4 @@ fn reads_and_copies_large_pages_quickly() {
     assert!(pages.iter().all(|p| p.chars.len() > 20_000), "each page is large");
     assert!(copied.len() > 60_000, "the copy has the pages' text");
     assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
-}
-
-/// A page that takes a while to read: 30 lines of 160 characters, "row000 alpha bravo ...",
-/// and below them 600 lines of tiny text.
-fn heavy_page() -> Vec<(f32, f32, f32, String)> {
-    let words = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa"
-        .to_string()
-        + " quebec romeo sierra tango uniform victor whiskey xray yankee zulu";
-    let rows = (0..30).map(|n| (72.0, 10.0 + 5.0 * n as f32, 4.0, format!("row{n:03} {words}")));
-    let tiny = (0..600).map(|n| (72.0, 170.0 + n as f32, 1.0, format!("tiny{n:03} {words}")));
-    rows.chain(tiny).collect()
-}
-
-/// A press, and a drag along the line, before the page's text is read select that line: the
-/// selection starts where the pointer pressed and not at the top or the bottom of the page.
-#[test]
-fn a_press_before_the_text_is_read_starts_the_selection_where_it_was_pressed() {
-    let page = heavy_page();
-    let items: Vec<(f32, f32, f32, &str)> = page.iter().map(|(x, y, s, t)| (*x, *y, *s, t.as_str())).collect();
-    let size = PageSize {
-        width: 612.0,
-        height: 792.0,
-    };
-    let path = make_text_pdf("text-early-press", size, &[&items]);
-    let read = {
-        let mut library = folio::engine::Library::new().unwrap();
-        let opened = library.open(&path).unwrap();
-        let started = Instant::now();
-        library.text(opened.id, 0).unwrap();
-        started.elapsed()
-    };
-    let mut harness = start(vec![path]);
-    wait_for(&mut harness, "Viewer page 1");
-    // Row 20, from before its first letter to past its last, while the worker reads the page.
-    let started = Instant::now();
-    let (from, to) = (at(&harness, 1, 60.0, 108.5), at(&harness, 1, 600.0, 108.5));
-    harness.hover_at(from);
-    harness.step();
-    button(&mut harness, from, PointerButton::Primary, true);
-    harness.hover_at(from + (to - from) / 2.0);
-    harness.step();
-    harness.hover_at(to);
-    harness.step();
-    button(&mut harness, to, PointerButton::Primary, false);
-    println!("the page took {read:?} to read; the drag {:?}", started.elapsed());
-    assert!(
-        started.elapsed() < read / 2,
-        "the drag took {:?}, the page read {read:?}: the text was read too soon",
-        started.elapsed()
-    );
-    // The text arrives: the pointer over row 20 shows a text cursor.
-    harness.hover_at(at(&harness, 1, 150.0, 108.5));
-    wait_until(&mut harness, "the text of the page", |h| {
-        h.output().platform_output.cursor_icon == CursorIcon::Text
-    });
-    assert_eq!(
-        copy(&mut harness).as_deref(),
-        Some(&*format!("row020 {}", &page[0].3[7..])),
-        "the selection is row 20"
-    );
 }

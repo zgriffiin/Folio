@@ -1,7 +1,7 @@
 //! Helpers shared by the end-to-end tests: test PDFs, starting the app, and pointer input.
 #![allow(dead_code)] // Each test file uses some of them.
 
-use egui::Pos2;
+use egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use folio::app::App;
@@ -166,4 +166,70 @@ pub fn drag(harness: &mut Harness<'_, App>, from: Pos2, to: Pos2) {
     }
     harness.drop_at(to);
     harness.run_steps(3);
+}
+
+/// The screen position of a point on page `page`, in points from its top-left corner.
+pub fn at(harness: &Harness<'_, App>, page: usize, x: f32, y: f32) -> Pos2 {
+    let rect = harness.get_by_label(&format!("Viewer page {page}")).rect();
+    rect.min + vec2(x, y) * (rect.width() / 612.0)
+}
+
+/// Presses or releases a pointer button at `pos`, with the keys in `modifiers` held, and steps.
+pub fn button_with(harness: &mut Harness<'_, App>, pos: Pos2, button: PointerButton, pressed: bool, keys: Modifiers) {
+    harness.event_modifiers(
+        Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: keys,
+        },
+        keys,
+    );
+    harness.step();
+}
+
+pub fn button(harness: &mut Harness<'_, App>, pos: Pos2, button: PointerButton, pressed: bool) {
+    button_with(harness, pos, button, pressed, Modifiers::NONE);
+}
+
+/// Presses Ctrl+C, as the window reports it, and returns what was copied.
+pub fn copy(harness: &mut Harness<'_, App>) -> Option<String> {
+    harness.event(Event::Copy);
+    copied(harness)
+}
+
+/// Steps until Folio copies text, and returns it; `None` when it copies nothing for 5 seconds.
+pub fn copied(harness: &mut Harness<'_, App>) -> Option<String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        harness.step();
+        let text = harness.output().platform_output.commands.iter().find_map(|c| match c {
+            OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        });
+        if text.is_some() {
+            return text;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    None
+}
+
+/// Opens the search box if it is closed, and replaces what is in it with `phrase`.
+pub fn search_for(harness: &mut Harness<'_, App>, phrase: &str) {
+    if harness.query_by_label("Search").is_none() {
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::F);
+        harness.run_steps(2);
+    }
+    harness.get_by_label("Search").click();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.get_by_label("Search").type_text(phrase);
+    harness.run_steps(2);
+}
+
+/// Presses Enter, or Shift+Enter, in the search box.
+pub fn enter(harness: &mut Harness<'_, App>, shift: bool) {
+    let modifiers = if shift { Modifiers::SHIFT } else { Modifiers::NONE };
+    harness.key_press_modifiers(modifiers, Key::Enter);
+    harness.run_steps(2);
 }

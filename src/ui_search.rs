@@ -98,7 +98,7 @@ pub fn highlights(app: &App, ui: &Ui, placed: &[(usize, Placed)], pages: &[PageR
             } else {
                 MATCH
             };
-            for band in placed.text.bands(range) {
+            for band in placed.text.band_iter(range) {
                 let rect = placed.to_screen(band);
                 if rect.intersects(visible) {
                     ui.painter().rect_filled(rect, CornerRadius::same(2), color);
@@ -129,8 +129,8 @@ pub fn reveal(app: &mut App, ui: &Ui, pages: &[PageRef], screen: &[Rect], area: 
         return;
     };
     let placed = Placed::new(text, page, rect);
-    if let Some(band) = placed.text.bands(&range).first() {
-        let rect = placed.to_screen(*band);
+    if let Some(band) = placed.text.band_iter(&range).next() {
+        let rect = placed.to_screen(band);
         if !area.shrink(EDGE).contains_rect(rect) {
             ui.scroll_to_rect(rect, Some(Align::Center));
         }

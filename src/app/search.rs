@@ -9,8 +9,9 @@
 //! Matches belong to source pages, not to positions, so edits only change which pages count
 //! and in what order. Typing waits for a short pause before the search starts again.
 
+use super::text_cache::{Key, Reader};
 use super::{App, Tab};
-use crate::doc::{PageRef, SourceId};
+use crate::doc::PageRef;
 use crate::text::{Query, find_matches};
 use eframe::egui;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -25,9 +26,7 @@ const WINDOW: usize = 4;
 pub const PAGES_PER_FRAME: usize = 32;
 const FRAME_BUDGET: Duration = Duration::from_millis(4);
 
-type PageKey = (SourceId, u32);
-
-fn key(page: PageRef) -> PageKey {
+fn key(page: PageRef) -> Key {
     (page.source, page.index)
 }
 
@@ -45,7 +44,7 @@ pub struct Search {
     /// The phrase being searched for.
     query: Query,
     /// The matches of each page read, as character ranges.
-    results: HashMap<PageKey, Vec<Range<usize>>>,
+    results: HashMap<Key, Vec<Range<usize>>>,
     /// Pages still to ask for.
     pending: VecDeque<PageRef>,
     /// Pages asked for, oldest first. Results come in this order.
@@ -54,7 +53,7 @@ pub struct Search {
     counts: Vec<usize>,
     total: usize,
     /// The current match: its page, and which match on that page.
-    current: Option<(PageKey, usize)>,
+    current: Option<(Key, usize)>,
     /// The current match as the position of its page and its number among all matches.
     place: Option<(usize, usize)>,
     /// The first match found for a new phrase is shown.
@@ -125,8 +124,14 @@ impl Search {
         Some((position, self.current?.1))
     }
 
-    fn flush(&mut self) {
-        self.due = Some(Instant::now());
+    /// The pages the search has asked for and not matched yet.
+    pub fn reading_keys(&self) -> impl Iterator<Item = Key> + '_ {
+        self.reading.iter().map(|&p| key(p))
+    }
+
+    /// True when a frame has something to do for the search.
+    fn has_work(&self, revision: u64) -> bool {
+        self.busy() || self.dirty || self.revision != revision
     }
 
     /// Starts again for the typed phrase, unless it is the one being searched for.
@@ -153,7 +158,7 @@ impl Search {
             return;
         }
         let view = view.min(pages.len());
-        let mut seen: HashSet<PageKey> = self.reading.iter().map(|&p| key(p)).collect();
+        let mut seen: HashSet<Key> = self.reading.iter().map(|&p| key(p)).collect();
         for &page in pages[view..].iter().chain(&pages[..view]) {
             if !self.results.contains_key(&key(page)) && seen.insert(key(page)) {
                 self.pending.push_back(page);
@@ -161,27 +166,35 @@ impl Search {
         }
     }
 
-    /// Brings the counts up to date with the results and the document's pages.
-    fn sync(&mut self, pages: &[PageRef], revision: u64, view: usize) {
+    /// Notes a change of the document's pages: which pages are left to read changes.
+    fn refresh(&mut self, pages: &[PageRef], revision: u64, view: usize) {
         if self.revision != revision {
             self.revision = revision;
             self.queue(pages, view);
             self.dirty = true;
         }
+    }
+
+    /// Brings the counts up to date with the results and the document's pages.
+    fn sync(&mut self, pages: &[PageRef], revision: u64, view: usize) {
+        self.refresh(pages, revision, view);
         if self.dirty {
             self.rebuild(pages);
         }
     }
 
+    /// Counts the matches on each page. A page that is in the document twice has the same
+    /// matches twice; the current match stays on the copy nearest to where it was.
     fn rebuild(&mut self, pages: &[PageRef]) {
         self.dirty = false;
-        self.counts = pages
-            .iter()
-            .map(|&p| self.results.get(&key(p)).map_or(0, Vec::len))
-            .collect();
+        self.counts.clear();
+        self.counts
+            .extend(pages.iter().map(|&p| self.results.get(&key(p)).map_or(0, Vec::len)));
         self.total = self.counts.iter().sum();
+        let near = self.place.map_or(0, |(position, _)| position);
         self.place = self.current.and_then(|(page, k)| {
-            let position = pages.iter().position(|&p| key(p) == page)?;
+            let copies = (0..pages.len()).filter(|&i| key(pages[i]) == page);
+            let position = copies.min_by_key(|&i| i.abs_diff(near))?;
             Some((position, self.counts[..position].iter().sum::<usize>() + k))
         });
         if self.place.is_none() {
@@ -235,14 +248,67 @@ impl Search {
         (0, 0)
     }
 
+    /// Goes to the next or the previous match. A typed phrase that waits for its pause is
+    /// searched for at once; when it is the phrase searched for already, Enter still goes on.
+    pub fn go_now(&mut self, pages: &[PageRef], revision: u64, view: usize, forward: bool) {
+        if self.due.is_some() {
+            self.restart(pages, view);
+        }
+        self.sync(pages, revision, view);
+        self.go(pages, forward);
+    }
+
     /// Asks for pages until the window is full.
-    fn fill_window(&mut self, app: &mut App) {
+    fn fill_window(&mut self, reader: &mut Reader) {
         while self.reading.len() < WINDOW
             && let Some(page) = self.pending.pop_front()
         {
-            app.page_text(page);
+            reader.page_text(page);
             self.reading.push_back(page);
         }
+    }
+
+    /// Does one frame of work: starts the search when typing paused, matches the pages that
+    /// were read, and asks for more.
+    fn work(&mut self, ctx: &egui::Context, reader: &mut Reader, pages: &[PageRef], revision: u64, view: usize) {
+        match self.due {
+            Some(due) if due <= Instant::now() => self.restart(pages, view),
+            Some(due) => ctx.request_repaint_after(due - Instant::now()),
+            None => {}
+        }
+        self.refresh(pages, revision, view);
+        let more = self.match_read(reader);
+        if self.dirty {
+            self.rebuild(pages);
+        }
+        self.choose(pages, view);
+        if more {
+            ctx.request_repaint();
+        }
+    }
+
+    /// Matches the pages that were read, in order, within the frame's budget. Returns true
+    /// when it stopped for the budget with work left.
+    fn match_read(&mut self, reader: &mut Reader) -> bool {
+        let started = Instant::now();
+        for _ in 0..PAGES_PER_FRAME {
+            self.fill_window(reader);
+            let Some(&page) = self.reading.front() else {
+                return false;
+            };
+            // Asks again for a page that was let go before its turn.
+            let Some(text) = reader.page_text(page) else {
+                return false;
+            };
+            self.results.insert(key(page), find_matches(&text, &self.query));
+            self.reading.pop_front();
+            self.matched += 1;
+            self.dirty = true;
+            if started.elapsed() > FRAME_BUDGET {
+                return true;
+            }
+        }
+        true
     }
 }
 
@@ -260,8 +326,7 @@ impl App {
         }
     }
 
-    /// Goes to the next or the previous match. While a typed phrase waits for its pause, the
-    /// search starts at once and shows its first match instead.
+    /// Goes to the next or the previous match of the active tab's search.
     pub(super) fn search_go(&mut self, forward: bool) {
         let Some(Tab {
             doc, search, current, ..
@@ -269,69 +334,37 @@ impl App {
         else {
             return;
         };
-        let Some(search) = search else { return };
-        if search.due.is_some() {
-            search.flush();
-            return;
+        if let Some(search) = search {
+            search.go_now(doc.pages(), doc.revision(), *current, forward);
         }
-        search.sync(doc.pages(), doc.revision(), *current);
-        search.go(doc.pages(), forward);
     }
 
-    /// Does one frame of the active tab's search: starts it when typing paused, matches the
-    /// pages that were read, and asks for more.
+    /// Does one frame of the active tab's search.
     pub(super) fn search_step(&mut self, ctx: &egui::Context) {
-        let active = self.active;
-        let Some(tab) = self.tabs.get_mut(active) else {
+        let Self {
+            tabs,
+            texts,
+            worker,
+            frame,
+            active,
+            ..
+        } = self;
+        let Some(Tab {
+            doc, search, current, ..
+        }) = tabs.get_mut(*active)
+        else {
             return;
         };
-        let Some(mut search) = tab.search.take() else {
-            return;
-        };
-        let (revision, view) = (tab.doc.revision(), tab.current);
-        if search.due.is_some() || search.reading_pages() || search.dirty || search.revision != revision {
-            let pages = tab.doc.pages().to_vec();
-            self.search_work(ctx, &mut search, &pages, revision, view);
-        }
-        self.tabs[active].search = Some(search);
-    }
-
-    fn search_work(&mut self, ctx: &egui::Context, search: &mut Search, pages: &[PageRef], revision: u64, view: usize) {
-        match search.due {
-            Some(due) if due <= Instant::now() => search.restart(pages, view),
-            Some(due) => ctx.request_repaint_after(due - Instant::now()),
-            None => {}
-        }
-        search.sync(pages, revision, view);
-        let more = self.match_read_pages(search);
-        search.sync(pages, revision, view);
-        search.choose(pages, view);
-        if more {
-            ctx.request_repaint();
-        }
-    }
-
-    /// Matches the pages that were read, in order, within the frame's budget. Returns true
-    /// when it stopped for the budget with work left.
-    fn match_read_pages(&mut self, search: &mut Search) -> bool {
-        let started = Instant::now();
-        for _ in 0..PAGES_PER_FRAME {
-            search.fill_window(self);
-            let Some(&page) = search.reading.front() else {
-                return false;
+        let Some(search) = search else { return };
+        let revision = doc.revision();
+        if search.has_work(revision) {
+            let mut reader = Reader {
+                texts,
+                worker,
+                frame: *frame,
             };
-            let Some(Some(text)) = self.texts.get(&key(page)) else {
-                return false;
-            };
-            search.results.insert(key(page), find_matches(text, &search.query));
-            search.reading.pop_front();
-            search.matched += 1;
-            search.dirty = true;
-            if started.elapsed() > FRAME_BUDGET {
-                return true;
-            }
+            search.work(ctx, &mut reader, doc.pages(), revision, *current);
         }
-        true
     }
 
     /// How many pages the active tab's search has matched so far, in all.

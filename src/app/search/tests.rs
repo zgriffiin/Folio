@@ -71,3 +71,46 @@ fn the_summary_tells_how_far_the_search_is() {
     search.rebuild(&pages);
     assert_eq!(search.summary().as_deref(), Some("No matches"));
 }
+
+#[test]
+fn the_current_match_stays_on_its_copy_of_a_page_that_is_in_the_document_twice() {
+    // Page 0 is also the fourth page, turned: the same source page twice.
+    let mut pages = pages(3);
+    pages.push(PageRef { turns: 1, ..pages[0] });
+    let mut search = searched(&pages, &[1, 1, 1, 1]);
+    for _ in 0..4 {
+        search.go(&pages, true);
+    }
+    assert_eq!(search.current(), Some((3, 0)), "on the second copy");
+    // An edit such as a rotation counts the pages again.
+    search.rebuild(&pages);
+    assert_eq!(search.current(), Some((3, 0)), "still on the second copy");
+    assert_eq!(search.summary().as_deref(), Some("4 of 4 matches"));
+    search.go(&pages, true);
+    assert_eq!(
+        search.current(),
+        Some((0, 0)),
+        "Enter goes on to the first copy, and stays there"
+    );
+    search.rebuild(&pages);
+    assert_eq!(search.current(), Some((0, 0)));
+}
+
+#[test]
+fn enter_while_typing_pauses_searches_at_once_and_still_goes_on() {
+    let pages = pages(3);
+    let mut search = searched(&pages, &[1, 1, 1]);
+    search.go(&pages, true);
+    // A trailing space does not change the phrase, so Enter must still go to the next match.
+    search.text = "x ".into();
+    search.typed();
+    search.go_now(&pages, 0, 0, true);
+    assert!(search.due.is_none(), "the phrase was searched for at once");
+    assert_eq!(search.summary().as_deref(), Some("2 of 3 matches"));
+    // A new phrase starts a new search, which shows its first match when it has one.
+    search.text = "y".into();
+    search.typed();
+    search.go_now(&pages, 0, 0, true);
+    assert!(search.due.is_none());
+    assert_eq!(search.summary().as_deref(), Some("Searching…"));
+}

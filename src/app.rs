@@ -10,13 +10,14 @@ mod search;
 mod settings_writer;
 mod tabs;
 mod text;
+mod text_cache;
 
 use crate::api_key;
 use crate::doc::{Document, Edit, PageRef, SourceId};
 use crate::engine::PageSize;
 use crate::fsutil::same_path;
 use crate::settings::{self, Settings, TabsAt};
-use crate::text::{PageText, TextSelection, Waiting};
+use crate::text::{TextSelection, Waiting};
 use crate::textures::Textures;
 use crate::theme;
 use crate::worker::{Command, Worker};
@@ -26,7 +27,6 @@ pub use prefs::{KeyState, SettingsWindow};
 pub use search::{PAGES_PER_FRAME, Search};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -184,7 +184,9 @@ pub struct App {
     key_path: Option<PathBuf>,
     pub(crate) settings_window: prefs::SettingsWindow,
     /// Page text by source page; `None` while the worker reads it.
-    texts: HashMap<(SourceId, u32), Option<Arc<PageText>>>,
+    texts: text_cache::TextCache,
+    /// Counts frames, to tell which page text was used lately.
+    frame: u64,
     /// A copy waiting for page text: the tab, and whether to join wrapped lines.
     pending_copy: Option<(u64, bool)>,
     /// The last press in the page view, to count double and triple clicks.
@@ -249,7 +251,8 @@ impl App {
             egui_ctx: cc.egui_ctx.clone(),
             key_path,
             settings_window: prefs::SettingsWindow::default(),
-            texts: HashMap::new(),
+            texts: text_cache::TextCache::new(text_cache::LIMIT),
+            frame: 0,
             pending_copy: None,
             last_press: None,
             selecting_text: false,
