@@ -2,7 +2,6 @@
 
 pub mod api_key;
 pub mod app;
-pub mod assistant;
 pub mod doc;
 pub mod engine;
 mod fsutil;
@@ -12,7 +11,6 @@ pub mod text;
 mod textures;
 mod theme;
 mod ui;
-mod ui_assistant;
 mod ui_dialogs;
 mod ui_goto;
 mod ui_header;

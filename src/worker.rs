@@ -5,7 +5,7 @@
 //! so pages the user has scrolled past are never rendered.
 
 use crate::doc::{PageRef, SourceId};
-use crate::engine::{Bitmap, Library, Opened, PageSize};
+use crate::engine::{Library, Opened, PageSize};
 use crate::text::PageText;
 use eframe::egui::ColorImage;
 use std::collections::VecDeque;
@@ -33,20 +33,11 @@ pub enum Command {
         source: SourceId,
         index: u32,
     },
-    /// Make a one-page blank PDF of `size`, to insert at `place` in tab `tab`. The assistant's
-    /// blank pages carry a ticket, so a stopped request's page is not inserted.
+    /// Make a one-page blank PDF of `size`, to insert at `place` in tab `tab`.
     Blank {
         tab: u64,
         place: Placement,
         size: PageSize,
-        ticket: Option<u64>,
-    },
-    /// Render a page for the AI assistant. It waits, like text reads, until no page in view
-    /// waits to be drawn.
-    Snapshot {
-        ticket: u64,
-        page: PageRef,
-        width: u32,
     },
     /// The wanted list changed.
     Wake,
@@ -54,7 +45,7 @@ pub enum Command {
 
 /// Where a blank page goes: next to a page, found again by what it is and not only where it is,
 /// because the list of pages may change while the worker works. Turns do not count.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Placement {
     pub source: SourceId,
     pub index: u32,
@@ -95,12 +86,7 @@ pub enum Reply {
     Blank {
         tab: u64,
         place: Placement,
-        ticket: Option<u64>,
         result: Result<Opened, String>,
-    },
-    Snapshot {
-        ticket: u64,
-        result: Result<Bitmap, String>,
     },
 }
 
@@ -184,11 +170,11 @@ fn run(
     renders: &Mutex<Renders>,
     notify: &dyn Fn(),
 ) {
-    // Text reads and assistant renders wait until no page is waiting to be drawn, one at a
-    // time. The newest goes first: after a long scroll, the pages in view were asked for last.
+    // Text reads wait until no page is waiting to be drawn, one read at a time. The newest
+    // goes first: after a long scroll, the pages in view were asked for last.
     let mut texts: VecDeque<Command> = VecDeque::new();
     let take = |library: &mut Library, texts: &mut VecDeque<Command>, command: Command| match command {
-        Command::Text { .. } | Command::Snapshot { .. } => texts.push_back(command),
+        Command::Text { .. } => texts.push_back(command),
         _ => handle(library, command, replies, notify),
     };
     loop {
@@ -247,24 +233,10 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
             index,
             result: library.text(source, index),
         },
-        Command::Blank {
-            tab,
-            place,
-            size,
-            ticket,
-        } => {
+        Command::Blank { tab, place, size } => {
             let result = library.blank_pdf(&[size]).and_then(|bytes| library.open_bytes(bytes));
-            Reply::Blank {
-                tab,
-                place,
-                ticket,
-                result,
-            }
+            Reply::Blank { tab, place, result }
         }
-        Command::Snapshot { ticket, page, width } => Reply::Snapshot {
-            ticket,
-            result: library.render(page, width),
-        },
         Command::Close(ids) => {
             for id in ids {
                 library.close(id);

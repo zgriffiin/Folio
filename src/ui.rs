@@ -4,9 +4,7 @@ use crate::app::{Action, App, plural};
 use crate::settings::TabsAt;
 use crate::theme::{self, Palette, icon};
 use crate::widgets::{self, Kind};
-use crate::{
-    ui_assistant, ui_dialogs, ui_goto, ui_header, ui_keys, ui_recent, ui_settings, ui_tabs, ui_thumbs, ui_viewer,
-};
+use crate::{ui_dialogs, ui_goto, ui_header, ui_keys, ui_recent, ui_settings, ui_tabs, ui_thumbs, ui_viewer};
 use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Ui, ViewportCommand};
 use std::time::Duration;
 
@@ -36,7 +34,6 @@ impl eframe::App for App {
             if self.settings.tabs_at == TabsAt::Right {
                 ui_tabs::tab_panel(self, ui, &p);
             }
-            ui_assistant::panel(self, ui, &p);
             ui_thumbs::sidebar(self, ui, &p);
             ui_viewer::viewer(self, ui, &p);
         }

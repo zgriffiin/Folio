@@ -50,7 +50,7 @@ fn api_key(ui: &mut Ui, p: &Palette, app: &mut App, actions: &mut Vec<Action>) {
     heading(ui, p, "Claude API key");
     ui.label(
         RichText::new(concat!(
-            "For the AI assistant (Ctrl+Shift+A). Get a key from the Claude Console at ",
+            "For the AI assistant, coming in a later version. Get a key from the Claude Console at ",
             "console.anthropic.com. Folio stores it encrypted for your Windows account.",
         ))
         .color(p.text_weak),

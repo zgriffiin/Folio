@@ -65,7 +65,6 @@ impl App {
                 .into_iter()
                 .flat_map(|s| s.reading_keys()),
         );
-        keep.extend(self.assistant_reading());
         keep
     }
 
@@ -97,7 +96,6 @@ impl App {
                 .insert((source, index), Arc::new(result.unwrap_or_default()), self.frame);
         }
         self.copy_when_ready(ctx);
-        self.assistant_text_arrived();
     }
 
     /// Copies the active tab's selected text once every selected page's text is read.

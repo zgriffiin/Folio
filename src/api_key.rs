@@ -1,7 +1,7 @@
 //! The Claude API key, kept in a file wrapped by Windows DPAPI for the current user.
 //!
-//! The key is never written to the settings file, to logs, or to `Debug` output. The AI
-//! assistant loads it with `App::load_api_key` when the user sends a message.
+//! The key is never written to the settings file, to logs, or to `Debug` output. Nothing calls
+//! the API yet; the AI assistant will load the key with `App::load_api_key`.
 
 use crate::fsutil::write_atomically;
 use crate::protect::{KeyProtector, ProtectError};
