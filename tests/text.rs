@@ -133,6 +133,50 @@ fn copying_across_pages_leaves_out_headers_found_on_pages_around_the_selection()
     );
 }
 
+/// A page with lines in its top and bottom margins that are not running lines, and a page
+/// after it.
+const TWICE: [&[(f32, f32, f32, &str)]; 2] = [
+    &[
+        (72.0, 20.0, 9.0, "Results"),
+        (72.0, 60.0, 12.0, "We ran it for a week."),
+        (72.0, 245.0, 9.0, "It worked."),
+    ],
+    &[(72.0, 60.0, 12.0, "Next part.")],
+];
+
+#[test]
+fn copying_a_page_that_is_in_the_document_twice_keeps_its_lines() {
+    let size = PageSize {
+        width: 612.0,
+        height: 260.0,
+    };
+    let text = make_text_pdf("text-twice", size, &TWICE);
+    let blank = make_pdfs("text-twice", &[("blank.pdf", &[612.0])]).remove(0);
+    let mut harness = start(vec![text, blank]);
+    wait_for(&mut harness, "text.pdf");
+    wait_for(&mut harness, "blank.pdf");
+    // Drag the first page onto blank.pdf twice, then the second page: blank, A, A, B.
+    harness.get_by_label("text.pdf").click();
+    wait_for(&mut harness, "Page 2");
+    let changed = "blank.pdf (unsaved changes)";
+    let drags = [
+        ("Page 1", "blank.pdf", "Page 2"),
+        ("Page 1", changed, "Page 3"),
+        ("Page 2", changed, "Page 4"),
+    ];
+    for (page, target, after) in drags {
+        harness.get_by_label("text.pdf").click();
+        harness.run_steps(2);
+        let (from, to) = (center(&harness, page), center(&harness, target));
+        drag(&mut harness, from, to);
+        wait_for(&mut harness, after);
+    }
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.run_steps(2);
+    let page = "Results\nWe ran it for a week.\nIt worked.";
+    assert_eq!(copy(&mut harness), Some(format!("{page}\n{page}\nNext part.")));
+}
+
 #[test]
 fn double_click_selects_a_word_and_triple_click_a_paragraph() {
     let mut harness = open("text-clicks");

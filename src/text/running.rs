@@ -26,13 +26,18 @@ struct Candidate {
 
 /// For each page, the lines that are running headers, footers or page numbers. Each page is
 /// compared only with the pages up to [`NEARBY`] before and after it in `pages`, which may
-/// include pages around the selection.
+/// include pages around the selection. A page that is in the document twice has one text
+/// for both (the text cache keeps one per source page), and is never compared with itself:
+/// all its lines would repeat.
 pub(super) fn running_lines(pages: &[&PageText]) -> Vec<Vec<usize>> {
     let candidates: Vec<Vec<Candidate>> = pages.iter().map(|p| candidates(p)).collect();
     (0..pages.len())
         .map(|n| {
             let nearby = n.saturating_sub(NEARBY)..(n + NEARBY + 1).min(pages.len());
-            let others: Vec<&Candidate> = nearby.filter(|&m| m != n).flat_map(|m| &candidates[m]).collect();
+            let others: Vec<&Candidate> = nearby
+                .filter(|&m| !std::ptr::eq(pages[m], pages[n]))
+                .flat_map(|m| &candidates[m])
+                .collect();
             candidates[n]
                 .iter()
                 .filter(|c| others.iter().any(|o| repeats(c, o)))
