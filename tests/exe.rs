@@ -5,14 +5,19 @@
 //! The process tests start real Folio windows. Each test uses its own group of Folios
 //! (`FOLIO_INSTANCE_GROUP`), so no Folio the user has open ever receives a test file, and each
 //! ends only the processes it started. They send no input to any window.
+//!
+//! A PC without a graphics card, such as a CI runner, may not be able to create Folio's OpenGL
+//! window. A process test then ends early and prints "SKIPPED"; see `a_window_shows`.
 
 mod common;
 
 use common::make_pdfs;
 use folio::instance::GROUP_VARIABLE;
+use std::io::Write;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
@@ -63,30 +68,74 @@ fn folio_exe_has_the_folio_name_and_icon() {
     assert!(icons >= 1, "folio.exe has no icon");
 }
 
+/// The group of Folios of one test, and the settings folder they share. Folio adds every file it
+/// opens to the recent files in `%APPDATA%\Folio\settings.txt`, and test files must never push
+/// out the user's own, so the Folios of a test get a folder of their own, which is deleted when
+/// the test ends, also when it fails. Declare it before the Folios, so they end first.
+struct Group {
+    name: String,
+    settings: PathBuf,
+}
+
+impl Group {
+    /// A group for one test, unique among test runs on this PC.
+    fn new(test: &str) -> Self {
+        let name = format!("t{}-{test}", std::process::id());
+        // A name that is not valid is ignored, and then the Folios would use the user's own group.
+        assert!(
+            folio::instance::valid_group(&name),
+            "{name:?} is not a valid {GROUP_VARIABLE}"
+        );
+        let settings = std::env::temp_dir().join(format!("folio-exe-settings-{name}"));
+        std::fs::create_dir_all(&settings).expect("a settings folder for the test");
+        Self { name, settings }
+    }
+
+    /// The file names in the recent files of this group, which Folios add when a file opens.
+    fn recent_files(&self) -> Vec<String> {
+        let text = std::fs::read_to_string(self.settings.join("Folio").join("settings.txt")).unwrap_or_default();
+        text.lines()
+            .filter_map(|line| line.strip_prefix("recent="))
+            .filter_map(|path| Path::new(path).file_name()?.to_str().map(str::to_string))
+            .collect()
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.settings);
+    }
+}
+
 /// A Folio this test started. It is ended, by its process handle, when the test ends.
-struct Folio(Child);
+struct Folio {
+    child: Child,
+    /// What it printed on stderr: Rust prints the error of a `main` that fails there.
+    stderr: PathBuf,
+}
 
 impl Folio {
-    fn start(group: &str, files: &[PathBuf]) -> Self {
-        // Its own settings folder: Folio adds every file it opens to the recent files in
-        // `%APPDATA%\Folio\settings.txt`, and test files must never push out the user's own.
-        let settings = std::env::temp_dir().join(format!("folio-exe-settings-{}-{group}", std::process::id()));
-        std::fs::create_dir_all(&settings).expect("a settings folder for the test");
+    fn start(group: &Group, files: &[PathBuf]) -> Self {
+        static STARTED: AtomicUsize = AtomicUsize::new(0);
+        let stderr = group
+            .settings
+            .join(format!("stderr-{}.txt", STARTED.fetch_add(1, Ordering::Relaxed)));
         let child = Command::new(env!("CARGO_BIN_EXE_folio"))
             .args(files)
-            .env(GROUP_VARIABLE, group)
-            .env("APPDATA", &settings)
+            .env(GROUP_VARIABLE, &group.name)
+            .env("APPDATA", &group.settings)
+            .stderr(std::fs::File::create(&stderr).expect("a file for the error output"))
             .spawn()
             .expect("folio.exe starts");
-        Self(child)
+        Self { child, stderr }
     }
 
     fn pid(&self) -> u32 {
-        self.0.id()
+        self.child.id()
     }
 
     fn has_ended(&mut self) -> bool {
-        self.0.try_wait().expect("the process can be asked").is_some()
+        self.child.try_wait().expect("the process can be asked").is_some()
     }
 
     /// The titles of this process's visible top-level windows.
@@ -101,14 +150,78 @@ impl Folio {
 
 impl Drop for Folio {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
-/// A group name for one test, unique among test runs on this PC.
-fn group(test: &str) -> String {
-    format!("t{}-{test}", std::process::id())
+/// True when a Folio that ended with `code` and printed `stderr` could not create the OpenGL
+/// window it needs, as on a PC without a graphics card (a CI runner). Then eframe's error
+/// ends `main`, which makes Rust print `Error: {error:?}` and exit with code 1. A crash ends
+/// with a code of 0xC0000000 or more, and other errors print other variants of that error.
+fn is_opengl_failure(code: Option<i32>, stderr: &str) -> bool {
+    let variants = ["NoGlutinConfigs(", "Glutin(", "OpenGL("];
+    code == Some(1)
+        && variants
+            .iter()
+            .any(|v| stderr.strip_prefix("Error: ").is_some_and(|e| e.starts_with(v)))
+}
+
+#[test]
+fn only_the_error_exit_for_a_failed_opengl_window_is_told_from_a_crash() {
+    let cases = [
+        (Some(1), "Error: NoGlutinConfigs(ConfigTemplate { .. }, \"no\")", true),
+        (Some(1), "Error: Glutin(Error { .. })\n", true),
+        (Some(1), "Error: OpenGL(\"shader\")", true),
+        (
+            Some(1),
+            "Error: AppCreation(\"pdfium.dll was not found next to Folio.\")",
+            false,
+        ),
+        (Some(1), "Error: Winit(OsError)", false),
+        (Some(1), "", false),
+        (Some(0xC000_0005_u32 as i32), "Error: NoGlutinConfigs(", false),
+        (Some(0xC000_0409_u32 as i32), "", false),
+        (Some(0), "", false),
+        (None, "", false),
+    ];
+    for (code, stderr, expected) in cases {
+        assert_eq!(is_opengl_failure(code, stderr), expected, "{code:?} {stderr:?}");
+    }
+}
+
+/// Waits until one of `folios` shows a window; true then. False, after saying so on the real
+/// error output (a passing test's own output is not shown), when the first Folio to end did
+/// so with the error exit for a failed OpenGL window: the test cannot run on this PC. Any
+/// other end without a window, such as a crash, and a wait that is too long, fail the test.
+/// A Folio that ended after it handed its files over is no failure.
+fn a_window_shows(folios: &mut [Folio]) -> bool {
+    let deadline = Instant::now() + WINDOW_LIMIT;
+    loop {
+        for folio in folios.iter_mut() {
+            if !folio.windows().is_empty() {
+                return true;
+            }
+            let Some(status) = folio.child.try_wait().expect("the process can be asked") else {
+                continue;
+            };
+            if status.success() {
+                continue;
+            }
+            let stderr = std::fs::read_to_string(&folio.stderr).unwrap_or_default();
+            if !is_opengl_failure(status.code(), &stderr) {
+                panic!("Folio ended with {status} before it showed a window: {stderr}");
+            }
+            let _ = writeln!(
+                std::io::stderr(),
+                "SKIPPED: this PC cannot create the OpenGL window Folio needs (exit code 1, {})",
+                stderr.trim_end()
+            );
+            return false;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for a window");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn visible_windows() -> Vec<(HWND, u32)> {
@@ -158,16 +271,18 @@ fn ends_without_a_window(sender: &mut Folio) {
         assert!(sender.windows().is_empty(), "the second Folio showed a window");
         sender.has_ended()
     });
-    let status = sender.0.wait().unwrap();
+    let status = sender.child.wait().unwrap();
     assert!(status.success(), "ended with {status}");
 }
 
 #[test]
 fn a_folio_started_with_a_file_hands_it_to_the_open_window() {
     let files = make_pdfs("exe-hand-over", &[("x.pdf", &[100.0])]);
-    let group = group("hand-over");
-    let open = Folio::start(&group, &[]);
-    wait_until("the first window", WINDOW_LIMIT, || !open.windows().is_empty());
+    let group = Group::new("hand-over");
+    let mut open = Folio::start(&group, &[]);
+    if !a_window_shows(std::slice::from_mut(&mut open)) {
+        return;
+    }
 
     let mut sender = Folio::start(&group, &files);
     ends_without_a_window(&mut sender);
@@ -182,12 +297,15 @@ fn folios_started_together_with_files_open_one_window() {
         "exe-together",
         &[("p.pdf", &[100.0]), ("q.pdf", &[110.0]), ("r.pdf", &[120.0])],
     );
-    let group = group("together");
+    let group = Group::new("together");
     // As Explorer does for three selected files: one process per file, at the same moment.
     let mut folios: Vec<Folio> = files
         .iter()
         .map(|file| Folio::start(&group, std::slice::from_ref(file)))
         .collect();
+    if !a_window_shows(&mut folios) {
+        return;
+    }
 
     let mut ended = Vec::new();
     wait_until("two of the three to end", WINDOW_LIMIT, || {
@@ -199,19 +317,28 @@ fn folios_started_together_with_files_open_one_window() {
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(window.windows().len(), 1, "still one window");
     for (folio, _) in folios.iter_mut().zip(ended).filter(|&(_, e)| e) {
-        let status = folio.0.wait().unwrap();
+        let status = folio.child.wait().unwrap();
         assert!(
             status.success(),
             "a Folio that handed over its file ended with {status}"
         );
     }
+    // The one window opened all three files, not only the last one.
+    wait_until("all three files to open", Duration::from_secs(15), || {
+        let opened = group.recent_files();
+        ["p.pdf", "q.pdf", "r.pdf"]
+            .iter()
+            .all(|name| opened.iter().any(|o| o == name))
+    });
 }
 
 #[test]
 fn a_folio_started_without_files_opens_a_window_of_its_own() {
-    let group = group("own-window");
-    let first = Folio::start(&group, &[]);
-    wait_until("the first window", WINDOW_LIMIT, || !first.windows().is_empty());
+    let group = Group::new("own-window");
+    let mut first = Folio::start(&group, &[]);
+    if !a_window_shows(std::slice::from_mut(&mut first)) {
+        return;
+    }
     let mut second = Folio::start(&group, &[]);
     wait_until("the second window", WINDOW_LIMIT, || !second.windows().is_empty());
     assert!(!second.has_ended());
@@ -316,34 +443,6 @@ fn find_window(folio: &mut Running) -> Shown {
         std::thread::sleep(Duration::from_millis(50));
     }
     Shown::NoWindow
-}
-
-/// Whether Folio's exit code and error output show that eframe could not set up OpenGL, which is
-/// what happens on a computer with no GPU and no OpenGL 2 driver (GitHub's Windows runners).
-/// eframe 0.37 (`src/native/glow_integration.rs`) fails in two ways:
-/// - `run_native` returns an error and `main` ends with exit code 1 and `Error: <Debug of the
-///   error>`: `NoGlutinConfigs` (no matching GL configuration), `Glutin` (GL display, context or
-///   surface) or `OpenGL` (the painter). `Winit`, `WinitEventLoop` and `AppCreation` are not
-///   OpenGL problems.
-/// - It panics (exit code 101): "failed to find a matching configuration for creating glutin
-///   config" (line 1247, the config picker found no configuration), or an `unwrap` at line 1156,
-///   1158 or 1162 when the GL context cannot be made current. Other panics are not OpenGL problems.
-fn is_opengl_failure(code: Option<i32>, errors: &str) -> bool {
-    match code {
-        Some(1) => {
-            let errors = errors.trim_start();
-            ["Error: NoGlutinConfigs(", "Error: Glutin(", "Error: OpenGL("]
-                .iter()
-                .any(|start| errors.starts_with(start))
-        }
-        Some(101) => {
-            errors.contains("failed to find a matching configuration for creating glutin config")
-                || ["1156", "1158", "1162"]
-                    .iter()
-                    .any(|line| errors.contains(&format!("glow_integration.rs:{line}:")))
-        }
-        _ => false,
-    }
 }
 
 #[test]

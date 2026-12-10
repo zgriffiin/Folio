@@ -132,7 +132,9 @@ impl Names {
     }
 }
 
-fn valid_group(group: &str) -> bool {
+/// True when `group` is a usable value of `GROUP_VARIABLE`. Any other value is ignored, and the
+/// Folio then belongs to the user's own group.
+pub fn valid_group(group: &str) -> bool {
     (1..=32).contains(&group.len()) && group.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
