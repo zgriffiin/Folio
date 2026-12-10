@@ -14,10 +14,12 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::Storage::FileSystem::{CreateDirectoryW, FILE_SHARE_READ};
 
-/// Who may use the download folder: its owner and the system, with full control, and nobody
-/// else. `P` stops it inheriting the permissions of the temporary folder, which other accounts
-/// may be able to change; `OICI` gives the same permissions to the files inside.
-const PRIVATE_FOLDER: &str = "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)";
+/// Who may use the download folder: its owner and the system, with full control, and the
+/// administrators, who may only read and run it (`0x1200a9`), because the setup of an
+/// all-users install runs as an administrator, who may be another account. Nobody else.
+/// `P` stops it inheriting the permissions of the temporary folder, which other accounts may
+/// be able to change; `OICI` gives the same permissions to the files inside.
+const PRIVATE_FOLDER: &str = "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BA)";
 
 /// Makes a new folder that only its owner and the system can use. It fails when the folder
 /// exists already, so a folder made by someone else is never used.
