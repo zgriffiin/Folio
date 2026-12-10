@@ -1,9 +1,5 @@
 //! App state and the actions the UI asks for. Drawing lives in the `ui_*` modules.
 
-mod assistant;
-mod assistant_events;
-mod assistant_summary;
-mod assistant_tools;
 mod blank;
 mod files;
 mod goto;
@@ -16,7 +12,6 @@ mod tabs;
 mod text;
 mod text_cache;
 
-use crate::api_key;
 use crate::doc::{Document, Edit, PageRef, SourceId};
 use crate::engine::PageSize;
 use crate::fsutil::same_path;
@@ -25,10 +20,9 @@ use crate::text::{TextSelection, Waiting};
 use crate::textures::Textures;
 use crate::theme;
 use crate::worker::{Command, Worker};
-pub use assistant::{Act, Assistant, Chat, Entry, Offer, Work};
 use eframe::egui;
 pub use goto::GoTo;
-pub use prefs::{KeyState, SettingsWindow};
+pub use prefs::SettingsWindow;
 pub use search::{PAGES_PER_FRAME, Search};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -129,8 +123,6 @@ pub enum Action {
     SetTabsAt(TabsAt),
     OpenSettings,
     CloseSettings,
-    SaveApiKey,
-    RemoveApiKey,
     /// Copy the selected text; `true` joins lines that wrapped inside a paragraph.
     CopyText(bool),
     SelectAllText,
@@ -139,8 +131,6 @@ pub enum Action {
     CloseSearch,
     /// Go to the next (`true`) or the previous match.
     SearchGo(bool),
-    /// A control of the assistant panel.
-    Assistant(Act),
 }
 
 pub enum Closing {
@@ -187,8 +177,6 @@ pub struct App {
     settings_writer: Option<settings_writer::SettingsWriter>,
     /// Lets background threads wake the window.
     egui_ctx: egui::Context,
-    /// Where the encrypted API key is kept; `None` keeps no key.
-    key_path: Option<PathBuf>,
     pub(crate) settings_window: prefs::SettingsWindow,
     /// Page text by source page; `None` while the worker reads it.
     texts: text_cache::TextCache,
@@ -200,7 +188,6 @@ pub struct App {
     pub(crate) last_press: Option<(f64, egui::Pos2, u8)>,
     /// True while the pointer drags out a text selection.
     pub(crate) selecting_text: bool,
-    pub(crate) assistant: Assistant,
 }
 
 const LETTER: PageSize = PageSize {
@@ -210,28 +197,15 @@ const LETTER: PageSize = PageSize {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> Result<Self, String> {
-        let mut app = Self::with_paths(cc, files, settings::default_path(), api_key::default_path())?;
-        app.assistant.real_api = true;
-        Ok(app)
+        Self::with_settings(cc, files, settings::default_path())
     }
 
     /// Like `new`, with settings read from and saved to `settings_path` instead of the user's
-    /// own file, and no place to keep the API key.
+    /// own file. With `None`, settings are kept for this run only.
     pub fn with_settings(
         cc: &eframe::CreationContext<'_>,
         files: Vec<PathBuf>,
         settings_path: Option<PathBuf>,
-    ) -> Result<Self, String> {
-        Self::with_paths(cc, files, settings_path, None)
-    }
-
-    /// Like `with_settings`, with the API key kept in `key_path`. With `None` for a path, that
-    /// part is kept for this run only (settings) or cannot be saved (the key).
-    pub fn with_paths(
-        cc: &eframe::CreationContext<'_>,
-        files: Vec<PathBuf>,
-        settings_path: Option<PathBuf>,
-        key_path: Option<PathBuf>,
     ) -> Result<Self, String> {
         theme::setup(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
@@ -259,14 +233,12 @@ impl App {
             settings_path,
             settings_writer: None,
             egui_ctx: cc.egui_ctx.clone(),
-            key_path,
             settings_window: prefs::SettingsWindow::default(),
             texts: text_cache::TextCache::new(text_cache::LIMIT),
             frame: 0,
             pending_copy: None,
             last_press: None,
             selecting_text: false,
-            assistant: Assistant::default(),
         };
         app.open(files);
         Ok(app)
@@ -343,14 +315,11 @@ impl App {
             Action::SetTabsAt(tabs_at) => self.set_tabs_at(tabs_at),
             Action::OpenSettings => self.open_settings(),
             Action::CloseSettings => self.close_settings(),
-            Action::SaveApiKey => self.save_api_key(),
-            Action::RemoveApiKey => self.remove_api_key(),
             Action::CopyText(reflow) => self.copy_selection(ctx, reflow),
             Action::SelectAllText => self.select_all_text(),
             Action::OpenSearch => self.open_search(),
             Action::CloseSearch => self.close_search(),
             Action::SearchGo(forward) => self.search_go(forward),
-            Action::Assistant(act) => self.assistant_act(ctx, act),
             Action::ClearTextSelection => {
                 if let Some(tab) = self.tab_mut() {
                     tab.text_selection = None;
@@ -358,6 +327,15 @@ impl App {
             }
         }
         ctx.request_repaint();
+    }
+
+    fn open_dialog(&mut self) {
+        if let Some(paths) = rfd::FileDialog::new()
+            .add_filter("PDF documents", &["pdf"])
+            .pick_files()
+        {
+            self.open(paths);
+        }
     }
 
     /// Opens files in new tabs, or switches to a tab that shows the file already. Paths are

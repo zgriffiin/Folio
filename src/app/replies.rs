@@ -22,16 +22,9 @@ impl App {
                     result,
                 } => self.saved(ctx, tab, (path, canonical), result),
                 Reply::Text { source, index, result } => self.text_read(ctx, source, index, result),
-                Reply::Blank {
-                    tab,
-                    place,
-                    ticket,
-                    result,
-                } => self.blank_ready(tab, (place, ticket), result),
-                Reply::Snapshot { ticket, result } => self.snapshot_ready(ticket, result),
+                Reply::Blank { tab, place, result } => self.blank_ready(tab, place, result),
             }
         }
-        self.poll_assistant(ctx);
         self.search_step(ctx);
         self.trim_texts();
         let wanted = self.textures.take_wanted();

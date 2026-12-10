@@ -1,8 +1,6 @@
 //! Helpers shared by the end-to-end tests: test PDFs, starting the app, and pointer input.
 #![allow(dead_code)] // Each test file uses some of them.
 
-pub mod fake_claude;
-
 use egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -98,14 +96,6 @@ pub fn start_with(files: Vec<PathBuf>, settings: Option<PathBuf>) -> Harness<'st
         .with_size([WIDTH, 800.0])
         .with_step_dt(1.0 / 30.0)
         .build_eframe(move |cc| App::with_settings(cc, files, settings).unwrap())
-}
-
-/// Like `start_with`, with the API key kept in `key`, never in the user's own folder.
-pub fn start_with_key(files: Vec<PathBuf>, settings: Option<PathBuf>, key: PathBuf) -> Harness<'static, App> {
-    Harness::builder()
-        .with_size([WIDTH, 800.0])
-        .with_step_dt(1.0 / 30.0)
-        .build_eframe(move |cc| App::with_paths(cc, files, settings, Some(key)).unwrap())
 }
 
 /// Opens Settings, chooses where the tabs go (`"Tabs on top"` or `"Tabs on the right"`), and
