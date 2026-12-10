@@ -16,7 +16,7 @@ pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdf
 # The window handle that eframe gives (src/window_limit.rs). The version eframe already uses.
 raw-window-handle = "0.6.2"
 rfd = { version = "0.18", default-features = false }
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 # Puts the icon and version information into folio.exe (build.rs).

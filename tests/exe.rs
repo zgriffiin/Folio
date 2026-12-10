@@ -2,14 +2,15 @@
 //! Folio icon instead of a generic program. It also survives other programs resizing its window.
 
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
-use std::process::{Child, Command};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{HWND, LPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows_sys::Win32::UI::Shell::ExtractIconExW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+    EnumWindows, GetClientRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, SWP_NOACTIVATE,
+    SWP_NOZORDER, SetWindowPos,
 };
 use windows_sys::core::BOOL;
 
@@ -53,8 +54,44 @@ fn folio_exe_has_the_folio_name_and_icon() {
     assert!(icons >= 1, "folio.exe has no icon");
 }
 
-/// A started folio.exe, ended when the test ends, pass or fail.
+/// A folder for Folio's settings (`APPDATA`) and error output, deleted when it goes out of scope.
+/// Declare it before the `Running` that uses it, so Folio has ended before the folder is deleted.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        let folder = std::env::temp_dir().join(format!("folio-exe-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        Scratch(folder)
+    }
+
+    /// What Folio wrote to its error output.
+    fn errors(&self) -> String {
+        std::fs::read_to_string(self.0.join("errors.txt")).unwrap_or_default()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A started folio.exe, ended (by its own process handle) when the test ends, pass or fail.
 struct Running(Child);
+
+impl Running {
+    /// Starts folio.exe with its settings in `scratch`, never in the user's own settings folder.
+    fn start(scratch: &Scratch) -> Self {
+        let errors = std::fs::File::create(scratch.0.join("errors.txt")).unwrap();
+        let child = Command::new(env!("CARGO_BIN_EXE_folio"))
+            .env("APPDATA", &scratch.0)
+            .stderr(Stdio::from(errors))
+            .spawn()
+            .unwrap();
+        Running(child)
+    }
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
@@ -89,12 +126,19 @@ unsafe extern "system" fn match_window(window: HWND, data: LPARAM) -> BOOL {
     1
 }
 
-/// Folio's main window, once it is on screen, or `None` if Folio ends or shows no window.
-fn find_window(folio: &mut Running) -> Option<HWND> {
+/// What happened while the test waited for Folio's window.
+enum Shown {
+    Window(HWND),
+    Ended(ExitStatus),
+    NoWindow,
+}
+
+/// Waits up to 20 seconds for Folio's main window to be on screen.
+fn find_window(folio: &mut Running) -> Shown {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
-        if folio.0.try_wait().unwrap().is_some() {
-            return None;
+        if let Some(status) = folio.0.try_wait().unwrap() {
+            return Shown::Ended(status);
         }
         let mut search = Search {
             pid: folio.0.id(),
@@ -103,11 +147,48 @@ fn find_window(folio: &mut Running) -> Option<HWND> {
         // SAFETY: `match_window` only uses `search` while EnumWindows runs.
         unsafe { EnumWindows(Some(match_window), &mut search as *mut Search as LPARAM) };
         if !search.found.is_null() {
-            return Some(search.found);
+            return Shown::Window(search.found);
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    None
+    Shown::NoWindow
+}
+
+/// The window of the Folio that this test started, once Folio has shown it. Returns `None` (the
+/// test then has nothing to check) only when Folio ended with the normal error exit, code 1,
+/// that `main` gives when eframe cannot create an OpenGL context. GitHub's Windows runners have
+/// no GPU and no OpenGL 2 driver, so Folio cannot open there. A crash (an exit code of
+/// 0xC0000000 or more), a panic, an app error or a Folio that shows no window fails the test.
+fn window_or_skip(folio: &mut Running, scratch: &Scratch) -> Option<HWND> {
+    match find_window(folio) {
+        Shown::Window(window) => Some(window),
+        Shown::Ended(status) if status.code() == Some(1) && !scratch.errors().contains("AppCreation") => {
+            eprintln!(
+                "SKIPPED: this computer cannot run Folio's OpenGL drawing: {}",
+                scratch.errors()
+            );
+            None
+        }
+        Shown::Ended(status) => panic!(
+            "Folio ended with exit code {:#X?} before it showed a window: {}",
+            status.code().map(|code| code as u32),
+            scratch.errors()
+        ),
+        Shown::NoWindow => panic!("Folio ran for 20 seconds and showed no window: {}", scratch.errors()),
+    }
+}
+
+/// The height of the inside of `window`, in pixels as this (not DPI aware) process sees them.
+fn client_height(window: HWND) -> i32 {
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `rect` outlives the call. If `window` is gone the call fails and leaves `rect` empty.
+    unsafe { GetClientRect(window, &mut rect) };
+    rect.bottom - rect.top
 }
 
 /// Issue #27: the Intel OpenGL driver crashed Folio when another program made its window taller
@@ -115,13 +196,9 @@ fn find_window(folio: &mut Running) -> Option<HWND> {
 /// windows this way.
 #[test]
 fn folio_survives_a_window_taller_than_the_gpu_can_draw() {
-    let settings = std::env::temp_dir().join(format!("folio-exe-{}", std::process::id()));
-    std::fs::create_dir_all(&settings).unwrap();
-    let exe = env!("CARGO_BIN_EXE_folio");
-    let mut folio = Running(Command::new(exe).env("APPDATA", &settings).spawn().unwrap());
-    let Some(window) = find_window(&mut folio) else {
-        // GitHub's Windows runners have no GPU and no OpenGL 2 driver, so Folio cannot open there.
-        eprintln!("SKIPPED: folio.exe opened no window, so this computer cannot run Folio's OpenGL drawing");
+    let scratch = Scratch::new();
+    let mut folio = Running::start(&scratch);
+    let Some(window) = window_or_skip(&mut folio, &scratch) else {
         return;
     };
     // SAFETY: `window` is a window of the Folio process this test started and still runs.
@@ -138,10 +215,15 @@ fn folio_survives_a_window_taller_than_the_gpu_can_draw() {
     };
     std::thread::sleep(Duration::from_secs(2));
     let status = folio.0.try_wait().unwrap();
-    drop(folio);
-    let _ = std::fs::remove_dir_all(&settings);
     assert!(
         status.is_none(),
         "Folio closed ({status:?}) after another program made its window 60,000 pixels tall"
+    );
+    // The clamp is the GPU's largest picture (16,384 here, at most 32,768 on current GPUs), so the
+    // window is well below the 60,000 that was asked for, whatever the display scale.
+    let height = client_height(window);
+    assert!(
+        height <= 40_000,
+        "Folio's window is {height} pixels tall; the 60,000 asked for was not limited"
     );
 }
