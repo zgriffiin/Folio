@@ -1,40 +1,144 @@
+<div align="center">
+
+<img src="docs/icon.png" width="112" alt="Folio icon">
+
 # Folio
 
-A fast, simple PDF viewer and page editor for Windows.
+**A fast, focused PDF viewer and page editor for Windows.**
+
+Open a PDF, read it, find what you need, and put its pages in order.<br>
+No account, no cloud, no ads, no waiting.
+
+[![Download for Windows](https://img.shields.io/badge/Download-Folio%201.0-015bf4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/zgriffiin/Folio/releases/latest)
+
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
+![Written in Rust](https://img.shields.io/badge/Rust-1.95-b7410e?logo=rust&logoColor=white)
+![Rendering by PDFium](https://img.shields.io/badge/rendering-PDFium-4285F4)
+![MIT license](https://img.shields.io/badge/license-MIT-2e9d6a)
+
+<img src="docs/screenshot.png" alt="Folio with two PDFs open in tabs, page thumbnails on the left and the first page on the right" width="900">
+
+</div>
+
+## Why Folio
+
+Most PDF tools are either a web browser tab that can only look, or a large suite that wants an account before it shows a page. Folio sits in between: a small native app that opens in a moment and does the everyday page work well.
+
+| | |
+|---|---|
+| ⚡ **Fast first** | Speed is the top rule. Start, open, scroll, zoom and search must never get slower, and every change to Folio is checked against that. |
+| 🛡️ **Your file is safe** | A save never damages the original, every page change can be undone, and Folio asks before it closes unsaved work. |
+| 🎯 **Direct** | Buttons and shortcuts do the work straight away. No chat assistant, no wizard, no subscriptions. |
+| 🔒 **Private** | Folio has no network code. It never connects to the internet, has no account, and sends no telemetry. |
+| ⌨️ **Keyboard-friendly** | Every common action has a shortcut, and every button has a clear label for screen readers. |
+
+## Performance
+
+Measured with the release build on an ordinary work laptop with integrated Intel graphics:
+
+| | |
+|---|---|
+| Window on screen after launch | **about 0.4 s** |
+| A 2,000-page, 16 MB PDF open in its tab | **under 0.8 s** |
+| Memory with that 2,000-page PDF open | **about 160 MB** |
+| Download size (installer) | **about 7 MB** |
+
+How Folio stays fast:
+
+- **The window never waits for PDFium.** All PDF work (opening, rendering, reading text, saving) runs on one worker thread. The UI thread only draws, so scrolling stays smooth while pages are still rendering.
+- **Only the pages you can see are rendered.** Each frame, the viewer replaces the list of pages it wants. Pages you scrolled past are dropped from the queue before they cost anything.
+- **Visible pages come first.** Renders run in priority order: the pages in view, then the thumbnails, then the pages just above and below the view, so scrolling shows them at once.
+- **No blank flashes when you zoom.** While a sharper render is on its way, the nearest size Folio already has stands in for it.
+- **Memory stays bounded.** Page images are kept in a cache of about 160 MB that drops the least recently used pages first, and page text has its own size limit. A 2,000-page document does not need 2,000 pages of memory.
+- **Search does not freeze the window.** Text is read in the background, nearest pages first, and matching takes at most 4 ms of each frame.
+- **No disk access on the UI thread.** Opening files, checking recent files, and saving settings all happen in the background.
+- **A lean build.** The release build is compiled with link-time optimization into one native executable plus `pdfium.dll`.
 
 ## Features
 
-- **Tabs:** open several PDFs at once (Ctrl+O, drag files onto the window, or pass them on the command line).
-- **Recent files:** the last 10 files you opened are listed in the menu beside the open button and on the start screen. Files that no longer exist are marked as missing.
-- **Viewer:** continuous scrolling, fit to width (Ctrl+0), fit a whole page (Ctrl+9), and zoom (Ctrl+Plus, Ctrl+Minus, Ctrl+mouse wheel).
-- **Go to a page:** click "Page N of M" or press Ctrl+G, then type a page number.
-- **Select and copy text:** drag across words, lines, and pages; double-click selects a word and triple-click a paragraph, and dragging after either grows by whole words or paragraphs. Shift+click extends the selection, Ctrl+A selects all, Escape clears it. A press on a page whose text is still being read starts the selection where you pressed once the text arrives. Ctrl+C copies paragraphs as flowing text, with wrapped lines joined and split words rejoined; right-click offers "Copy with original line breaks". Scanned pages have no text to select; Folio does no OCR.
-- **Search:** Ctrl+F opens a search box over the page view. Matches are highlighted on the pages, Enter goes to the next match and Shift+Enter to the previous one, and the box shows the count ("3 of 41 matches", or "41 matches so far…" while pages are still being read, or "No matches"), with the next and previous buttons disabled when there is nothing to go to. Case is ignored; spaces and line breaks count as one space, so a phrase that wraps onto the next line is found, and a word split by a hyphen at the end of a line is joined. Escape closes the box and clears the highlights. Pages are read in the background, nearest first, so the window stays responsive on a long document, and the matches stay right when you delete, move or rotate pages.
-- **Page thumbnails:** click to go to a page; Ctrl+click and Shift+click select several.
-- **Organize pages:** drag thumbnails to reorder, rotate (Ctrl+R, Ctrl+Shift+R), delete (Delete), and copy selected pages to a new tab (Ctrl+N).
-- **Insert a blank page** before (Ctrl+Shift+B) or after (Ctrl+B) the selected page, with the same size as that page. Undo removes it.
-- **Copy pages between PDFs:** drag thumbnails onto another tab. Drop on the tab to add them at the end, or hold them over the tab until it opens and drop them at an exact position.
-- **Undo and redo** (Ctrl+Z, Ctrl+Y) for every page change.
-- **Settings** (the gear in the toolbar): put the tabs on top or on the right.
-- **Safe saving:** Ctrl+S saves, Ctrl+Shift+S saves as. Files are written to a temporary file first, so a failed save never damages the original. Folio asks before it closes a document with unsaved changes.
+### Read
 
-## Build
+- **Tabs:** open several PDFs at once with Ctrl+O, by dragging files onto the window, or from the command line.
+- **Recent files:** the last 10 files are on the start screen and in the menu beside the open button. Files that no longer exist are marked as missing.
+- **Continuous scrolling** with fit to width, fit a whole page, and smooth zoom.
+- **Go to a page:** click "Page N of M" or press Ctrl+G, then type a number.
+
+### Find and copy
+
+- **Search** (Ctrl+F) highlights every match on the pages and counts them ("3 of 41 matches"). Case is ignored, a phrase that wraps onto the next line is still found, and a word split by a hyphen at a line end is joined. The matches stay correct while you delete, move or rotate pages.
+- **Select text** by dragging across words, lines and pages. Double-click selects a word, triple-click a paragraph, Shift+click extends the selection.
+- **Clean copies:** Ctrl+C copies paragraphs as flowing text, with wrapped lines joined and split words rejoined. A copy across pages leaves out running headers, footers and page numbers, so a sentence that runs on to the next page stays whole. Sideways text, such as a stamp in the margin, stays in one piece. Right-click offers "Copy with original line breaks".
+- Scanned pages have no text to select. Folio does no OCR.
+
+### Organize pages
+
+- **Thumbnails:** click to go to a page; Ctrl+click and Shift+click select several.
+- **Reorder** by dragging thumbnails. **Rotate**, **delete**, and **insert a blank page** the same size as its neighbour.
+- **Copy pages between PDFs:** drag thumbnails onto another tab. Drop on the tab to add them at the end, or hold them over the tab until it opens and drop them at an exact position.
+- **New document from a selection:** Ctrl+N copies the selected pages to a new tab.
+- **Undo and redo** every page change.
+
+### Save safely
+
+- Ctrl+S saves and Ctrl+Shift+S saves as. Folio writes a new temporary file first and then swaps it into place, so a failed save never damages the original. The file keeps its permissions and its "downloaded from the internet" mark.
+
+## Keyboard shortcuts
+
+| Action | Shortcut |
+|---|---|
+| Open a PDF | Ctrl+O |
+| Save / Save as | Ctrl+S / Ctrl+Shift+S |
+| Close the tab | Ctrl+W |
+| Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
+| Search | Ctrl+F (Enter for next, Shift+Enter for previous) |
+| Go to a page | Ctrl+G |
+| Zoom in / out | Ctrl+Plus / Ctrl+Minus, or Ctrl+mouse wheel |
+| Fit width / fit page | Ctrl+0 / Ctrl+9 |
+| Select all text / copy | Ctrl+A / Ctrl+C |
+| Rotate right / left | Ctrl+R / Ctrl+Shift+R |
+| Delete the selected pages | Delete |
+| Blank page after / before | Ctrl+B / Ctrl+Shift+B |
+| Copy selected pages to a new tab | Ctrl+N |
+| Undo / redo | Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z |
+| Clear the selection, close search | Escape |
+
+## Install
+
+1. Download **`Folio-setup-1.0.0.exe`** from the [latest release](https://github.com/zgriffiin/Folio/releases/latest).
+2. Run it and choose to install for all users (needs admin rights) or for your Windows account only (no admin rights).
+3. On the last page, choose to open Windows Settings and click **Set default** to make Folio your PDF viewer. Windows does not let an app make itself the default.
+
+The installer is not code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Click **More info**, then **Run anyway**. To update Folio, run a newer setup. To remove it, use Settings > Apps > Installed apps.
+
+Prefer no installer? Download the `.zip` from the same release, extract it, and run `folio.exe`. Keep `pdfium.dll` in the same folder.
+
+## Build from source
 
 Requires Rust 1.95 or later (MSVC toolchain) on Windows 10 or 11.
 
 ```powershell
-powershell -NoProfile -File scripts/get-pdfium.ps1
+powershell -NoProfile -File scripts/get-pdfium.ps1   # fetches the pinned, checksum-verified pdfium.dll
 cargo build --release
 ```
 
 Copy `deps\pdfium\bin\pdfium.dll` next to `target\release\folio.exe`. PDFium is licensed separately; its license is in `deps\pdfium\LICENSE`.
 
+To build the setup wizard, install Inno Setup 6 (`winget install --id JRSoftware.InnoSetup --scope user`) and run `powershell -NoProfile -File scripts/build-installer.ps1`. It writes `target\installer\Folio-setup-<version>.exe`.
+
+### Quality gate
+
+`powershell -NoProfile -File scripts/check.ps1` runs what CI runs on every change and every week: checks for vulnerable or outdated dependencies, formatting, Clippy with warnings as errors, size and complexity limits, and the full test suite. The tests include page-model unit tests, 2,000 random edit, undo and redo sequences, engine tests against the real PDFium, and end-to-end UI tests that drive the app through its accessible labels.
+
 ## Roadmap
 
-1. View and organize pages (this version).
+1. ✅ View and organize pages (this version).
 2. Highlights, notes, ink, form filling, and signatures.
 3. Printing.
 
 Not planned: exporting pages as images, an AI assistant, and OCR.
 
 The [issues](https://github.com/zgriffiin/Folio/issues) track the work in each step.
+
+## License
+
+Folio is released under the [MIT license](LICENSE). It renders PDFs with [PDFium](https://pdfium.googlesource.com/pdfium/), which has its own license (included with every download).
