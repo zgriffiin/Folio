@@ -49,9 +49,9 @@ pub enum Command {
         size: PageSize,
     },
     /// Print `pages`, a copy of the page list taken when the user confirmed the print dialog.
-    /// Setting `cancel` stops the job before its next page. A new job replaces a running one.
+    /// The printer's job has started (`Printer::begin`). Setting `cancel` stops the job before
+    /// its next page. A new job replaces a running one.
     Print {
-        name: String,
         pages: Vec<PageRef>,
         printer: Box<dyn Printer>,
         cancel: Arc<AtomicBool>,
@@ -247,12 +247,7 @@ impl Background {
     fn take(&mut self, library: &mut Library, command: Command, replies: &Sender<Reply>, notify: &dyn Fn()) {
         match command {
             Command::Text { .. } => self.texts.push_back(command),
-            Command::Print {
-                name,
-                pages,
-                printer,
-                cancel,
-            } => self.print = Some(print::Job::new(name, pages, printer, cancel)),
+            Command::Print { pages, printer, cancel } => self.print = Some(print::Job::new(pages, printer, cancel)),
             _ => handle(library, command, replies, notify),
         }
     }

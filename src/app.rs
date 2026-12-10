@@ -153,6 +153,8 @@ pub struct App {
     pub(crate) selecting_text: bool,
     /// Shows the print dialog; tests replace it with a fake.
     print_dialog: Box<dyn crate::print::Dialog>,
+    /// Folio's own window (an `HWND`), the owner of the print dialog; 0 when it is not known.
+    owner_window: isize,
     /// The print job that runs now, if any.
     pub(crate) printing: Option<Printing>,
 }
@@ -208,6 +210,7 @@ impl App {
             last_press: None,
             selecting_text: false,
             print_dialog: Box::new(crate::print::WindowsDialog),
+            owner_window: print::owner_window(cc),
             printing: None,
         };
         app.open(files);

@@ -10,17 +10,21 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use folio::app::App;
 use folio::doc::PageRef;
 use folio::engine::Library;
-use folio::print::{Choice, Dialog, Printer, Request, Which};
+use folio::print::{Choice, Dialog, NotStarted, Printer, Request, Which};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::thread::ThreadId;
 use std::time::Duration;
 
-/// What the fake printer did: "start", each page, "finish" or "abort".
+/// What the fake printer did: "begin", each page, "finish" or "abort".
 #[derive(Default)]
 struct Record {
     pages: Vec<PageRef>,
     calls: Vec<&'static str>,
+    /// The thread of the "begin" call and of each page.
+    begin_thread: Option<ThreadId>,
+    page_threads: Vec<ThreadId>,
 }
 
 /// Answers "print all pages" to the fake dialog, or cancels it when `print` is false.
@@ -30,6 +34,7 @@ struct FakeDialog {
     record: Arc<Mutex<Record>>,
     /// The printer prints a page only when it gets a permit, so a test can watch the job run.
     permits: Option<Receiver<()>>,
+    refuse: Option<NotStarted>,
 }
 
 impl Dialog for FakeDialog {
@@ -41,6 +46,7 @@ impl Dialog for FakeDialog {
         let printer = FakePrinter {
             record: self.record.clone(),
             permits: self.permits.take(),
+            refuse: self.refuse.take(),
         };
         Ok(Some(Choice {
             which: Which::All,
@@ -54,6 +60,8 @@ impl Dialog for FakeDialog {
 struct FakePrinter {
     record: Arc<Mutex<Record>>,
     permits: Option<Receiver<()>>,
+    /// Why the job does not start, when it does not.
+    refuse: Option<NotStarted>,
 }
 
 impl FakePrinter {
@@ -63,10 +71,13 @@ impl FakePrinter {
 }
 
 impl Printer for FakePrinter {
-    fn start(&mut self, _library: &Library, _name: &str) -> Result<(), String> {
-        self.call("start");
-        Ok(())
+    fn begin(&mut self, _name: &str) -> Result<(), NotStarted> {
+        self.call("begin");
+        self.record.lock().unwrap().begin_thread = Some(std::thread::current().id());
+        self.refuse.take().map_or(Ok(()), Err)
     }
+
+    fn prepare(&mut self, _library: &Library) {}
 
     fn page(&mut self, _library: &Library, page: PageRef) -> Result<(), String> {
         if let Some(permits) = &self.permits {
@@ -74,7 +85,9 @@ impl Printer for FakePrinter {
                 .recv_timeout(Duration::from_secs(10))
                 .map_err(|e| e.to_string())?;
         }
-        self.record.lock().unwrap().pages.push(page);
+        let mut record = self.record.lock().unwrap();
+        record.pages.push(page);
+        record.page_threads.push(std::thread::current().id());
         Ok(())
     }
 
@@ -96,6 +109,15 @@ struct Fake {
 
 /// Puts a fake dialog into the app. With `print`, it prints all pages, one page per permit.
 fn fake(harness: &mut Harness<'_, App>, print: bool) -> Fake {
+    install(harness, print, None)
+}
+
+/// Like `fake` that prints, but the printer refuses to start the job.
+fn fake_refusing(harness: &mut Harness<'_, App>, why: NotStarted) -> Fake {
+    install(harness, true, Some(why))
+}
+
+fn install(harness: &mut Harness<'_, App>, print: bool, refuse: Option<NotStarted>) -> Fake {
     let (permits, receiver) = channel();
     let fake = Fake {
         asked: Arc::default(),
@@ -107,6 +129,7 @@ fn fake(harness: &mut Harness<'_, App>, print: bool) -> Fake {
         print,
         record: fake.record.clone(),
         permits: Some(receiver),
+        refuse,
     }));
     fake
 }
@@ -174,9 +197,59 @@ fn a_running_print_shows_progress_and_cancel_stops_it() {
 
     let record = fake.record.lock().unwrap();
     assert_eq!(record.pages.len(), 2, "no page after the cancel");
-    assert_eq!(record.calls, ["start", "abort"]);
+    assert_eq!(record.calls, ["begin", "abort"]);
     drop(record);
     assert!(print_button_enabled(&harness));
+}
+
+/// Some drivers open a "Save Print Output As" box when the job starts. That box must not block
+/// the worker, which draws the pages: the job starts on the window's thread and only the
+/// pages are printed on the worker.
+#[test]
+fn the_job_starts_on_the_window_thread_and_its_pages_print_on_the_worker() {
+    let files = make_pdfs("print-thread", &[("w.pdf", &[100.0, 110.0])]);
+    let mut harness = start(files);
+    let fake = fake(&mut harness, true);
+    wait_for(&mut harness, "w.pdf");
+    harness.get_by_label(PRINT).click();
+    wait_for(&mut harness, "Printing page 1 of 2");
+    for _ in 0..2 {
+        fake.permits.send(()).unwrap();
+    }
+    wait_for(&mut harness, "Sent w.pdf to the printer.");
+
+    let record = fake.record.lock().unwrap();
+    let ui = std::thread::current().id();
+    assert_eq!(record.begin_thread, Some(ui), "the job starts on the window's thread");
+    assert_eq!(record.page_threads.len(), 2);
+    assert!(
+        record.page_threads.iter().all(|&t| t != ui),
+        "the pages print on the worker"
+    );
+}
+
+/// A driver's "Save Print Output As" box that the user cancels is no error; a printer that
+/// does not take the job is. Either way nothing prints and the print button works again.
+#[test]
+fn a_job_that_does_not_start_prints_nothing_and_says_why() {
+    let files = make_pdfs("print-refused", &[("r.pdf", &[100.0])]);
+    let mut harness = start(files);
+    wait_for(&mut harness, "r.pdf");
+    let cases = [
+        (NotStarted::Cancelled, "Printing was cancelled."),
+        (
+            NotStarted::Failed("The printer did not accept the job.".into()),
+            "Could not print r.pdf. The printer did not accept the job.",
+        ),
+    ];
+    for (why, message) in cases {
+        let fake = fake_refusing(&mut harness, why);
+        harness.get_by_label(PRINT).click();
+        wait_for(&mut harness, message);
+        assert_eq!(fake.record.lock().unwrap().calls, ["begin"], "{message}");
+        assert!(harness.query_by_label_contains("Printing page").is_none(), "{message}");
+        assert!(print_button_enabled(&harness), "{message}");
+    }
 }
 
 /// Asks the window to close, as the close button does.
@@ -225,7 +298,7 @@ fn closing_the_window_waits_for_a_running_print() {
     }
     let record = fake.record.lock().unwrap();
     assert_eq!(record.pages.len(), 2, "the whole job was printed");
-    assert_eq!(record.calls, ["start", "finish"]);
+    assert_eq!(record.calls, ["begin", "finish"]);
 }
 
 fn pages(harness: &Harness<'_, App>) -> Vec<PageRef> {
@@ -282,7 +355,7 @@ fn printing_unsaved_edits_prints_them_and_changes_nothing() {
     }
     wait_for(&mut harness, "Sent t.pdf to the printer.");
     assert_eq!(fake.record.lock().unwrap().pages, edited);
-    assert_eq!(fake.record.lock().unwrap().calls, ["start", "finish"]);
+    assert_eq!(fake.record.lock().unwrap().calls, ["begin", "finish"]);
 
     // The file and the undo history are as they were: three undos lead back to the file.
     assert_eq!(widths_on_disk(&path), vec![100.0, 110.0, 120.0]);

@@ -122,8 +122,10 @@ fn plain(width: i32, height: i32, dpi_x: i32, dpi_y: i32) -> Paper {
     }
 }
 
-#[test]
-fn a_page_fills_the_printable_area_centered_on_the_sheet() {
+/// A case name, the page, the paper, and where the page is drawn.
+type FitCase = (&'static str, PageSize, Paper, Fit);
+
+fn fit_cases() -> Vec<FitCase> {
     let size = |width, height| PageSize { width, height };
     let fit_at = |x, y, width, height, scale| Fit {
         x,
@@ -138,7 +140,7 @@ fn a_page_fills_the_printable_area_centered_on_the_sheet() {
         printable_width: 850,
         ..plain(1000, 1000, 72, 72)
     };
-    let cases = [
+    vec![
         // The printable area is narrower than the page, so the width decides the scale.
         (
             "Letter page on Letter paper",
@@ -170,8 +172,12 @@ fn a_page_fills_the_printable_area_centered_on_the_sheet() {
             plain(600, 300, 600, 300),
             fit_at(0, 0, 600, 300, 1.0),
         ),
-    ];
-    for (name, page, paper, expected) in cases {
+    ]
+}
+
+#[test]
+fn a_page_fills_the_printable_area_centered_on_the_sheet() {
+    for (name, page, paper, expected) in fit_cases() {
         let got = fit(page, &paper);
         assert_eq!(
             (got.x, got.y, got.width, got.height),
@@ -180,6 +186,53 @@ fn a_page_fills_the_printable_area_centered_on_the_sheet() {
         );
         assert!((got.scale - expected.scale).abs() < 1e-4, "{name}: scale {}", got.scale);
     }
+}
+
+/// A block of printer settings as the dialog leaves them: a DEVMODEW, then `extra` bytes of
+/// driver data, with `copies` copies asked for.
+fn settings_block(extra: u16, copies: i16) -> Vec<u8> {
+    use std::mem::offset_of;
+    use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, DEVMODEW_0_0};
+    let size = size_of::<DEVMODEW>();
+    let mut block = vec![0u8; size + usize::from(extra)];
+    let mut put = |at: usize, value: u16| block[at..at + 2].copy_from_slice(&value.to_ne_bytes());
+    put(offset_of!(DEVMODEW, dmSize), size as u16);
+    put(offset_of!(DEVMODEW, dmDriverExtra), extra);
+    put(
+        offset_of!(DEVMODEW, Anonymous1) + offset_of!(DEVMODEW_0_0, dmCopies),
+        copies as u16,
+    );
+    block
+}
+
+/// The dialog's memory block says how big the settings are, but is not trusted: nothing is read
+/// beyond the block, and a block that is too small is refused.
+#[test]
+fn printer_settings_are_copied_only_as_far_as_their_memory_goes() {
+    let block = settings_block(8, 3);
+    let whole = devmode::DevMode::from_block(&block).expect("the whole block");
+    assert_eq!(whole.copies(), 3);
+    let with_spare_memory = [block.clone(), vec![1; 100]].concat();
+    assert!(devmode::DevMode::from_block(&with_spare_memory).is_some());
+    let cases = [
+        ("one byte short", block.len() - 1),
+        ("no driver data", block.len() - 8),
+        ("no size to read", 10),
+        ("empty", 0),
+    ];
+    for (name, len) in cases {
+        assert!(devmode::DevMode::from_block(&block[..len]).is_none(), "{name}");
+    }
+}
+
+/// With copies in the driver's settings Folio prints once; otherwise the settings ask for one
+/// copy, so the copies are never made twice.
+#[test]
+fn settings_for_one_copy_ask_the_driver_for_one() {
+    let mut settings = devmode::DevMode::from_block(&settings_block(0, 5)).unwrap();
+    assert_eq!(settings.copies(), 5);
+    settings.one_copy();
+    assert_eq!(settings.copies(), 1);
 }
 
 /// Folio loads the print dialog only when it is needed, not at start-up. This loads it without

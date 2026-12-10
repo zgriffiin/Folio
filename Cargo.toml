@@ -14,8 +14,9 @@ egui = { version = "0.37", default-features = false }
 # pdfium-render's newest feature when it has none for that build yet (scripts/check-deps.ps1).
 # pdfium_use_win32 lets PDFium draw pages straight onto a printer (src/print/win.rs).
 pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdfium_8179", "pdfium_use_win32", "thread_safe"] }
-# The window handle that eframe gives (src/window_limit.rs). The version eframe already uses.
-raw-window-handle = "0.6.2"
+# The type of eframe's window handle, to limit the window size (src/window_limit.rs) and to give
+# the print dialog Folio's window as its owner. The version eframe already uses.
+raw-window-handle = { version = "=0.6.2", default-features = false }
 rfd = { version = "0.18", default-features = false }
 # pdfium_use_win32 asks for any `windows` 0.x. This pins the version that egui's accessibility
 # support already uses, so no second copy is built, and gives the printer HDC type it takes.
@@ -35,7 +36,6 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Threading",
     "Win32_UI_Controls_Dialogs",
     "Win32_UI_HiDpi",
-    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

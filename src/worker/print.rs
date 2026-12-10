@@ -15,38 +15,35 @@ pub enum PrintEnd {
     Failed(String),
 }
 
+/// A print job that has started on the printer (`Printer::begin`).
 pub(super) struct Job {
-    name: String,
     pages: Vec<PageRef>,
     printer: Box<dyn Printer>,
     cancel: Arc<AtomicBool>,
     next: usize,
-    started: bool,
+    prepared: bool,
 }
 
 impl Job {
-    pub(super) fn new(name: String, pages: Vec<PageRef>, printer: Box<dyn Printer>, cancel: Arc<AtomicBool>) -> Self {
+    pub(super) fn new(pages: Vec<PageRef>, printer: Box<dyn Printer>, cancel: Arc<AtomicBool>) -> Self {
         Self {
-            name,
             pages,
             printer,
             cancel,
             next: 0,
-            started: false,
+            prepared: false,
         }
     }
 
-    /// Starts the job and prints its next page, or ends the job. `progress` gets the number of
-    /// the page about to print and the page count. Returns how the job ended once it is over.
+    /// Prints the next page, or ends the job. `progress` gets the number of the page about to
+    /// print and the page count. Returns how the job ended once it is over.
     pub(super) fn step(&mut self, library: &Library, progress: impl Fn(usize, usize)) -> Option<PrintEnd> {
         if self.cancel.load(Ordering::Relaxed) {
             self.printer.abort();
             return Some(PrintEnd::Cancelled);
         }
-        if !std::mem::replace(&mut self.started, true)
-            && let Err(error) = self.printer.start(library, &self.name)
-        {
-            return Some(PrintEnd::Failed(error));
+        if !std::mem::replace(&mut self.prepared, true) {
+            self.printer.prepare(library);
         }
         let Some(&page) = self.pages.get(self.next) else {
             return Some(match self.printer.finish() {

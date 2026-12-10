@@ -3,8 +3,9 @@
 
 use super::App;
 use crate::doc::SourceId;
-use crate::print::{self, Dialog, Request};
+use crate::print::{self, Dialog, NotStarted, Printer, Request};
 use crate::worker::{Command, PrintEnd};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,6 +21,14 @@ pub struct Printing {
     cancel: Arc<AtomicBool>,
     /// The sources of the printed pages, kept loaded until the job ends even if their tab closes.
     pub(super) sources: HashSet<SourceId>,
+}
+
+/// Folio's own window (an `HWND`) as the print dialog's owner; 0 when it has none, as in tests.
+pub(super) fn owner_window(cc: &eframe::CreationContext<'_>) -> isize {
+    match cc.window_handle().map(|handle| handle.as_raw()) {
+        Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get(),
+        _ => 0,
+    }
 }
 
 impl App {
@@ -41,8 +50,9 @@ impl App {
         let request = Request {
             pages: tab.doc.len(),
             has_selection: !tab.selection.is_empty(),
+            owner: self.owner_window,
         };
-        let choice = match self.print_dialog.ask(&request) {
+        let mut choice = match self.print_dialog.ask(&request) {
             Ok(Some(choice)) => choice,
             Ok(None) => return,
             Err(error) => return self.tell(error, true),
@@ -56,6 +66,9 @@ impl App {
         };
         let pages = print::job_pages(tab.doc.pages(), &positions, choice.copies, choice.collate);
         let name = tab.name.clone();
+        if !self.begin_job(&mut *choice.printer, &name) {
+            return;
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         self.printing = Some(Printing {
             page: 1,
@@ -66,11 +79,22 @@ impl App {
             sources: pages.iter().map(|p| p.source).collect(),
         });
         self.worker.send(Command::Print {
-            name,
             pages,
             printer: choice.printer,
             cancel,
         });
+    }
+
+    /// Starts the printer's job here, on the window's thread: the driver may open a box of its
+    /// own, such as "Save Print Output As", which must not block the worker that draws pages.
+    /// Returns false, after telling the user, when the job did not start.
+    fn begin_job(&mut self, printer: &mut dyn Printer, name: &str) -> bool {
+        match printer.begin(name) {
+            Ok(()) => return true,
+            Err(NotStarted::Cancelled) => self.tell("Printing was cancelled.", false),
+            Err(NotStarted::Failed(error)) => self.tell(format!("Could not print {name}. {error}"), true),
+        }
+        false
     }
 
     pub(super) fn cancel_print(&mut self) {

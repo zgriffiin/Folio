@@ -1,16 +1,21 @@
 //! Printing: the print dialog, which pages to print, and how each page fits the paper.
 //!
-//! The dialog runs on the UI thread, like the open and save dialogs. The job runs on the worker
-//! thread, one page per turn (see `worker/print.rs`), because PDFium draws the pages. PDFium
-//! draws each page straight onto the printer as vectors, so text and lines stay sharp.
+//! The dialog runs on the UI thread, like the open and save dialogs, and so does the start of
+//! the job: some drivers ask where to save the output, which must not block the worker. The
+//! pages print on the worker thread, one page per turn (see `worker/print.rs`), because PDFium
+//! draws them. PDFium draws each page straight onto the printer as vectors, so text and lines
+//! stay sharp.
 
+mod devmode;
 mod fit;
+mod gdi;
 #[cfg(test)]
 mod tests;
 mod win;
 
 pub use fit::{Fit, Paper, fit, landscape};
-pub use win::{GdiPrinter, WindowsDialog};
+pub use gdi::GdiPrinter;
+pub use win::WindowsDialog;
 
 use crate::doc::PageRef;
 use crate::engine::Library;
@@ -29,12 +34,14 @@ pub enum Which {
 pub struct Request {
     pub pages: usize,
     pub has_selection: bool,
+    /// Folio's window, which owns the dialog (an `HWND`); 0 when the window is not known.
+    pub owner: isize,
 }
 
 /// The user's choices when they confirmed the dialog.
 pub struct Choice {
     pub which: Which,
-    /// The copies that Folio prints itself, because the printer driver does not make them.
+    /// The copies that Folio prints itself: all of them, unless the printer driver makes them.
     pub copies: u32,
     /// Print each copy whole before the next (`true`), or each page several times in a row.
     pub collate: bool,
@@ -48,10 +55,22 @@ pub trait Dialog {
     fn ask(&mut self, request: &Request) -> Result<Option<Choice>, String>;
 }
 
-/// Where a print job goes. It is used on the worker thread only.
+/// Why a print job did not start.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NotStarted {
+    /// The user cancelled a box that the driver opened, such as "Save Print Output As".
+    Cancelled,
+    Failed(String),
+}
+
+/// Where a print job goes. It moves to the worker thread once the job has started.
 pub trait Printer: Send {
-    /// Starts the job, named `name` in the printer queue.
-    fn start(&mut self, library: &Library, name: &str) -> Result<(), String>;
+    /// Starts the job, named `name` in the printer queue. It runs on the window's thread, right
+    /// after the print dialog: a driver may open a box of its own here, such as "Save Print
+    /// Output As", and that box must not block the worker thread that draws pages.
+    fn begin(&mut self, name: &str) -> Result<(), NotStarted>;
+    /// Gets PDFium ready for this printer. It runs on the worker thread, before the first page.
+    fn prepare(&mut self, library: &Library);
     /// Prints one page on a sheet of its own.
     fn page(&mut self, library: &Library, page: PageRef) -> Result<(), String>;
     /// Ends the job, so the printer prints it.
