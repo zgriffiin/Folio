@@ -68,9 +68,14 @@ struct Folio(Child);
 
 impl Folio {
     fn start(group: &str, files: &[PathBuf]) -> Self {
+        // Its own settings folder: Folio adds every file it opens to the recent files in
+        // `%APPDATA%\Folio\settings.txt`, and test files must never push out the user's own.
+        let settings = std::env::temp_dir().join(format!("folio-exe-settings-{}-{group}", std::process::id()));
+        std::fs::create_dir_all(&settings).expect("a settings folder for the test");
         let child = Command::new(env!("CARGO_BIN_EXE_folio"))
             .args(files)
             .env(GROUP_VARIABLE, group)
+            .env("APPDATA", &settings)
             .spawn()
             .expect("folio.exe starts");
         Self(child)
