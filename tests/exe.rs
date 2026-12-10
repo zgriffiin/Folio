@@ -154,15 +154,94 @@ fn find_window(folio: &mut Running) -> Shown {
     Shown::NoWindow
 }
 
+/// Whether Folio's exit code and error output show that eframe could not set up OpenGL, which is
+/// what happens on a computer with no GPU and no OpenGL 2 driver (GitHub's Windows runners).
+/// eframe 0.37 (`src/native/glow_integration.rs`) fails in two ways:
+/// - `run_native` returns an error and `main` ends with exit code 1 and `Error: <Debug of the
+///   error>`: `NoGlutinConfigs` (no matching GL configuration), `Glutin` (GL display, context or
+///   surface) or `OpenGL` (the painter). `Winit`, `WinitEventLoop` and `AppCreation` are not
+///   OpenGL problems.
+/// - It panics (exit code 101): "failed to find a matching configuration for creating glutin
+///   config" (line 1247, the config picker found no configuration), or an `unwrap` at line 1156,
+///   1158 or 1162 when the GL context cannot be made current. Other panics are not OpenGL problems.
+fn is_opengl_failure(code: Option<i32>, errors: &str) -> bool {
+    match code {
+        Some(1) => {
+            let errors = errors.trim_start();
+            ["Error: NoGlutinConfigs(", "Error: Glutin(", "Error: OpenGL("]
+                .iter()
+                .any(|start| errors.starts_with(start))
+        }
+        Some(101) => {
+            errors.contains("failed to find a matching configuration for creating glutin config")
+                || ["1156", "1158", "1162"]
+                    .iter()
+                    .any(|line| errors.contains(&format!("glow_integration.rs:{line}:")))
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn only_opengl_failures_are_told_apart_from_other_endings() {
+    let panic_at = |line: u32, message: &str| {
+        format!("thread 'main' panicked at C:\\eframe-0.37.0\\src\\native\\glow_integration.rs:{line}:30:\n{message}")
+    };
+    let cases = [
+        (
+            Some(1),
+            "Error: NoGlutinConfigs(ConfigTemplate { .. }, ..)".to_string(),
+            true,
+        ),
+        (Some(1), "\nError: Glutin(Error { .. })".to_string(), true),
+        (Some(1), "Error: OpenGL(PainterError)".to_string(), true),
+        (Some(1), "Error: Winit(OsError)".to_string(), false),
+        (Some(1), "Error: WinitEventLoop(NotSupported)".to_string(), false),
+        (Some(1), "Error: AppCreation(\"a Glutin( thing\")".to_string(), false),
+        (Some(1), String::new(), false),
+        (Some(0), "Error: Glutin(Error)".to_string(), false),
+        (
+            Some(101),
+            panic_at(
+                1247,
+                "failed to find a matching configuration for creating glutin config",
+            ),
+            true,
+        ),
+        (
+            Some(101),
+            panic_at(1156, "called `Result::unwrap()` on an `Err` value: ..."),
+            true,
+        ),
+        (
+            Some(101),
+            panic_at(1162, "called `Result::unwrap()` on an `Err` value: ..."),
+            true,
+        ),
+        (Some(101), panic_at(1380, "viewport doesn't exist"), false),
+        (
+            Some(101),
+            "thread 'main' panicked at src/doc.rs:10:5:\nindex out of bounds".to_string(),
+            false,
+        ),
+        (Some(101), String::new(), false),
+        (Some(0xC000_0005_u32 as i32), "Error: Glutin(Error)".to_string(), false),
+        (Some(-1073741819), "Error: NoGlutinConfigs(".to_string(), false),
+        (None, "Error: Glutin(Error)".to_string(), false),
+    ];
+    for (code, errors, expected) in cases {
+        assert_eq!(is_opengl_failure(code, &errors), expected, "{code:?}: {errors}");
+    }
+}
+
 /// The window of the Folio that this test started, once Folio has shown it. Returns `None` (the
-/// test then has nothing to check) only when Folio ended with the normal error exit, code 1,
-/// that `main` gives when eframe cannot create an OpenGL context. GitHub's Windows runners have
-/// no GPU and no OpenGL 2 driver, so Folio cannot open there. A crash (an exit code of
-/// 0xC0000000 or more), a panic, an app error or a Folio that shows no window fails the test.
+/// test then has nothing to check) only when Folio ended with an OpenGL failure (see
+/// `is_opengl_failure`). A crash (an exit code of 0xC0000000 or more), another panic or error, or
+/// a Folio that shows no window fails the test.
 fn window_or_skip(folio: &mut Running, scratch: &Scratch) -> Option<HWND> {
     match find_window(folio) {
         Shown::Window(window) => Some(window),
-        Shown::Ended(status) if status.code() == Some(1) && !scratch.errors().contains("AppCreation") => {
+        Shown::Ended(status) if is_opengl_failure(status.code(), &scratch.errors()) => {
             eprintln!(
                 "SKIPPED: this computer cannot run Folio's OpenGL drawing: {}",
                 scratch.errors()
@@ -170,7 +249,7 @@ fn window_or_skip(folio: &mut Running, scratch: &Scratch) -> Option<HWND> {
             None
         }
         Shown::Ended(status) => panic!(
-            "Folio ended with exit code {:#X?} before it showed a window: {}",
+            "Folio ended with exit code {:X?} before it showed a window: {}",
             status.code().map(|code| code as u32),
             scratch.errors()
         ),
