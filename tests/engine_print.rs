@@ -113,12 +113,8 @@ fn printing_puts_each_page_in_order_on_paper_turned_to_its_shape() {
     use folio::print::Printer;
     let dir = common::test_folder("folio-test", "print");
     let output = dir.join("printed.pdf");
-    let mut printer = match folio::print::GdiPrinter::named("Microsoft Print to PDF", Some(&output)) {
-        Ok(printer) => printer,
-        Err(error) => {
-            eprintln!("SKIPPED: {error} This test needs the Microsoft Print to PDF printer.");
-            return;
-        }
+    let Some(mut printer) = pdf_printer(&output) else {
+        return;
     };
     let mut lib = Library::new().unwrap();
     let worker = Worker::start(|| {}).unwrap();
@@ -142,5 +138,111 @@ fn printing_puts_each_page_in_order_on_paper_turned_to_its_shape() {
     assert_eq!(
         printed, expected,
         "where the ink is, and landscape, for each printed page"
+    );
+}
+
+/// The "Microsoft Print to PDF" printer, writing into `output`; `None`, after saying the test is
+/// skipped, where that printer is missing.
+fn pdf_printer(output: &std::path::Path) -> Option<folio::print::GdiPrinter> {
+    folio::print::GdiPrinter::named("Microsoft Print to PDF", Some(output))
+        .inspect_err(|error| eprintln!("SKIPPED: {error} This test needs the Microsoft Print to PDF printer."))
+        .ok()
+}
+
+/// A PDF file of the given objects, numbered from 1, with object 1 its catalog.
+fn raw_pdf(objects: &[&[u8]]) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n", i + 1).bytes());
+        out.extend(*body);
+        out.extend(b"\nendobj\n");
+    }
+    let (xref, size) = (out.len(), objects.len() + 1);
+    out.extend(format!("xref\n0 {size}\n0000000000 65535 f \n").bytes());
+    for offset in offsets {
+        out.extend(format!("{offset:010} 00000 n \n").bytes());
+    }
+    out.extend(format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").bytes());
+    out
+}
+
+/// A stream object with `data`.
+fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
+    let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+    out.extend(data);
+    out.extend(b"\nendstream");
+    out
+}
+
+/// A square page whose only ink is an image mask in its bottom right corner. PDFium prints a
+/// page with an image mask through a picture of the page, and centring the square page on the
+/// paper moves it down.
+fn image_mask_pdf() -> Vec<u8> {
+    let content = stream("", b"q 300 0 0 50 300 0 cm BI /W 1 /H 1 /IM true /BPC 1 ID \x00 EI Q");
+    raw_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 600] /Contents 4 0 R >>",
+        &content,
+    ])
+}
+
+/// A page whose only ink is a filled form field in its bottom right quarter, which prints.
+fn form_field_pdf() -> Vec<u8> {
+    let look = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 306 396]",
+        b"0 g 0 0 306 396 re f",
+    );
+    raw_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (filled) /F 4 /P 3 0 R \
+          /Rect [306 0 612 396] /AP << /N 5 0 R >> >>",
+        &look,
+    ])
+}
+
+/// Issue #15 review: a page that PDFium prints through a picture lost the part that centring
+/// moved off that picture, and form fields shown on screen were left out of the print. Both
+/// pages here have ink only in their bottom right corner, and it must print there.
+#[test]
+fn image_masks_and_form_fields_print_where_the_screen_shows_them() {
+    use folio::print::Printer;
+    let dir = common::test_folder("folio-test", "print-extras");
+    let output = dir.join("printed.pdf");
+    let Some(mut printer) = pdf_printer(&output) else {
+        return;
+    };
+    let mut lib = Library::new().unwrap();
+    let worker = Worker::start(|| {}).unwrap();
+    let (mask, form) = (dir.join("mask.pdf"), dir.join("form.pdf"));
+    std::fs::write(&mask, image_mask_pdf()).unwrap();
+    std::fs::write(&form, form_field_pdf()).unwrap();
+    let bottom_right = (Some((true, true)), false);
+    for file in [&mask, &form] {
+        assert_eq!(
+            pages_of(&mut lib, file),
+            [bottom_right],
+            "on screen: {}",
+            file.display()
+        );
+    }
+    let pages = vec![
+        PageRef::new(open_in(&worker, mask), 0),
+        PageRef::new(open_in(&worker, form), 0),
+    ];
+    printer.begin("Folio print test").unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let (end, _) = print_on_worker(&worker, pages, printer, deadline);
+    assert_eq!(end, PrintEnd::Done);
+    let printed = printed_pages(&mut lib, &output, deadline);
+    assert_eq!(
+        printed,
+        [bottom_right, bottom_right],
+        "where the ink is, for the image mask page and the form page"
     );
 }

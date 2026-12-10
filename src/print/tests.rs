@@ -263,6 +263,16 @@ fn copies_are_made_by_the_driver_or_by_folio_never_both() {
     }
 }
 
+/// "Print to file" in the dialog sends the job to Windows' `FILE:` port, which asks for the
+/// file name, instead of to the printer.
+#[test]
+fn print_to_file_sends_the_job_to_a_file() {
+    use windows_sys::Win32::UI::Controls::Dialogs::{PD_ALLPAGES, PD_PRINTTOFILE};
+    let file: Vec<u16> = "FILE:".encode_utf16().chain([0]).collect();
+    assert_eq!(win::output(PD_ALLPAGES | PD_PRINTTOFILE), Some(file));
+    assert_eq!(win::output(PD_ALLPAGES), None, "the printer itself");
+}
+
 /// Folio loads the print dialog only when it is needed, not at start-up. This loads it without
 /// showing it.
 #[test]

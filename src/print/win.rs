@@ -7,8 +7,8 @@ use super::{Choice, Dialog, Request, Which};
 use windows_sys::Win32::Foundation::S_OK;
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows_sys::Win32::UI::Controls::Dialogs::{
-    PD_ALLPAGES, PD_COLLATE, PD_NOCURRENTPAGE, PD_NOSELECTION, PD_PAGENUMS, PD_RESULT_PRINT, PD_RETURNDC, PD_SELECTION,
-    PRINTDLGEXW, PRINTPAGERANGE, START_PAGE_GENERAL,
+    PD_ALLPAGES, PD_COLLATE, PD_NOCURRENTPAGE, PD_NOSELECTION, PD_PAGENUMS, PD_PRINTTOFILE, PD_RESULT_PRINT,
+    PD_RETURNDC, PD_SELECTION, PRINTDLGEXW, PRINTPAGERANGE, START_PAGE_GENERAL,
 };
 use windows_sys::core::HRESULT;
 
@@ -70,13 +70,19 @@ fn choice(dialog: &PRINTDLGEXW, ranges: &[PRINTPAGERANGE], mut owned: Owned) -> 
     if !copies.by_driver {
         devmode.one_copy();
     }
-    let printer = GdiPrinter::new(owned.take_dc()?, devmode, None);
+    let printer = GdiPrinter::new(owned.take_dc()?, devmode, output(dialog.Flags));
     Ok(Choice {
         which: chosen(dialog, ranges),
         copies: copies.count,
         collate: copies.collate,
         printer: Box::new(printer),
     })
+}
+
+/// Where the job goes, as `DOCINFOW.lpszOutput` takes it: with "Print to file" chosen, the
+/// `FILE:` port, which asks for the file name; otherwise `None`, the printer itself.
+pub(super) fn output(flags: u32) -> Option<Vec<u16>> {
+    (flags & PD_PRINTTOFILE != 0).then(|| "FILE:".encode_utf16().chain([0]).collect())
 }
 
 /// Who makes the copies, and how Folio makes them when it does.

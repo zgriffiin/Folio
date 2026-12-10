@@ -4,12 +4,14 @@ use super::devmode::DevMode;
 use super::{NotStarted, Paper, Printer, fit, landscape};
 use crate::doc::PageRef;
 use crate::engine::Library;
+use pdfium_render::prelude::PdfPage;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use windows_sys::Win32::Foundation::{ERROR_CANCELLED, GetLastError};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateDCW, DeleteDC, GetDeviceCaps, HDC, HORZRES, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALOFFSETX,
-    PHYSICALOFFSETY, PHYSICALWIDTH, POSTSCRIPT_PASSTHROUGH, QUERYESCSUPPORT, ResetDCW, SP_USERABORT, VERTRES,
+    PHYSICALOFFSETY, PHYSICALWIDTH, POSTSCRIPT_PASSTHROUGH, QUERYESCSUPPORT, ResetDCW, SP_USERABORT, SetViewportOrgEx,
+    VERTRES,
 };
 use windows_sys::Win32::Storage::Xps::{AbortDoc, DOCINFOW, EndDoc, EndPage, ExtEscape, StartDocW, StartPage};
 
@@ -103,6 +105,46 @@ impl GdiPrinter {
         }
     }
 
+    /// Prints one page, with `turns` extra clockwise quarter turns, fitted to the paper.
+    fn print_page(&mut self, library: &Library, pdf_page: &PdfPage<'_>, turns: u8) -> Result<(), String> {
+        let size = crate::engine::PageSize {
+            width: pdf_page.width().value,
+            height: pdf_page.height().value,
+        }
+        .turned(turns);
+        self.orient(landscape(size))?;
+        // SAFETY: `dc` is a live printer device context with a started job.
+        if unsafe { StartPage(self.dc) } <= 0 {
+            return Err("The printer stopped taking pages.".into());
+        }
+        let at = fit(size, &self.paper());
+        let handle = library.bindings().get_handle_from_page(pdf_page);
+        // PDFium draws some pages (with image masks or see-through parts) as a picture the size
+        // of the page, and puts that picture at the origin, whatever position it is given. So
+        // the origin is moved to where the page goes, and the page is drawn at the origin.
+        // SAFETY: `dc` is inside a started page; `handle` is the page `pdf_page` holds, alive
+        // through the call. PDFium runs on this (the worker) thread only.
+        unsafe {
+            SetViewportOrgEx(self.dc, at.x, at.y, std::ptr::null_mut());
+            library.bindings().FPDF_RenderPage(
+                windows::Win32::Graphics::Gdi::HDC(self.dc),
+                handle,
+                0,
+                0,
+                at.width,
+                at.height,
+                i32::from(turns % 4),
+                FPDF_ANNOT | FPDF_PRINTING,
+            );
+            SetViewportOrgEx(self.dc, 0, 0, std::ptr::null_mut());
+        }
+        // SAFETY: as for StartPage.
+        if unsafe { EndPage(self.dc) } <= 0 {
+            return Err("The printer stopped taking pages.".into());
+        }
+        Ok(())
+    }
+
     /// True when the driver takes PostScript, as Chromium checks it.
     fn is_postscript(&self) -> bool {
         let escape = POSTSCRIPT_PASSTHROUGH as i32;
@@ -159,38 +201,7 @@ impl Printer for GdiPrinter {
     }
 
     fn page(&mut self, library: &Library, page: PageRef) -> Result<(), String> {
-        let pdf_page = library.pdf_page(page)?;
-        let size = crate::engine::PageSize {
-            width: pdf_page.width().value,
-            height: pdf_page.height().value,
-        }
-        .turned(page.turns);
-        self.orient(landscape(size))?;
-        // SAFETY: `dc` is a live printer device context with a started job.
-        if unsafe { StartPage(self.dc) } <= 0 {
-            return Err("The printer stopped taking pages.".into());
-        }
-        let at = fit(size, &self.paper());
-        let handle = library.bindings().get_handle_from_page(&pdf_page);
-        // SAFETY: `handle` is the page loaded above, alive until `pdf_page` drops after this
-        // call; `dc` is inside a started page. PDFium runs on this (the worker) thread only.
-        unsafe {
-            library.bindings().FPDF_RenderPage(
-                windows::Win32::Graphics::Gdi::HDC(self.dc),
-                handle,
-                at.x,
-                at.y,
-                at.width,
-                at.height,
-                i32::from(page.turns % 4),
-                FPDF_ANNOT | FPDF_PRINTING,
-            );
-        }
-        // SAFETY: as for StartPage.
-        if unsafe { EndPage(self.dc) } <= 0 {
-            return Err("The printer stopped taking pages.".into());
-        }
-        Ok(())
+        library.with_print_page(page, |pdf_page| self.print_page(library, pdf_page, page.turns))?
     }
 
     fn finish(&mut self) -> Result<(), String> {

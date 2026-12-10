@@ -54,22 +54,22 @@ impl Search {
         !self.query.is_empty() && self.total == 0 && !self.reading_pages() && !self.full
     }
 
-    /// Counts the matches kept on the pages that are in the document. A search that was full
-    /// goes on when that leaves room: the page that was cut short is read again, and the
-    /// pages not read yet are queued by the caller.
+    /// Counts the matches kept, which never pass the limit. Matches of pages that left the
+    /// document count too: they are kept so that an undo finds them at once. A full search lets
+    /// go of them, and goes on when that leaves room: the page that was cut short is read
+    /// again, and the pages not read yet, including pages that come back, are queued by the
+    /// caller.
     pub(super) fn recount(&mut self, present: &HashSet<Key>) {
-        let count = |s: &Self| present.iter().filter_map(|k| s.results.get(k)).map(Vec::len).sum();
-        self.kept = count(self);
+        if self.full {
+            self.results.retain(|k, _| present.contains(k));
+        }
+        self.kept = self.results.values().map(Vec::len).sum();
         if self.full && self.kept < MAX_MATCHES {
             self.full = false;
-            if let Some(cut) = self.cut.take() {
-                self.results.remove(&cut);
-                self.kept = count(self);
+            if let Some(cut) = self.cut.take().and_then(|cut| self.results.remove(&cut)) {
+                self.kept -= cut.len();
             }
         }
-        // Pages that came back, as with an undo, can bring the matches kept over the limit.
-        // Exactly the limit is not over it: `keep` stops the search if another match turns up.
-        self.full |= self.kept > MAX_MATCHES;
     }
 
     /// The matches of a page to keep: all of them, unless that would keep more than

@@ -178,6 +178,29 @@ impl Library {
             .map_err(|e| describe(&e))
     }
 
+    /// Calls `print` with the page to print. PDFium's printing leaves out form fields, which
+    /// the screen shows, so a page with form fields is printed from a copy in a new PDF, with
+    /// the fields drawn into the page as they print. The source PDF is not changed.
+    pub(crate) fn with_print_page<R>(&self, page: PageRef, print: impl FnOnce(&PdfPage<'_>) -> R) -> Result<R, String> {
+        let pdf_page = self.pdf_page(page)?;
+        let has_fields = pdf_page
+            .annotations()
+            .iter()
+            .any(|a| a.annotation_type() == PdfPageAnnotationType::Widget);
+        if !has_fields {
+            return Ok(print(&pdf_page));
+        }
+        drop(pdf_page);
+        let index = PdfPageIndex::try_from(page.index).map_err(|_| "Page index is too large.")?;
+        let mut copy = self.pdfium.create_new_pdf().map_err(|e| describe(&e))?;
+        copy.pages_mut()
+            .copy_page_from_document(self.source(page.source)?, index, 0)
+            .map_err(|e| describe(&e))?;
+        let mut copied = copy.pages().get(0).map_err(|e| describe(&e))?;
+        copied.flatten().map_err(|e| describe(&e))?;
+        Ok(print(&copied))
+    }
+
     /// PDFium's own functions, for printing (`print/win.rs`).
     pub(crate) fn bindings(&self) -> &'static dyn PdfiumLibraryBindings {
         self.pdfium.bindings()

@@ -170,6 +170,8 @@ fn a_search_at_its_limit_goes_on_when_pages_with_matches_are_deleted() {
         h.state().search_summary().as_deref() == Some("1 of 50 matches")
     });
     assert!(!harness.state().is_busy(), "the search is done");
+    // The deleted pages' matches are let go, so going on stays within the limit.
+    assert_eq!(harness.state().search_matches_kept(), 50);
 }
 
 /// Steps until the search has matched `target` pages in all, checking that no frame matches

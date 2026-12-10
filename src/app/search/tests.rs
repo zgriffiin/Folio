@@ -117,26 +117,45 @@ fn a_full_search_shows_at_most_the_limit() {
     assert_eq!(search.summary().as_deref(), Some("10,000+ matches"));
 }
 
-#[test]
-fn pages_that_come_back_after_an_undo_cannot_overflow_the_limit() {
-    // Delete the first page, read more, then undo: the deleted page's matches come back, and
-    // the kept matches are over the limit while the search was not full.
+fn stored(search: &Search) -> usize {
+    search.results.values().map(Vec::len).sum()
+}
+
+/// Four pages: the first page, with 6,000 matches, is deleted after the first two were read,
+/// and the third page fills the search. Returns the pages and the full search.
+fn full_after_a_delete() -> (Vec<PageRef>, Search) {
     let pages = pages(4);
     let mut search = Search::new();
     search.query = Query::new("x");
-    for (&page, count) in pages.iter().zip([6_000, 5_000, 4_000]) {
+    for (&page, count) in pages.iter().zip([6_000, 3_000]) {
         search.results.insert(key(page), vec![0..1; count]);
     }
     search.refresh(&pages[1..], 1, 0);
-    assert_eq!(search.kept, 9_000);
+    let kept = search.keep(vec![0..1; 4_000]);
+    search.results.insert(key(pages[2]), kept);
+    (pages, search)
+}
+
+#[test]
+fn matches_of_deleted_pages_count_toward_the_limit_and_come_back_with_an_undo() {
+    let (pages, mut search) = full_after_a_delete();
+    // The deleted page's 6,000 matches still took room: the third page kept only 1,000.
+    assert_eq!(search.results.get(&key(pages[2])).map(Vec::len), Some(1_000));
+    assert_eq!(stored(&search), super::count::MAX_MATCHES);
+    // Undo: the page's matches are back at once, and nothing is read again.
     search.refresh(&pages, 2, 0);
-    assert!(search.full, "15,000 kept matches fill the search");
-    search.reading.push_back(pages[3]);
-    let kept = search.keep(vec![0..1; 10]);
-    assert!(kept.is_empty(), "no room is left for the next page");
-    search.results.insert(key(pages[3]), kept);
+    assert!(search.full && search.pending.is_empty());
     search.rebuild(&pages);
     assert_eq!(search.summary().as_deref(), Some("10,000+ matches"));
+}
+
+#[test]
+fn a_full_search_lets_go_of_deleted_pages_and_goes_on() {
+    let (pages, mut search) = full_after_a_delete();
+    search.refresh(&pages[1..], 2, 0);
+    assert!(!search.full);
+    assert_eq!(stored(&search), 4_000);
+    assert_eq!(search.pending, [pages[3]]);
 }
 
 /// A document with exactly the limit of matches is not "more than" the limit after an edit.

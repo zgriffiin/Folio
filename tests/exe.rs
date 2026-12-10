@@ -18,7 +18,9 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows_sys::Win32::UI::Shell::ExtractIconExW;
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, SWP_NOACTIVATE, SWP_NOSENDCHANGING, SWP_NOZORDER, SetWindowPos,
+};
 
 fn wide(text: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
     text.as_ref().encode_wide().chain(Some(0)).collect()
@@ -219,29 +221,32 @@ fn folio_survives_a_window_taller_than_the_gpu_can_draw() {
     let [folio] = &mut folios;
     wait_until("the main window", WINDOW_LIMIT, || folio.main_window().is_some());
     let window = folio.main_window().expect("the main window is shown");
-    // SAFETY: `window` is a window of the Folio process this test started and still runs.
-    unsafe {
-        SetWindowPos(
-            window,
-            std::ptr::null_mut(),
-            60,
-            40,
-            1300,
-            60_000,
-            SWP_NOZORDER | SWP_NOACTIVATE,
-        )
-    };
-    std::thread::sleep(Duration::from_secs(2));
-    let status = folio.child.try_wait().unwrap();
-    assert!(
-        status.is_none(),
-        "Folio closed ({status:?}) after another program made its window 60,000 pixels tall"
-    );
-    // The clamp is the GPU's largest picture (16,384 here, at most 32,768 on current GPUs), so the
-    // window is well below the 60,000 that was asked for, whatever the display scale.
-    let height = client_height(window);
-    assert!(
-        height <= 40_000,
-        "Folio's window is {height} pixels tall; the 60,000 asked for was not limited"
-    );
+    // A program can also skip the "size is changing" message Windows sends first.
+    for (how, extra) in [("", 0), (" without the changing message", SWP_NOSENDCHANGING)] {
+        // SAFETY: `window` is a window of the Folio process this test started and still runs.
+        unsafe {
+            SetWindowPos(
+                window,
+                std::ptr::null_mut(),
+                60,
+                40,
+                1300,
+                60_000,
+                SWP_NOZORDER | SWP_NOACTIVATE | extra,
+            )
+        };
+        std::thread::sleep(Duration::from_secs(2));
+        let status = folio.child.try_wait().unwrap();
+        assert!(
+            status.is_none(),
+            "Folio closed ({status:?}) after another program made its window 60,000 pixels tall{how}"
+        );
+        // The clamp is the GPU's largest picture (16,384 here, at most 32,768 on current GPUs), so
+        // the window is well below the 60,000 that was asked for, whatever the display scale.
+        let height = client_height(window);
+        assert!(
+            height <= 40_000,
+            "Folio's window is {height} pixels tall; the 60,000 asked for{how} was not limited"
+        );
+    }
 }
