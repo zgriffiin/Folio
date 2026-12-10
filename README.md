@@ -29,7 +29,7 @@ Most PDF tools are either a web browser tab that can only look, or a large suite
 | ⚡ **Fast first** | Speed is the top rule. Start, open, scroll, zoom and search must never get slower, and every change to Folio is checked against that. |
 | 🛡️ **Your file is safe** | A save never damages the original, every page change can be undone, and Folio asks before it closes unsaved work. |
 | 🎯 **Direct** | Buttons and shortcuts do the work straight away. No chat assistant, no wizard, no subscriptions. |
-| 🔒 **Private** | Folio has no network code. It never connects to the internet, has no account, and sends no telemetry. |
+| 🔒 **Private** | Folio connects to the internet only to check for updates, and only when you turn that on in Settings. It has no account and sends no telemetry. |
 | ⌨️ **Keyboard-friendly** | Every common action has a shortcut, and every button has a clear label for screen readers. |
 
 ## Performance
@@ -115,9 +115,13 @@ How Folio stays fast:
 2. Run it and choose to install for all users (needs admin rights) or for your Windows account only (no admin rights).
 3. On the last page, choose to open Windows Settings and click **Set default** to make Folio your PDF viewer. Windows does not let an app make itself the default.
 
-The installer is not code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Click **More info**, then **Run anyway**. To update Folio, run a newer setup. To remove it, use Settings > Apps > Installed apps.
+The installer is not code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Click **More info**, then **Run anyway**. To remove Folio, use Settings > Apps > Installed apps.
 
 Prefer no installer? Download the `.zip` from the same release, extract it, and run `folio.exe`. Keep `pdfium.dll` in the same folder.
+
+### Updates
+
+To update Folio, run a newer setup. Or let Folio tell you about new versions: in Folio's Settings, turn on **Check for updates when Folio starts**. It is off until you turn it on. When it is on, Folio asks GitHub for the latest release each time it starts, in the background, and shows a notice when a newer version exists. **Update now** downloads the new setup, checks it against the release's `SHA256SUMS.txt`, asks about unsaved changes, then closes Folio and installs the update the same way (for all users or for your account), and starts Folio again. A copy from the `.zip` gets a link to the release page instead. If the check fails, Folio says nothing.
 
 ## Build from source
 

@@ -31,6 +31,7 @@ impl App {
             (Err(error), _) => {
                 self.close_after_save.remove(&tab_id);
                 self.quit_after_saves = None;
+                self.cancel_update();
                 self.tell(error, true);
             }
         }
@@ -194,6 +195,7 @@ impl App {
     /// The user chose to keep the window open while it waited for saves.
     pub(crate) fn cancel_quit(&mut self) {
         self.quit_after_saves = None;
+        self.cancel_update();
         self.tell("Closing was cancelled.", false);
     }
 
@@ -208,6 +210,9 @@ impl App {
         self.quit_after_saves = None;
         if !discard && self.tabs.iter().any(|t| t.doc.is_modified()) {
             self.closing = Some(Closing::App);
+            return;
+        }
+        if !self.start_setup() {
             return;
         }
         self.quit_ready = true;

@@ -1,10 +1,29 @@
-//! Tabs: what a tab holds; adding and switching tabs, applying edits to the active tab, and zoom.
+//! Tabs: what a tab holds, adding and switching tabs, applying edits to the active tab, and zoom.
 
-use super::{App, Search, Zoom, plural};
+use super::{App, Search, plural};
 use crate::doc::{Document, Edit, PageRef};
 use crate::text::{TextSelection, Waiting};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Zoom {
+    FitWidth,
+    /// The largest scale that shows every page whole.
+    FitPage,
+    /// 1.0 shows a page at its printed size.
+    Scale(f32),
+}
+
+impl Zoom {
+    /// The scale on screen; `fitted` is what the fit modes produced last frame.
+    pub fn scale(self, fitted: f32) -> f32 {
+        match self {
+            Self::Scale(s) => s,
+            Self::FitWidth | Self::FitPage => fitted,
+        }
+    }
+}
 
 pub struct Tab {
     pub id: u64,
@@ -45,6 +64,12 @@ impl Tab {
     pub fn selected(&self) -> Vec<usize> {
         self.selection.iter().copied().collect()
     }
+}
+
+/// Pages being dragged from a tab's thumbnail list.
+pub struct PageDrag {
+    pub tab: u64,
+    pub pages: Vec<usize>,
 }
 
 impl App {

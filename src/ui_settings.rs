@@ -1,4 +1,4 @@
-//! The Settings window: where the tabs go.
+//! The Settings window: where the tabs go, and the update check.
 
 use crate::app::{Action, App};
 use crate::settings::TabsAt;
@@ -19,6 +19,8 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context, p: &Palette) {
         .show(ctx, |ui| {
             ui.set_width(380.0);
             tab_position(ui, p, app.settings.tabs_at, &mut actions);
+            ui.add_space(12.0);
+            updates(ui, p, app.settings.update_check, &mut actions);
             ui.add_space(8.0);
             // Top-aligned, so the row takes only the button's height, not the window's.
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
@@ -37,4 +39,20 @@ fn tab_position(ui: &mut Ui, p: &Palette, current: TabsAt, actions: &mut Vec<Act
             actions.push(Action::SetTabsAt(value));
         }
     }
+}
+
+fn updates(ui: &mut Ui, p: &Palette, on: bool, actions: &mut Vec<Action>) {
+    ui.label(RichText::new("Updates").font(theme::bold(15.0)).color(p.text));
+    let mut checked = on;
+    if ui
+        .checkbox(&mut checked, "Check for updates when Folio starts")
+        .changed()
+    {
+        actions.push(Action::SetUpdateCheck(checked));
+    }
+    ui.label(
+        RichText::new("Folio connects to the internet only for this check, and to download an update you ask for.")
+            .size(12.0)
+            .color(p.text_weak),
+    );
 }

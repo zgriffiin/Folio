@@ -9,8 +9,12 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use folio::app::App;
 use folio::engine::{Library, PageSize};
+use folio::update::{Found, Setup, Updater};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A folder deleted when the test's thread ends, so tests leave nothing in the temporary
@@ -113,6 +117,83 @@ pub fn choose_tabs(harness: &mut Harness<'_, App>, choice: &str) {
 
 pub fn start(files: Vec<PathBuf>) -> Harness<'static, App> {
     start_with(files, None)
+}
+
+/// Stands in for GitHub in the update check: it never connects, finds `found`, and records
+/// what Folio asked of it.
+#[derive(Default)]
+pub struct FakeUpdater {
+    pub found: Option<Found>,
+    /// Checks are held here until the test sends on this channel, when it is set.
+    pub hold: Mutex<Option<Receiver<()>>>,
+    /// What `download` returns.
+    pub download: Mutex<Option<Result<PathBuf, String>>>,
+    pub checks: AtomicUsize,
+    pub opened: Mutex<Vec<String>>,
+    /// The setups started, and whether for all users.
+    pub installed: Mutex<Vec<(PathBuf, bool)>>,
+    pub discarded: Mutex<Vec<PathBuf>>,
+}
+
+impl Updater for FakeUpdater {
+    fn check(&self) -> Option<Found> {
+        self.checks.fetch_add(1, Ordering::SeqCst);
+        if let Some(hold) = self.hold.lock().unwrap().take() {
+            let _ = hold.recv();
+        }
+        self.found.clone()
+    }
+
+    fn download(&self, _: &Setup) -> Result<PathBuf, String> {
+        self.download
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| Err("no network in tests".into()))
+    }
+
+    fn install(&self, setup: &Setup, path: &Path) -> Result<(), String> {
+        self.installed
+            .lock()
+            .unwrap()
+            .push((path.to_path_buf(), setup.all_users));
+        Ok(())
+    }
+
+    fn discard(&self, path: &Path) {
+        self.discarded.lock().unwrap().push(path.to_path_buf());
+    }
+
+    fn open_page(&self, url: &str) {
+        self.opened.lock().unwrap().push(url.to_owned());
+    }
+}
+
+/// A release newer than any build, with a setup unless `zip`.
+pub fn newer_release(zip: bool) -> Found {
+    let download = "https://github.com/zgriffiin/Folio/releases/download/v99.0.0/";
+    Found {
+        version: "99.0.0".into(),
+        page: "https://github.com/zgriffiin/Folio/releases/tag/v99.0.0".into(),
+        setup: (!zip).then(|| Setup {
+            name: "Folio-setup-99.0.0.exe".into(),
+            url: format!("{download}Folio-setup-99.0.0.exe"),
+            sums_url: format!("{download}SHA256SUMS.txt"),
+            all_users: true,
+        }),
+    }
+}
+
+/// Starts the app with `updater` for the update check.
+pub fn start_with_updater(
+    files: Vec<PathBuf>,
+    settings: Option<PathBuf>,
+    updater: Arc<FakeUpdater>,
+) -> Harness<'static, App> {
+    Harness::builder()
+        .with_size([WIDTH, 800.0])
+        .with_step_dt(1.0 / 30.0)
+        .build_eframe(move |cc| App::with_updater(cc, files, settings, updater).unwrap())
 }
 
 /// Steps the app until `done` is true; the PDF worker runs on its own thread.

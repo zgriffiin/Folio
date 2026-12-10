@@ -22,11 +22,15 @@ pub const MAX_RECENT: usize = 10;
 pub enum Change {
     AddRecent(PathBuf),
     SetTabs(TabsAt),
+    SetUpdateCheck(bool),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     pub tabs_at: TabsAt,
+    /// Check for a newer Folio when it starts. Off unless the user turns it on: without it,
+    /// Folio makes no network connection.
+    pub update_check: bool,
     /// Recently opened files, newest first. Written one `recent=` line each; a path may hold `=`.
     pub recent: Vec<PathBuf>,
 }
@@ -46,6 +50,8 @@ impl Settings {
                     "right" => settings.tabs_at = TabsAt::Right,
                     _ => {}
                 },
+                // Anything but `on` keeps the check off.
+                "update_check" => settings.update_check = value.trim() == "on",
                 "recent" if !value.is_empty() => settings.keep_recent(PathBuf::from(value)),
                 _ => {}
             }
@@ -71,6 +77,7 @@ impl Settings {
         match change {
             Change::AddRecent(path) => self.add_recent(path),
             Change::SetTabs(tabs_at) => self.tabs_at = *tabs_at,
+            Change::SetUpdateCheck(on) => self.update_check = *on,
         }
     }
 
@@ -79,7 +86,8 @@ impl Settings {
             TabsAt::Top => "top",
             TabsAt::Right => "right",
         };
-        let mut text = format!("tabs={tabs}\n");
+        let update_check = if self.update_check { "on" } else { "off" };
+        let mut text = format!("tabs={tabs}\nupdate_check={update_check}\n");
         for path in &self.recent {
             text += &format!("recent={}\n", path.display());
         }
@@ -139,6 +147,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn parses_the_update_check() {
+        let cases = [
+            ("", false),
+            ("update_check=on", true),
+            (" update_check = on \r\n", true),
+            ("update_check=off", false),
+            ("update_check=yes", false),
+            ("update_check=on\nupdate_check=off", false),
+            ("tabs=right\nupdate_check=on\nrecent=C:\\a.pdf", true),
+        ];
+        for (text, on) in cases {
+            assert_eq!(Settings::parse(text).update_check, on, "{text:?}");
+        }
+    }
+
     fn paths(list: &[&str]) -> Vec<PathBuf> {
         list.iter().map(PathBuf::from).collect()
     }
@@ -183,6 +207,7 @@ mod tests {
         let path = dir.path().join("settings.txt");
         let settings = Settings {
             tabs_at: TabsAt::Right,
+            update_check: true,
             recent: paths(&[r"C:\a=b.pdf", r"C:\c.pdf"]),
         };
         settings.save(&path).unwrap();
@@ -198,8 +223,10 @@ mod tests {
         update_file(&path, &Change::SetTabs(TabsAt::Right)).unwrap();
         update_file(&path, &Change::AddRecent(PathBuf::from(r"C:\a.pdf"))).unwrap();
         update_file(&path, &Change::AddRecent(PathBuf::from(r"C:\b.pdf"))).unwrap();
+        update_file(&path, &Change::SetUpdateCheck(true)).unwrap();
         let settings = Settings::load(&path);
         assert_eq!(settings.tabs_at, TabsAt::Right);
+        assert!(settings.update_check);
         assert_eq!(settings.recent, paths(&[r"C:\b.pdf", r"C:\a.pdf"]));
 
         // A file that cannot be read is left as it is, not replaced by the one change.

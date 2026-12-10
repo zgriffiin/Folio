@@ -70,3 +70,19 @@ Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueNa
 Filename: "ms-settings:defaultapps?registeredAppMachine=Folio"; Description: "Make Folio the default app for PDFs (opens Windows Settings)"; Flags: postinstall shellexec skipifsilent runasoriginaluser; Check: IsAdminInstallMode
 Filename: "ms-settings:defaultapps?registeredAppUser=Folio"; Description: "Make Folio the default app for PDFs (opens Windows Settings)"; Flags: postinstall shellexec skipifsilent runasoriginaluser; Check: not IsAdminInstallMode
 Filename: "{app}\folio.exe"; Description: "Start Folio"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser
+; "Update now" in Folio closes Folio and runs the setup with /SILENT /RESTARTFOLIO (src/update.rs),
+; so Folio starts again when the update is done.
+Filename: "{app}\folio.exe"; Flags: nowait runasoriginaluser; Check: RestartFolio
+
+[Code]
+function RestartFolio: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if not WizardSilent then
+    Exit;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/RESTARTFOLIO') = 0 then
+      Result := True;
+end;

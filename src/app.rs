@@ -13,46 +13,24 @@ mod settings_writer;
 mod tabs;
 mod text;
 mod text_cache;
+mod updates;
 
 use crate::doc::{Document, Edit, PageRef, SourceId};
 use crate::engine::PageSize;
 use crate::settings::{self, Settings, TabsAt};
 use crate::textures::Textures;
 use crate::theme;
-use crate::worker::Worker;
+use crate::update::{GitHub, Offline, Updater};
+use crate::worker::{Command, Worker};
 use eframe::egui;
 pub use goto::GoTo;
 pub use print::Printing;
 pub use search::{PAGES_PER_FRAME, Search};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
-pub use tabs::{Pin, Tab};
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Zoom {
-    FitWidth,
-    /// The largest scale that shows every page whole.
-    FitPage,
-    /// 1.0 shows a page at its printed size.
-    Scale(f32),
-}
-
-impl Zoom {
-    /// The scale on screen; `fitted` is what the fit modes produced last frame.
-    pub fn scale(self, fitted: f32) -> f32 {
-        match self {
-            Self::Scale(s) => s,
-            Self::FitWidth | Self::FitPage => fitted,
-        }
-    }
-}
-
-/// Pages being dragged from a tab's thumbnail list.
-pub struct PageDrag {
-    pub tab: u64,
-    pub pages: Vec<usize>,
-}
+pub use tabs::{PageDrag, Pin, Tab, Zoom};
 
 pub enum Action {
     OpenDialog,
@@ -92,6 +70,12 @@ pub enum Action {
     /// Open the print dialog for the active tab.
     Print,
     CancelPrint,
+    SetUpdateCheck(bool),
+    /// Download the update, then close Folio and run the setup.
+    UpdateNow,
+    DismissUpdate,
+    /// Open the page of the newer release in the browser.
+    OpenReleasePage,
 }
 
 pub enum Closing {
@@ -157,6 +141,8 @@ pub struct App {
     owner_window: isize,
     /// The print job that runs now, if any.
     pub(crate) printing: Option<Printing>,
+    /// The update check, its notice, and a downloaded update.
+    pub(crate) updates: updates::Updates,
 }
 
 const LETTER: PageSize = PageSize {
@@ -166,15 +152,26 @@ const LETTER: PageSize = PageSize {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> Result<Self, String> {
-        Self::with_settings(cc, files, settings::default_path())
+        Self::with_updater(cc, files, settings::default_path(), Arc::new(GitHub))
     }
 
     /// Like `new`, with settings read from and saved to `settings_path` instead of the user's
-    /// own file. With `None`, settings are kept for this run only.
+    /// own file. With `None`, settings are kept for this run only. It never connects to the
+    /// internet, whatever the settings say.
     pub fn with_settings(
         cc: &eframe::CreationContext<'_>,
         files: Vec<PathBuf>,
         settings_path: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        Self::with_updater(cc, files, settings_path, Arc::new(Offline))
+    }
+
+    /// Like `with_settings`, with `updater` for the update check.
+    pub fn with_updater(
+        cc: &eframe::CreationContext<'_>,
+        files: Vec<PathBuf>,
+        settings_path: Option<PathBuf>,
+        updater: Arc<dyn Updater>,
     ) -> Result<Self, String> {
         theme::setup(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
@@ -212,7 +209,12 @@ impl App {
             print_dialog: Box::new(crate::print::WindowsDialog),
             owner_window: print::owner_window(cc),
             printing: None,
+            updates: updates::Updates::new(updater),
         };
+        // The only network use, and only when the user turned it on.
+        if app.settings.update_check {
+            app.start_update_check();
+        }
         app.open(files);
         Ok(app)
     }
@@ -292,6 +294,10 @@ impl App {
             Action::SearchGo(forward) => self.search_go(forward),
             Action::Print => self.print(),
             Action::CancelPrint => self.cancel_print(),
+            Action::SetUpdateCheck(on) => self.set_update_check(on),
+            Action::UpdateNow => self.update_now(),
+            Action::DismissUpdate => self.updates.notice = None,
+            Action::OpenReleasePage => self.open_release_page(),
             Action::ClearTextSelection => {
                 if let Some(tab) = self.tab_mut() {
                     tab.text_selection = None;

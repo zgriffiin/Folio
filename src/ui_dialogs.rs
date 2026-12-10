@@ -114,7 +114,8 @@ pub fn close_dialog(app: &mut App, ctx: &egui::Context, p: &Palette) {
 fn decide(app: &mut App, ctx: &egui::Context, choice: Choice) {
     let Some(closing) = app.closing.take() else { return };
     match (closing, choice) {
-        (_, Choice::Cancel) => {}
+        (Closing::Tab(_), Choice::Cancel) => {}
+        (Closing::App, Choice::Cancel) => app.cancel_update(),
         (Closing::Tab(id), Choice::Save) => app.save_and_close_tab(id),
         (Closing::Tab(id), Choice::Discard) => app.close_tab_now(id),
         (Closing::App, Choice::Save) => app.save_all_and_quit(ctx),

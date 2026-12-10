@@ -388,3 +388,24 @@ fn files_sent_to_a_closing_window_are_left_for_the_sender() {
         "the file given back opened"
     );
 }
+
+/// Folio makes no network connection unless the user turned on the update check, and the
+/// default is off: start-up asks for no check, and no notice appears.
+#[test]
+fn with_default_settings_start_up_asks_for_no_update_check() {
+    let updater = std::sync::Arc::new(FakeUpdater {
+        found: Some(newer_release(false)),
+        ..FakeUpdater::default()
+    });
+    let files = make_pdfs("no-update-check", &[("n.pdf", &[100.0])]);
+    // No settings file there yet: the defaults.
+    let settings = files[0].with_file_name("settings.txt");
+    let mut harness = start_with_updater(files, Some(settings), updater.clone());
+    wait_for(&mut harness, "n.pdf");
+    for _ in 0..30 {
+        harness.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(updater.checks.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(harness.query_by_label_contains("is available").is_none());
+}
