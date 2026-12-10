@@ -5,6 +5,7 @@ pub mod doc;
 pub mod engine;
 mod fsutil;
 pub mod instance;
+pub mod print;
 pub mod settings;
 pub mod text;
 mod textures;

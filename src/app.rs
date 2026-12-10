@@ -5,6 +5,7 @@ mod files;
 mod goto;
 mod opening;
 mod prefs;
+mod print;
 mod recent;
 mod replies;
 mod search;
@@ -16,16 +17,17 @@ mod text_cache;
 use crate::doc::{Document, Edit, PageRef, SourceId};
 use crate::engine::PageSize;
 use crate::settings::{self, Settings, TabsAt};
-use crate::text::{TextSelection, Waiting};
 use crate::textures::Textures;
 use crate::theme;
 use crate::worker::Worker;
 use eframe::egui;
 pub use goto::GoTo;
+pub use print::Printing;
 pub use search::{PAGES_PER_FRAME, Search};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+pub use tabs::{Pin, Tab};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Zoom {
@@ -43,47 +45,6 @@ impl Zoom {
             Self::Scale(s) => s,
             Self::FitWidth | Self::FitPage => fitted,
         }
-    }
-}
-
-pub struct Tab {
-    pub id: u64,
-    pub path: Option<PathBuf>,
-    /// The file's canonical path, found by the worker, to tell whether a tab shows a file.
-    pub canonical: Option<PathBuf>,
-    pub name: String,
-    pub doc: Document,
-    pub selection: BTreeSet<usize>,
-    pub anchor: Option<usize>,
-    pub zoom: Zoom,
-    /// The scale that fit-width produced last frame, so zooming starts from what is on screen.
-    pub shown_scale: f32,
-    pub scroll_to: Option<usize>,
-    pub current: usize,
-    /// A page the view was sent to, so that page stays the current one while the view stays
-    /// there, even when the view cannot scroll to put it on top.
-    pub pinned: Option<Pin>,
-    /// Selected text in the page view. Page edits clear it.
-    pub text_selection: Option<TextSelection>,
-    /// The parts of the selection that wait for the text of a page to be read.
-    pub waiting: Waiting,
-    /// The open search box and what it found.
-    pub search: Option<Search>,
-}
-
-/// Where the view was when it was sent to a page. A zoom or a resize changes the scale or the
-/// height of the content, and the pin no longer holds then.
-#[derive(Clone, Copy)]
-pub struct Pin {
-    pub page: usize,
-    pub offset: f32,
-    pub scale: f32,
-    pub content_height: f32,
-}
-
-impl Tab {
-    pub fn selected(&self) -> Vec<usize> {
-        self.selection.iter().copied().collect()
     }
 }
 
@@ -128,6 +89,9 @@ pub enum Action {
     CloseSearch,
     /// Go to the next (`true`) or the previous match.
     SearchGo(bool),
+    /// Open the print dialog for the active tab.
+    Print,
+    CancelPrint,
 }
 
 pub enum Closing {
@@ -187,6 +151,10 @@ pub struct App {
     pub(crate) last_press: Option<(f64, egui::Pos2, u8)>,
     /// True while the pointer drags out a text selection.
     pub(crate) selecting_text: bool,
+    /// Shows the print dialog; tests replace it with a fake.
+    print_dialog: Box<dyn crate::print::Dialog>,
+    /// The print job that runs now, if any.
+    pub(crate) printing: Option<Printing>,
 }
 
 const LETTER: PageSize = PageSize {
@@ -239,6 +207,8 @@ impl App {
             pending_copy: None,
             last_press: None,
             selecting_text: false,
+            print_dialog: Box::new(crate::print::WindowsDialog),
+            printing: None,
         };
         app.open(files);
         Ok(app)
@@ -317,6 +287,8 @@ impl App {
             Action::OpenSearch => self.open_search(),
             Action::CloseSearch => self.close_search(),
             Action::SearchGo(forward) => self.search_go(forward),
+            Action::Print => self.print(),
+            Action::CancelPrint => self.cancel_print(),
             Action::ClearTextSelection => {
                 if let Some(tab) = self.tab_mut() {
                     tab.text_selection = None;

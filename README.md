@@ -45,7 +45,7 @@ Measured with the release build on an ordinary work laptop with integrated Intel
 
 How Folio stays fast:
 
-- **The window never waits for PDFium.** All PDF work (opening, rendering, reading text, saving) runs on one worker thread. The UI thread only draws, so scrolling stays smooth while pages are still rendering.
+- **The window never waits for PDFium.** All PDF work (opening, rendering, reading text, saving, printing) runs on one worker thread. The UI thread only draws, so scrolling stays smooth while pages are still rendering.
 - **Only the pages you can see are rendered.** Each frame, the viewer replaces the list of pages it wants. Pages you scrolled past are dropped from the queue before they cost anything.
 - **Visible pages come first.** Renders run in priority order: the pages in view, then the thumbnails, then the pages just above and below the view, so scrolling shows them at once.
 - **No blank flashes when you zoom.** While a sharper render is on its way, the nearest size Folio already has stands in for it.
@@ -82,12 +82,19 @@ How Folio stays fast:
 
 - Ctrl+S saves and Ctrl+Shift+S saves as. Folio writes a new temporary file first and then swaps it into place, so a failed save never damages the original. The file keeps its permissions and its "downloaded from the internet" mark.
 
+### Print
+
+- **Printing** (Ctrl+P) opens the Windows print dialog: all pages, the pages selected in the thumbnails, or a range such as `1-3, 7`, with your printer, copies and printer settings.
+- Folio prints what the tab shows now, edits not saved yet included. Each page is fitted to the paper and centered, on portrait or landscape paper to match its shape.
+- PDFium draws the pages straight onto the printer, so text and lines stay sharp. The window stays usable while it prints, and the status bar shows the progress and a Cancel button.
+
 ## Keyboard shortcuts
 
 | Action | Shortcut |
 |---|---|
 | Open a PDF | Ctrl+O |
 | Save / Save as | Ctrl+S / Ctrl+Shift+S |
+| Print | Ctrl+P |
 | Close the tab | Ctrl+W |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Search | Ctrl+F (Enter for next, Shift+Enter for previous) |

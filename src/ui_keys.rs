@@ -57,7 +57,7 @@ fn with_shift(selected: &[usize]) -> [Binding; 5] {
     ]
 }
 
-fn without_shift(app: &App, ctx: &egui::Context, selected: Vec<usize>) -> [Binding; 19] {
+fn without_shift(app: &App, ctx: &egui::Context, selected: Vec<usize>) -> [Binding; 20] {
     // Escape closes the search box first, and then clears the selected text.
     let escape = if app.tab().is_some_and(|t| t.search.is_some()) {
         Action::CloseSearch
@@ -71,6 +71,7 @@ fn without_shift(app: &App, ctx: &egui::Context, selected: Vec<usize>) -> [Bindi
     [
         (ctrl(Key::O), Some(Action::OpenDialog)),
         (ctrl(Key::S), Some(Action::Save)),
+        (ctrl(Key::P), app.can_print().then_some(Action::Print)),
         (ctrl(Key::W), app.tab().map(|t| Action::CloseTab(t.id))),
         (ctrl(Key::Z), Some(Action::Undo)),
         (ctrl(Key::Y), Some(Action::Redo)),

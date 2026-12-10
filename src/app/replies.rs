@@ -23,6 +23,8 @@ impl App {
                 } => self.saved(ctx, tab, (path, canonical), result),
                 Reply::Text { source, index, result } => self.text_read(ctx, source, index, result),
                 Reply::Blank { tab, place, result } => self.blank_ready(tab, place, result),
+                Reply::Printing { page, of } => self.print_progress(page, of),
+                Reply::Printed(end) => self.printed(end),
             }
         }
         self.search_step(ctx);

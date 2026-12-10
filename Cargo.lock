@@ -1036,6 +1036,7 @@ dependencies = [
  "proptest",
  "raw-window-handle",
  "rfd",
+ "windows",
  "windows-sys 0.61.2",
  "winresource",
 ]
@@ -2017,6 +2018,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "windows",
 ]
 
 [[package]]

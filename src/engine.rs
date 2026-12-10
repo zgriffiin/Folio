@@ -169,14 +169,23 @@ impl Library {
             .ok_or_else(|| "The source PDF is no longer loaded.".to_string())
     }
 
-    /// Renders a page at the given pixel width, with its extra rotation applied.
-    pub fn render(&self, page: PageRef, width: u32) -> Result<Bitmap, String> {
+    /// Loads a page of a source PDF.
+    pub(crate) fn pdf_page(&self, page: PageRef) -> Result<PdfPage<'_>, String> {
         let page_index = PdfPageIndex::try_from(page.index).map_err(|_| "Page index is too large.")?;
-        let pdf_page = self
-            .source(page.source)?
+        self.source(page.source)?
             .pages()
             .get(page_index)
-            .map_err(|e| describe(&e))?;
+            .map_err(|e| describe(&e))
+    }
+
+    /// PDFium's own functions, for printing (`print/win.rs`).
+    pub(crate) fn bindings(&self) -> &'static dyn PdfiumLibraryBindings {
+        self.pdfium.bindings()
+    }
+
+    /// Renders a page at the given pixel width, with its extra rotation applied.
+    pub fn render(&self, page: PageRef, width: u32) -> Result<Bitmap, String> {
+        let pdf_page = self.pdf_page(page)?;
         let size = PageSize {
             width: pdf_page.width().value,
             height: pdf_page.height().value,

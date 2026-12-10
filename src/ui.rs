@@ -90,9 +90,11 @@ fn status_bar(app: &mut App, ui: &mut Ui, p: &Palette) {
                 if app.is_busy() {
                     ui.add(egui::Spinner::new().size(12.0));
                 }
-                let (text, color) = match (&app.status, app.tab()) {
-                    (Some(s), _) => (s.text.as_str(), if s.error { p.danger } else { p.text }),
-                    (None, Some(tab)) if tab.selection.is_empty() => (HINT, p.text_weak),
+                let printing = print_status(app, ui);
+                let (text, color) = match (&printing, &app.status, app.tab()) {
+                    (Some(progress), _, _) => (progress.as_str(), p.text),
+                    (None, Some(s), _) => (s.text.as_str(), if s.error { p.danger } else { p.text }),
+                    (None, None, Some(tab)) if tab.selection.is_empty() => (HINT, p.text_weak),
                     _ => ("", p.text),
                 };
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -103,6 +105,22 @@ fn status_bar(app: &mut App, ui: &mut Ui, p: &Palette) {
     if app.status.is_some() {
         ui.ctx().request_repaint_after(Duration::from_secs(1));
     }
+}
+
+/// While a print job runs: adds its Cancel button and returns its progress text.
+fn print_status(app: &mut App, ui: &mut Ui) -> Option<String> {
+    let printing = app.printing.as_ref()?;
+    if printing.cancelling {
+        return Some("Cancelling printing…".into());
+    }
+    let text = format!("Printing page {} of {}", printing.page, printing.of);
+    let cancel = ui.add(egui::Button::new(RichText::new("Cancel").size(12.0)).small());
+    // The visible word is short; the accessible name says what it cancels.
+    cancel.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Cancel printing"));
+    if cancel.clicked() {
+        app.actions.push(Action::CancelPrint);
+    }
+    Some(text)
 }
 
 /// "Page N of M" and the number of selected pages, for the active tab.
