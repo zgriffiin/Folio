@@ -108,6 +108,16 @@ fn the_current_match_stays_on_its_copy_of_a_page_that_is_in_the_document_twice()
 }
 
 #[test]
+fn a_full_search_shows_at_most_the_limit() {
+    // A page with matches that is in the document twice counts twice: 10,300 in all.
+    let pages = [PageRef::new(0, 0), PageRef::new(0, 1), PageRef::new(0, 0)];
+    let mut search = searched(&pages, &[2_650, 5_000]);
+    assert_eq!(search.summary().as_deref(), Some("10,300 matches"));
+    search.full = true;
+    assert_eq!(search.summary().as_deref(), Some("10,000+ matches"));
+}
+
+#[test]
 fn enter_while_typing_pauses_searches_at_once_and_still_goes_on() {
     let pages = pages(3);
     let mut search = searched(&pages, &[1, 1, 1]);

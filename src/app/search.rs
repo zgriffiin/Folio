@@ -67,6 +67,8 @@ pub struct Search {
     kept: usize,
     /// The search kept as many matches as it may, and stopped reading pages.
     full: bool,
+    /// The page whose matches were cut short when the search became full.
+    cut: Option<Key>,
 }
 
 impl Search {
@@ -121,7 +123,7 @@ impl Search {
         }
         self.query = query;
         self.results.clear();
-        (self.kept, self.full) = (0, false);
+        (self.kept, self.full, self.cut) = (0, false, None);
         self.reading.clear();
         self.current = None;
         self.announce = true;
@@ -153,6 +155,7 @@ impl Search {
             // go with it, and then its text never comes.
             let present: HashSet<Key> = pages.iter().map(|&p| key(p)).collect();
             self.reading.retain(|&p| present.contains(&key(p)));
+            self.recount(&present);
             self.queue(pages, view);
             self.dirty = true;
         }
@@ -290,6 +293,7 @@ impl Search {
             self.matched += 1;
             self.dirty = true;
             if self.full {
+                self.cut = Some(key(page));
                 return false;
             }
             if started.elapsed() > FRAME_BUDGET {

@@ -229,6 +229,22 @@ mod tests {
     }
 
     #[test]
+    fn removes_a_running_header_when_a_page_is_in_the_selection_twice() {
+        // Layout X, A, A, Y: A's one text serves both copies and is never compared with
+        // itself, but X and Y still show that the header repeats.
+        let header = (72.0, 40.0, 9.0, "Journal of Examples");
+        let [x, a, y] = ["one", "two", "three"].map(|body| page(&[header, (72.0, 100.0, 10.0, body)]));
+        let slices: Vec<PageSlice> = [&x, &a, &a, &y]
+            .into_iter()
+            .map(|text| PageSlice {
+                text,
+                range: 0..text.chars.len(),
+            })
+            .collect();
+        assert_eq!(copy_text(&slices, true), "one two two three");
+    }
+
+    #[test]
     fn knows_page_numbers() {
         let cases = [
             ("12", true),

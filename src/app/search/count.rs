@@ -2,6 +2,9 @@
 //! keeps.
 
 use super::Search;
+use crate::app::text_cache::Key;
+use std::collections::HashSet;
+use std::fmt::Write;
 use std::ops::Range;
 
 /// The most matches a search keeps, over all source pages, so a document with millions of
@@ -12,23 +15,33 @@ pub const MAX_MATCHES: usize = 10_000;
 impl Search {
     /// The count beside the search field: "3 of 41 matches", "41 matches so far…",
     /// "1 of 10,000+ matches" when the search kept its limit, or "No matches".
+    /// It builds only the string it returns, as the box asks for it every frame.
     pub fn summary(&self) -> Option<String> {
         if self.query.is_empty() {
             return None;
         }
-        let n = self.total;
-        let all = match (self.full, n) {
-            (true, _) => format!("{}+ matches", grouped(n)),
-            (false, 1) => "1 match".into(),
-            (false, _) => format!("{} matches", grouped(n)),
-        };
-        Some(match (n, self.reading_pages(), self.place) {
-            (0, true, _) => "Searching…".into(),
-            (0, false, _) if !self.full => "No matches".into(),
-            (_, true, _) => format!("{all} so far…"),
-            (_, false, Some((_, ordinal))) => format!("{} of {all}", grouped(ordinal + 1)),
-            (_, false, None) => all,
-        })
+        let (n, reading) = (self.total, self.reading_pages());
+        match (n, reading, self.full) {
+            (0, true, _) => return Some("Searching…".into()),
+            (0, false, false) => return Some("No matches".into()),
+            _ => {}
+        }
+        let mut text = String::with_capacity(40);
+        if let (false, Some((_, ordinal))) = (reading, self.place) {
+            push_grouped(&mut text, ordinal + 1);
+            text.push_str(" of ");
+        }
+        // Copies of a page with matches can add up to more than the limit kept.
+        push_grouped(&mut text, if self.full { n.min(MAX_MATCHES) } else { n });
+        text.push_str(match (self.full, n) {
+            (true, _) => "+ matches",
+            (false, 1) => " match",
+            (false, _) => " matches",
+        });
+        if reading {
+            text.push_str(" so far…");
+        }
+        Some(text)
     }
 
     /// True when there is a match to go to.
@@ -39,6 +52,21 @@ impl Search {
     /// True when the phrase has no match and every page has been read.
     pub fn found_nothing(&self) -> bool {
         !self.query.is_empty() && self.total == 0 && !self.reading_pages() && !self.full
+    }
+
+    /// Counts the matches kept on the pages that are in the document. A search that was full
+    /// goes on when that leaves room: the page that was cut short is read again, and the
+    /// pages not read yet are queued by the caller.
+    pub(super) fn recount(&mut self, present: &HashSet<Key>) {
+        let count = |s: &Self| present.iter().filter_map(|k| s.results.get(k)).map(Vec::len).sum();
+        self.kept = count(self);
+        if self.full && self.kept < MAX_MATCHES {
+            self.full = false;
+            if let Some(cut) = self.cut.take() {
+                self.results.remove(&cut);
+                self.kept = count(self);
+            }
+        }
     }
 
     /// The matches of a page to keep: all of them, unless that would keep more than
@@ -57,17 +85,17 @@ impl Search {
     }
 }
 
-/// `n` with a comma between each group of three digits, as in "10,000".
-fn grouped(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, d) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(d);
+/// Adds `n` to `out` with a comma between each group of three digits, as in "10,000".
+fn push_grouped(out: &mut String, n: usize) {
+    let mut unit = 1;
+    while n / unit >= 1000 {
+        unit *= 1000;
     }
-    out
+    let _ = write!(out, "{}", n / unit);
+    while unit > 1 {
+        unit /= 1000;
+        let _ = write!(out, ",{:03}", n / unit % 1000);
+    }
 }
 
 #[cfg(test)]
@@ -83,7 +111,9 @@ mod tests {
             (1_234_567, "1,234,567"),
         ];
         for (n, expected) in cases {
-            assert_eq!(super::grouped(n), expected);
+            let mut text = String::new();
+            super::push_grouped(&mut text, n);
+            assert_eq!(text, expected);
         }
     }
 }

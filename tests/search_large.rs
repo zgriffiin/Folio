@@ -6,6 +6,7 @@ mod common;
 use common::*;
 use egui::Key;
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use folio::app::{App, PAGES_PER_FRAME};
 use folio::engine::PageSize;
 use std::time::{Duration, Instant};
@@ -130,6 +131,45 @@ fn a_search_keeps_at_most_ten_thousand_matches() {
     enter(&mut harness, true);
     enter(&mut harness, true);
     wait_for(&mut harness, "10,000 of 10,000+ matches");
+}
+
+/// After the search kept its limit, deleting pages that held matches makes room again: the
+/// pages that were never read are searched, and the count is exact once they are.
+#[test]
+fn a_search_at_its_limit_goes_on_when_pages_with_matches_are_deleted() {
+    const HEAVY: usize = 30;
+    const PAGES: usize = 100;
+    // A heavy page has 400 matches: the limit is reached on page 26. A light page has one.
+    let line = "x ".repeat(40);
+    let heavy: Vec<(f32, f32, f32, &str)> = (0..10)
+        .map(|n| (40.0, 20.0 + 16.0 * n as f32, 8.0, line.as_str()))
+        .collect();
+    let light = [(40.0, 20.0, 8.0, "x")];
+    let pages: Vec<&[(f32, f32, f32, &str)]> = (0..PAGES)
+        .map(|n| if n < HEAVY { &heavy[..] } else { &light[..] })
+        .collect();
+    let size = PageSize {
+        width: 612.0,
+        height: 200.0,
+    };
+    let mut harness = start(vec![make_text_pdf("search-cap-delete", size, &pages)]);
+    wait_for(&mut harness, "Viewer page 1");
+    search_for(&mut harness, "x");
+    wait_until(&mut harness, "the search to stop", |h| !h.state().is_busy());
+    assert_eq!(
+        harness.state().search_summary().as_deref(),
+        Some("1 of 10,000+ matches")
+    );
+
+    // Delete the first 50 pages: every match kept is gone, and 50 pages were never read.
+    harness.get_by_label("Page 1").click();
+    harness.run_steps(2);
+    harness.state_mut().tab_mut().unwrap().selection = (0..50).collect();
+    harness.key_press(Key::Delete);
+    wait_until(&mut harness, "the search to read the rest", |h| {
+        h.state().search_summary().as_deref() == Some("1 of 50 matches")
+    });
+    assert!(!harness.state().is_busy(), "the search is done");
 }
 
 /// Steps until the search has matched `target` pages in all, checking that no frame matches

@@ -349,17 +349,21 @@ fn form(rows: usize, turns: u8) -> (Vec<TextChar>, Vec2) {
     (chars, folio::text::turn::turned_size(size, turns))
 }
 
-/// The shortest of three times to read a page of `rows` rows of [`form`].
-fn read_time(rows: usize, turns: u8) -> Duration {
-    let (chars, size) = form(rows, turns);
-    let time = || {
-        let started = Instant::now();
-        let text = PageText::new(chars.clone(), size);
-        let elapsed = started.elapsed();
-        assert_eq!(text.lines.len(), 3 * rows, "each label is a line");
-        elapsed
-    };
-    (0..3).map(|_| time()).min().unwrap_or_default()
+/// The shortest of five times to read a page of `rows` rows of [`form`] upright, and of five
+/// to read it turned. The reads take turns, so a busy machine slows both alike.
+fn read_times(rows: usize) -> (Duration, Duration) {
+    let forms = [form(rows, 0), form(rows, 1)];
+    let mut shortest = [Duration::MAX; 2];
+    for _ in 0..5 {
+        for (best, (chars, size)) in shortest.iter_mut().zip(&forms) {
+            let started = Instant::now();
+            let text = PageText::new(chars.clone(), *size);
+            let elapsed = started.elapsed();
+            assert_eq!(text.lines.len(), 3 * rows, "each label is a line");
+            *best = (*best).min(elapsed);
+        }
+    }
+    (shortest[0], shortest[1])
 }
 
 /// Reading a turned page of many lines costs about as much as reading the same page upright:
@@ -367,7 +371,7 @@ fn read_time(rows: usize, turns: u8) -> Duration {
 /// them, more than 10 times the upright time at this size.
 #[test]
 fn reads_a_turned_page_of_many_lines_about_as_fast_as_an_upright_one() {
-    let (upright, turned) = (read_time(6_000, 0), read_time(6_000, 1));
+    let (upright, turned) = read_times(6_000);
     println!("upright {upright:?}, turned {turned:?}");
     assert!(turned < 5 * upright, "upright {upright:?}, turned {turned:?}");
 }
