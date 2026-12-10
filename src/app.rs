@@ -21,7 +21,7 @@ use crate::settings::{self, Settings, TabsAt};
 use crate::textures::Textures;
 use crate::theme;
 use crate::update::{GitHub, Offline, Updater};
-use crate::worker::{Command, Worker};
+use crate::worker::Worker;
 use eframe::egui;
 pub use goto::GoTo;
 pub use print::Printing;
