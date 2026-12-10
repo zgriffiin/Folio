@@ -1,6 +1,5 @@
 //! End-to-end tests for the update check. A fake stands in for GitHub, so no test connects to
-//! the internet or starts a setup. That start-up with the default settings asks for no check
-//! is in `app.rs`.
+//! the internet or starts a setup.
 
 mod common;
 
@@ -367,4 +366,19 @@ fn a_window_opened_during_the_save_question_stops_the_setup() {
     assert!(updater.installed.lock().unwrap().is_empty());
     assert_eq!(*updater.discarded.lock().unwrap(), vec![setup]);
     assert!(harness.query_by_label("Update now").is_some());
+}
+
+/// Folio makes no network connection unless the user turned on the update check, and the
+/// default is off: start-up asks for no check, and no notice appears.
+#[test]
+fn with_default_settings_start_up_asks_for_no_update_check() {
+    let updater = fake(Some(newer_release(false)));
+    let files = make_pdfs("no-update-check", &[("n.pdf", &[100.0])]);
+    // No settings file there yet: the defaults.
+    let settings = files[0].with_file_name("settings.txt");
+    let mut harness = start_with_updater(files, Some(settings), updater.clone());
+    wait_for(&mut harness, "n.pdf");
+    run_a_while(&mut harness);
+    assert_eq!(updater.checks.load(Ordering::SeqCst), 0);
+    assert!(harness.query_by_label_contains("is available").is_none());
 }
