@@ -121,7 +121,7 @@ Prefer no installer? Download the `.zip` from the same release, extract it, and 
 
 ### Updates
 
-To update Folio, run a newer setup. Or let Folio tell you about new versions: in Folio's Settings, turn on **Check for updates when Folio starts**. It is off until you turn it on. When it is on, Folio asks GitHub for the latest release each time it starts, in the background, and shows a notice when a newer version exists. **Update now** downloads the new setup, checks it against the release's `SHA256SUMS.txt`, asks about unsaved changes, then closes Folio and installs the update the same way (for all users or for your account), and starts Folio again. A copy from the `.zip` gets a link to the release page instead. If the check fails, Folio says nothing.
+To update Folio, run a newer setup. Or let Folio tell you about new versions: in Folio's Settings, turn on **Check for updates when Folio starts**. It is off until you turn it on. When it is on, Folio asks GitHub for the latest release each time it starts, in the background, and shows a notice when a newer version exists. **Update now** downloads the new setup, checks it against the release's `SHA256SUMS.txt`, asks about unsaved changes, then closes Folio and installs the update the same way (for all users or for your account), and starts Folio again. If other Folio windows are open, Folio asks you to close them first, because the setup would close them. You can cancel a download that is running. A copy from the `.zip` gets a link to the release page instead. If the check fails, Folio says nothing.
 
 ## Build from source
 

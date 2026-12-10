@@ -9,10 +9,10 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use folio::app::App;
 use folio::engine::{Library, PageSize};
-use folio::update::{Found, Setup, Updater};
+use folio::update::{Download, Found, Setup, Updater};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -128,7 +128,12 @@ pub struct FakeUpdater {
     pub hold: Mutex<Option<Receiver<()>>>,
     /// What `download` returns.
     pub download: Mutex<Option<Result<PathBuf, String>>>,
+    /// A download is held here until the test sends on this channel, when it is set.
+    pub hold_download: Mutex<Option<Receiver<()>>>,
+    /// Whether another Folio window is open.
+    pub other_windows: AtomicBool,
     pub checks: AtomicUsize,
+    pub downloads: AtomicUsize,
     pub opened: Mutex<Vec<String>>,
     /// The setups started, and whether for all users.
     pub installed: Mutex<Vec<(PathBuf, bool)>>,
@@ -144,19 +149,29 @@ impl Updater for FakeUpdater {
         self.found.clone()
     }
 
-    fn download(&self, _: &Setup) -> Result<PathBuf, String> {
-        self.download
+    fn other_windows(&self) -> bool {
+        self.other_windows.load(Ordering::SeqCst)
+    }
+
+    fn download(&self, _: &Setup) -> Result<Download, String> {
+        self.downloads.fetch_add(1, Ordering::SeqCst);
+        if let Some(hold) = self.hold_download.lock().unwrap().take() {
+            let _ = hold.recv();
+        }
+        let result = self
+            .download
             .lock()
             .unwrap()
             .clone()
-            .unwrap_or_else(|| Err("no network in tests".into()))
+            .unwrap_or_else(|| Err("no network in tests".into()));
+        result.map(|path| Download { path, sha256: [0; 32] })
     }
 
-    fn install(&self, setup: &Setup, path: &Path) -> Result<(), String> {
+    fn install(&self, setup: &Setup, download: &Download) -> Result<(), String> {
         self.installed
             .lock()
             .unwrap()
-            .push((path.to_path_buf(), setup.all_users));
+            .push((download.path.clone(), setup.all_users));
         Ok(())
     }
 
@@ -190,10 +205,24 @@ pub fn start_with_updater(
     settings: Option<PathBuf>,
     updater: Arc<FakeUpdater>,
 ) -> Harness<'static, App> {
+    start_with_updater_and_dialog(files, settings, updater, |_| None)
+}
+
+/// Like `start_with_updater`, with `dialog` in place of the Save As window.
+pub fn start_with_updater_and_dialog(
+    files: Vec<PathBuf>,
+    settings: Option<PathBuf>,
+    updater: Arc<FakeUpdater>,
+    dialog: fn(&folio::app::Tab) -> Option<PathBuf>,
+) -> Harness<'static, App> {
     Harness::builder()
         .with_size([WIDTH, 800.0])
         .with_step_dt(1.0 / 30.0)
-        .build_eframe(move |cc| App::with_updater(cc, files, settings, updater).unwrap())
+        .build_eframe(move |cc| {
+            App::with_updater(cc, files, settings, updater)
+                .unwrap()
+                .with_save_dialog(dialog)
+        })
 }
 
 /// Steps the app until `done` is true; the PDF worker runs on its own thread.

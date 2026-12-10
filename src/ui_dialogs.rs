@@ -74,7 +74,7 @@ pub fn close_dialog(app: &mut App, ctx: &egui::Context, p: &Palette) {
         }
         Closing::App => {
             let n = app.tabs.iter().filter(|t| t.doc.is_modified()).count();
-            let title = if app.updates.busy() {
+            let title = if app.updates.is_ready() {
                 "Save changes before Folio updates?"
             } else {
                 "Save changes before closing?"

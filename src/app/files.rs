@@ -81,7 +81,7 @@ impl App {
         let tab = self.tabs.iter().find(|t| t.id == id).ok_or(None)?;
         let path = match (&tab.path, choose_path) {
             (Some(path), false) => path.clone(),
-            _ => ask_save_path(tab)?,
+            _ => with_pdf_extension((self.save_dialog)(tab).ok_or(None)?)?,
         };
         let pages = tab.doc.pages().to_vec();
         self.saving.entry(id).or_default().push_back(pages.clone());
@@ -162,6 +162,7 @@ impl App {
         let ids: Vec<u64> = self.tabs.iter().filter(|t| t.doc.is_modified()).map(|t| t.id).collect();
         for id in ids {
             if let Err(error) = self.start_save(id, false) {
+                self.cancel_update();
                 match error {
                     Some(error) => self.tell(format!("{error} Closing was cancelled."), true),
                     None => self.tell("Closing was cancelled.", false),
@@ -220,8 +221,8 @@ impl App {
     }
 }
 
-/// Asks where to save. `Err(None)` means the user cancelled; `Err(Some(_))` explains a problem.
-fn ask_save_path(tab: &Tab) -> Result<PathBuf, Option<String>> {
+/// Shows the Save As dialog for a tab. `None` means the user cancelled.
+pub(super) fn save_dialog(tab: &Tab) -> Option<PathBuf> {
     let mut dialog = rfd::FileDialog::new().add_filter("PDF document", &["pdf"]);
     let name = if tab.name.to_lowercase().ends_with(".pdf") {
         tab.name.clone()
@@ -232,8 +233,7 @@ fn ask_save_path(tab: &Tab) -> Result<PathBuf, Option<String>> {
     if let Some(dir) = tab.path.as_deref().and_then(Path::parent) {
         dialog = dialog.set_directory(dir);
     }
-    let chosen = dialog.save_file().ok_or(None)?;
-    with_pdf_extension(chosen)
+    dialog.save_file()
 }
 
 /// Adds ".pdf" when the chosen name lacks it. The file dialog only asked about overwriting

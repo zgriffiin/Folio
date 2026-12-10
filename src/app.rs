@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 pub use tabs::{PageDrag, Pin, Tab, Zoom};
+pub use updates::Notice;
 
 pub enum Action {
     OpenDialog,
@@ -73,6 +74,8 @@ pub enum Action {
     SetUpdateCheck(bool),
     /// Download the update, then close Folio and run the setup.
     UpdateNow,
+    /// Stop the download that "Update now" started.
+    CancelUpdate,
     DismissUpdate,
     /// Open the page of the newer release in the browser.
     OpenReleasePage,
@@ -143,6 +146,8 @@ pub struct App {
     pub(crate) printing: Option<Printing>,
     /// The update check, its notice, and a downloaded update.
     pub(crate) updates: updates::Updates,
+    /// Asks where to save a tab; `None` when the user cancels. Tests replace the dialog.
+    save_dialog: fn(&Tab) -> Option<PathBuf>,
 }
 
 const LETTER: PageSize = PageSize {
@@ -210,6 +215,7 @@ impl App {
             owner_window: print::owner_window(cc),
             printing: None,
             updates: updates::Updates::new(updater),
+            save_dialog: files::save_dialog,
         };
         // The only network use, and only when the user turned it on.
         if app.settings.update_check {
@@ -217,6 +223,13 @@ impl App {
         }
         app.open(files);
         Ok(app)
+    }
+
+    /// Uses `dialog` instead of the Save As window, so a test can choose or cancel.
+    #[must_use]
+    pub fn with_save_dialog(mut self, dialog: fn(&Tab) -> Option<PathBuf>) -> Self {
+        self.save_dialog = dialog;
+        self
     }
 
     pub fn tab(&self) -> Option<&Tab> {
@@ -296,6 +309,7 @@ impl App {
             Action::CancelPrint => self.cancel_print(),
             Action::SetUpdateCheck(on) => self.set_update_check(on),
             Action::UpdateNow => self.update_now(),
+            Action::CancelUpdate => self.stop_update(),
             Action::DismissUpdate => self.updates.notice = None,
             Action::OpenReleasePage => self.open_release_page(),
             Action::ClearTextSelection => {

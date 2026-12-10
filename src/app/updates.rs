@@ -4,11 +4,10 @@
 
 use super::App;
 use crate::settings::Change;
-use crate::update::{Found, Setup, Updater};
+use crate::update::{Download, Found, Setup, Updater};
 use eframe::egui;
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, SendError, TryRecvError, channel};
 
 /// A newer release to tell the user about.
 pub struct Notice {
@@ -17,15 +16,28 @@ pub struct Notice {
     pub heading: String,
 }
 
+/// How a download attempt ended.
+enum Outcome {
+    Downloaded(Download),
+    /// Another Folio window is open; nothing was downloaded.
+    OtherWindows,
+    Failed(String),
+}
+
 pub struct Updates {
     updater: Arc<dyn Updater>,
     /// The answer of the check, while it runs.
     checking: Option<Receiver<Option<Found>>>,
     pub(crate) notice: Option<Notice>,
     /// The setup being downloaded and checked.
-    downloading: Option<Receiver<Result<PathBuf, String>>>,
+    downloading: Option<Receiver<Outcome>>,
     /// A checked setup, started when the window closes for good.
-    ready: Option<(Setup, PathBuf)>,
+    ready: Option<(Setup, Download)>,
+    /// The setup is ready but Folio has not started to close yet: it waits until no question
+    /// about a tab is open.
+    close_pending: bool,
+    /// The last "Update now" found another Folio window open.
+    pub(crate) other_windows: bool,
 }
 
 impl Updates {
@@ -36,12 +48,30 @@ impl Updates {
             notice: None,
             downloading: None,
             ready: None,
+            close_pending: false,
+            other_windows: false,
         }
     }
 
-    /// True from "Update now" until the update is cancelled or fails.
-    pub fn busy(&self) -> bool {
-        self.downloading.is_some() || self.ready.is_some()
+    /// True while the setup is being downloaded and checked.
+    pub fn downloading(&self) -> bool {
+        self.downloading.is_some()
+    }
+
+    /// True once the setup is downloaded and checked, and Folio waits to close.
+    pub fn is_ready(&self) -> bool {
+        self.ready.is_some()
+    }
+}
+
+/// The work of the download thread: refuse when another window is open, else download.
+fn fetch(updater: &dyn Updater, setup: &Setup) -> Outcome {
+    if updater.other_windows() {
+        return Outcome::OtherWindows;
+    }
+    match updater.download(setup) {
+        Ok(download) => Outcome::Downloaded(download),
+        Err(error) => Outcome::Failed(error),
     }
 }
 
@@ -87,19 +117,29 @@ impl App {
                 self.updates.notice = Some(Notice { found, heading });
             }
         }
+        self.poll_download();
+        // As the close button: asks about unsaved changes, waits for saves. A question about
+        // one tab that is open now is answered first, and not replaced.
+        if self.updates.close_pending && self.closing.is_none() {
+            self.updates.close_pending = false;
+            self.quit(ctx, false);
+        }
+    }
+
+    fn poll_download(&mut self) {
         match take_answer(&mut self.updates.downloading) {
-            Some(Ok(path)) => {
+            Some(Outcome::Downloaded(download)) => {
                 let setup = self.updates.notice.as_ref().and_then(|n| n.found.setup.clone());
                 match setup {
                     Some(setup) => {
-                        self.updates.ready = Some((setup, path));
-                        // As the close button: asks about unsaved changes, waits for saves.
-                        self.quit(ctx, false);
+                        self.updates.ready = Some((setup, download));
+                        self.updates.close_pending = true;
                     }
-                    None => self.updates.updater.discard(&path),
+                    None => self.updates.updater.discard(&download.path),
                 }
             }
-            Some(Err(error)) => self.tell(format!("Could not download the update. {error}"), true),
+            Some(Outcome::OtherWindows) => self.updates.other_windows = true,
+            Some(Outcome::Failed(error)) => self.tell(format!("Could not download the update. {error}"), true),
             None => {}
         }
     }
@@ -108,22 +148,33 @@ impl App {
         let Some(setup) = self.updates.notice.as_ref().and_then(|n| n.found.setup.clone()) else {
             return;
         };
-        if self.updates.busy() {
+        if self.updates.downloading() || self.updates.is_ready() {
             return;
         }
+        self.updates.other_windows = false;
         let (answer, receiver) = channel();
         let updater = Arc::clone(&self.updates.updater);
         let ctx = self.egui_ctx.clone();
         let started = std::thread::Builder::new()
             .name("update-download".into())
             .spawn(move || {
-                let _ = answer.send(updater.download(&setup));
+                // After "Cancel" nobody listens any more: the file is deleted.
+                if let Err(SendError(Outcome::Downloaded(late))) = answer.send(fetch(updater.as_ref(), &setup)) {
+                    updater.discard(&late.path);
+                }
                 ctx.request_repaint();
             });
         match started {
             Ok(_) => self.updates.downloading = Some(receiver),
             Err(error) => self.tell(format!("Could not download the update. {error}"), true),
         }
+    }
+
+    /// The "Cancel" button of the notice: stops waiting for the download (it ends on its own,
+    /// and its file is deleted), or drops a setup that is ready.
+    pub(super) fn stop_update(&mut self) {
+        self.updates.downloading = None;
+        self.cancel_update();
     }
 
     pub(super) fn open_release_page(&self) {
@@ -135,13 +186,13 @@ impl App {
     /// Called just before the window closes for good: starts a downloaded setup. False when
     /// it could not start; the window then stays open and says why.
     pub(super) fn start_setup(&mut self) -> bool {
-        let Some((setup, path)) = self.updates.ready.take() else {
+        let Some((setup, download)) = self.updates.ready.take() else {
             return true;
         };
-        match self.updates.updater.install(&setup, &path) {
+        match self.updates.updater.install(&setup, &download) {
             Ok(()) => true,
             Err(error) => {
-                self.updates.updater.discard(&path);
+                self.updates.updater.discard(&download.path);
                 self.tell(format!("Could not start the update. {error}"), true);
                 false
             }
@@ -151,8 +202,9 @@ impl App {
     /// Closing for an update was cancelled, or a save failed: the downloaded setup is deleted
     /// and the notice offers the update again.
     pub(crate) fn cancel_update(&mut self) {
-        if let Some((_, path)) = self.updates.ready.take() {
-            self.updates.updater.discard(&path);
+        self.updates.close_pending = false;
+        if let Some((_, download)) = self.updates.ready.take() {
+            self.updates.updater.discard(&download.path);
         }
     }
 }

@@ -20,3 +20,12 @@ $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select
 & $iscc /Qp "/DAppVersion=$version" installer\folio.iss
 if ($LASTEXITCODE) { throw 'Inno Setup could not build the installer' }
 Write-Host "Wrote $root\target\installer\Folio-setup-$version.exe"
+
+# SHA256SUMS.txt: "Update now" in Folio checks the downloaded setup against it, so attach it to the
+# release next to the setup. Lines read "<lowercase hex>  <file name>". The zip is listed when it is
+# in the same folder (Folio-<version>-windows-x64.zip).
+$out = "$root\target\installer"
+$files = @("Folio-setup-$version.exe", "Folio-$version-windows-x64.zip") | Where-Object { Test-Path "$out\$_" }
+$lines = $files | ForEach-Object { '{0}  {1}' -f (Get-FileHash "$out\$_" -Algorithm SHA256).Hash.ToLowerInvariant(), $_ }
+[System.IO.File]::WriteAllText("$out\SHA256SUMS.txt", (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
+Write-Host "Wrote $out\SHA256SUMS.txt for: $($files -join ', ')"

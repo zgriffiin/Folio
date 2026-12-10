@@ -1,23 +1,27 @@
 //! The real updater: Folio's releases on GitHub.
 
 use super::{
-    Found, Install, Setup, Updater, checksum_for, install_kind, is_download_url, net, newer_release, setup_arguments,
+    Download, Found, Install, MAX_SETUP, Setup, Updater, checksum_for, files, install_kind, is_download_url, net,
+    newer_release, processes, setup_arguments,
 };
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const LATEST: &str = "https://api.github.com/repos/zgriffiin/Folio/releases/latest";
 /// Size limits for what is downloaded. The answer of the API is a few kilobytes and the setup
 /// about 7 MB.
 const MAX_ANSWER: usize = 1024 * 1024;
 const MAX_SUMS: usize = 64 * 1024;
-const MAX_SETUP: usize = 256 * 1024 * 1024;
+/// The most time the check, and the whole download of a setup, may take.
+const CHECK_TIME: Duration = Duration::from_secs(60);
+const DOWNLOAD_TIME: Duration = Duration::from_secs(5 * 60);
 
 pub struct GitHub;
 
 impl Updater for GitHub {
     fn check(&self) -> Option<Found> {
-        let answer = net::get(LATEST, MAX_ANSWER).ok()?;
+        let answer = net::get(LATEST, MAX_ANSWER, Instant::now() + CHECK_TIME).ok()?;
         newer_release(
             std::str::from_utf8(&answer).ok()?,
             env!("CARGO_PKG_VERSION"),
@@ -25,15 +29,20 @@ impl Updater for GitHub {
         )
     }
 
-    fn download(&self, setup: &Setup) -> Result<PathBuf, String> {
+    fn other_windows(&self) -> bool {
+        std::env::current_exe().is_ok_and(|exe| processes::other_copies_running(&exe, std::process::id()))
+    }
+
+    fn download(&self, setup: &Setup) -> Result<Download, String> {
         let named = setup.url.rsplit('/').next() == Some(setup.name.as_str());
         if !named || !is_download_url(&setup.url) || !is_download_url(&setup.sums_url) {
             return Err("The update is not from Folio's releases.".into());
         }
-        let sums = net::get(&setup.sums_url, MAX_SUMS)?;
+        let deadline = Instant::now() + DOWNLOAD_TIME;
+        let sums = net::get(&setup.sums_url, MAX_SUMS, deadline)?;
         let expected = checksum_for(&String::from_utf8_lossy(&sums), &setup.name)
             .ok_or("The release does not list a checksum for the setup.")?;
-        let bytes = net::get(&setup.url, MAX_SETUP)?;
+        let bytes = net::get(&setup.url, MAX_SETUP, deadline)?;
         if net::sha256(&bytes)? != expected {
             return Err("The download is damaged. Try again later.".into());
         }
@@ -45,11 +54,13 @@ impl Updater for GitHub {
             .map_err(|e| format!("Could not save the download. {e}"))?;
         file.write_all(&bytes)
             .map_err(|e| format!("Could not save the download. {e}"))?;
-        Ok(path)
+        Ok(Download { path, sha256: expected })
     }
 
-    fn install(&self, setup: &Setup, path: &Path) -> Result<(), String> {
-        net::shell_open(&path.to_string_lossy(), Some(setup_arguments(setup.all_users)))
+    fn install(&self, setup: &Setup, download: &Download) -> Result<(), String> {
+        files::start_if_unchanged(&download.path, &download.sha256, || {
+            net::shell_open(&download.path.to_string_lossy(), Some(setup_arguments(setup.all_users)))
+        })
     }
 
     fn discard(&self, path: &Path) {
@@ -85,8 +96,8 @@ fn this_install() -> Install {
     install_kind(&dir, dir.join("unins000.exe").is_file(), program_files.as_deref())
 }
 
-/// A new, empty folder in the temporary folder. `create_dir` fails when the folder is there
-/// already, so a folder made by someone else is never used.
+/// A new, empty folder in the temporary folder that only this account can use. Creating it
+/// fails when the folder is there already, so a folder made by someone else is never used.
 fn new_folder() -> Result<PathBuf, String> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -95,7 +106,7 @@ fn new_folder() -> Result<PathBuf, String> {
     for attempt in 0..10 {
         let name = format!("Folio-update-{}-{nanos}-{attempt}", std::process::id());
         let path = std::env::temp_dir().join(name);
-        match std::fs::create_dir(&path) {
+        match files::create_private_folder(&path) {
             Ok(()) => return Ok(path),
             Err(e) => error = Some(e),
         }

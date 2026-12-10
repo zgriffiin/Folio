@@ -3,6 +3,7 @@
 
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
+use std::time::Instant;
 use windows_sys::Win32::Networking::WinHttp::{
     INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
     WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
@@ -56,8 +57,9 @@ fn split_https(url: &str) -> Option<(&str, &str)> {
 }
 
 /// Gets `url` over HTTPS and returns the body of a `200 OK` answer. Redirects are followed,
-/// but never from HTTPS to HTTP. A body longer than `limit` bytes is refused.
-pub fn get(url: &str, limit: usize) -> Result<Vec<u8>, String> {
+/// but never from HTTPS to HTTP. A body longer than `limit` bytes is refused. The body is
+/// not read after `deadline`; the time limits above also end a stalled connection.
+pub fn get(url: &str, limit: usize, deadline: Instant) -> Result<Vec<u8>, String> {
     let (host, path) = split_https(url).ok_or_else(|| format!("Not an HTTPS address: {url}"))?;
     let agent = wide(concat!("Folio/", env!("CARGO_PKG_VERSION")));
     let (host, path, verb) = (wide(host), wide(path), wide("GET"));
@@ -104,7 +106,7 @@ pub fn get(url: &str, limit: usize) -> Result<Vec<u8>, String> {
         if status != 200 {
             return Err(format!("The server answered {status}."));
         }
-        read_body(&request, limit)
+        read_body(&request, limit, deadline)
     }
 }
 
@@ -130,11 +132,14 @@ unsafe fn status_code(request: &Handle) -> Result<u32, String> {
     }
 }
 
-/// Reads the whole body, up to `limit` bytes.
-unsafe fn read_body(request: &Handle, limit: usize) -> Result<Vec<u8>, String> {
+/// Reads the whole body, up to `limit` bytes, before `deadline`.
+unsafe fn read_body(request: &Handle, limit: usize, deadline: Instant) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
+        if Instant::now() >= deadline {
+            return Err("The download took too long.".into());
+        }
         let mut read: u32 = 0;
         // SAFETY: WinHTTP writes at most `chunk.len()` bytes into `chunk` and says how many.
         let ok = unsafe { WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &raw mut read) };

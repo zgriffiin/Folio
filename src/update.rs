@@ -4,8 +4,10 @@
 //! updates when Folio starts" in Settings. Everything that reaches the network, a file, or
 //! another program goes through [`Updater`], so tests can fake it and see when it is used.
 
+mod files;
 mod github;
 mod net;
+mod processes;
 #[cfg(test)]
 mod tests;
 
@@ -18,6 +20,9 @@ use std::path::{Path, PathBuf};
 const DOWNLOADS: &str = "https://github.com/zgriffiin/Folio/releases/download/";
 /// The release pages; the tag is added at the end.
 const RELEASE_PAGES: &str = "https://github.com/zgriffiin/Folio/releases/tag/";
+
+/// The largest setup that is downloaded or checked.
+const MAX_SETUP: usize = 256 * 1024 * 1024;
 
 /// A release newer than the running Folio.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +47,14 @@ pub struct Setup {
     pub all_users: bool,
 }
 
+/// A downloaded setup that matched its checksum.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Download {
+    pub path: PathBuf,
+    /// The SHA-256 the file had when it was checked; it is checked again before it starts.
+    pub sha256: [u8; 32],
+}
+
 /// How this copy of Folio was installed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Install {
@@ -59,11 +72,15 @@ pub trait Updater: Send + Sync {
     /// Looks for a release newer than this build. `None` when there is none, or when the check
     /// failed: a failed check is not shown.
     fn check(&self) -> Option<Found>;
-    /// Downloads the setup into a new temporary folder and checks it against the release's
-    /// `SHA256SUMS.txt`. Returns the path of the checked setup.
-    fn download(&self, setup: &Setup) -> Result<PathBuf, String>;
-    /// Starts a downloaded setup, which updates Folio without questions and starts it again.
-    fn install(&self, setup: &Setup, path: &Path) -> Result<(), String>;
+    /// True when another Folio window runs from the same `folio.exe` as this one: the setup
+    /// would close it, and it may hold unsaved changes.
+    fn other_windows(&self) -> bool;
+    /// Downloads the setup into a new private folder and checks it against the release's
+    /// `SHA256SUMS.txt`. Gives up when the download takes too long.
+    fn download(&self, setup: &Setup) -> Result<Download, String>;
+    /// Checks the downloaded file once more, then starts it. The setup updates Folio without
+    /// questions and starts it again. It does not start a file that changed.
+    fn install(&self, setup: &Setup, download: &Download) -> Result<(), String>;
     /// Deletes a downloaded setup that will not be used.
     fn discard(&self, path: &Path);
     /// Opens a web page in the browser.
@@ -78,11 +95,15 @@ impl Updater for Offline {
         None
     }
 
-    fn download(&self, _: &Setup) -> Result<PathBuf, String> {
+    fn other_windows(&self) -> bool {
+        false
+    }
+
+    fn download(&self, _: &Setup) -> Result<Download, String> {
         Err("This copy of Folio cannot download updates.".into())
     }
 
-    fn install(&self, _: &Setup, _: &Path) -> Result<(), String> {
+    fn install(&self, _: &Setup, _: &Download) -> Result<(), String> {
         Err("This copy of Folio cannot install updates.".into())
     }
 
