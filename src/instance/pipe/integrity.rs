@@ -96,7 +96,9 @@ unsafe fn label_in(sacl: *const ACL) -> Option<u32> {
             if GetAce(sacl, index, &raw mut entry) == 0 || (*entry.cast::<ACE_HEADER>()).AceType != LABEL_ACE_TYPE {
                 return None;
             }
-            level_in(&raw mut (*entry.cast::<SYSTEM_MANDATORY_LABEL_ACE>()).SidStart as PSID)
+            // A label whose level cannot be read counts as the lowest: Windows treats such a
+            // label (S-1-16 with no number) as no higher than low.
+            Some(level_in(&raw mut (*entry.cast::<SYSTEM_MANDATORY_LABEL_ACE>()).SidStart as PSID).unwrap_or(0))
         })
     }
 }
@@ -138,7 +140,11 @@ mod tests {
     /// Gives `handle` a label of `level`, as a sandboxed program does to what it makes.
     fn label(handle: HANDLE, level: u32) {
         // The SID S-1-16-<level>: revision 1, one number, authority 16.
-        let sid: [u64; 2] = [0x1000_0000_0000_0101, u64::from(level)];
+        label_sid(handle, &[0x1000_0000_0000_0101, u64::from(level)]);
+    }
+
+    /// Gives `handle` a label with the SID in `sid`.
+    fn label_sid(handle: HANDLE, sid: &[u64]) {
         let mut acl = [0u64; 16];
         let acl_ptr = acl.as_mut_ptr().cast::<ACL>();
         // SAFETY: the access list is writable for the size given, and the SID is complete. Both
@@ -179,5 +185,14 @@ mod tests {
         let same = event();
         label(same.as_raw_handle(), own);
         assert!(!below_ours(same.as_raw_handle()).unwrap(), "the same level is trusted");
+
+        // S-1-16 with no number: Windows lets a sandboxed program set it, and treats it as no
+        // higher than low, so it must not count as "no label".
+        let bare = event();
+        label_sid(bare.as_raw_handle(), &[0x1000_0000_0000_0001]);
+        assert!(
+            below_ours(bare.as_raw_handle()).unwrap(),
+            "a label without a level is turned away"
+        );
     }
 }
