@@ -9,10 +9,12 @@
 //! A sender only trusts a pipe that this user's own folio.exe serves in this session, and every
 //! wait on a pipe, on either side, has a deadline, so a stuck program costs a few seconds.
 //! The receiver answers twice: "received" once it has read the message, and later whether the
-//! window took the files. A sender that gave up before the first answer has closed the pipe, so
-//! that answer fails and the receiver does not post the files. After it, the sender waits longer
-//! than the receiver does, and the receiver takes back files its window did not take, so a file
-//! opens once.
+//! window took the files. A receiver whose window is closing declines at once. Otherwise the
+//! sender waits longer than the receiver does, and the receiver takes back files its window did
+//! not take, so a file opens once. One gap is left: a sender that gives up before the first
+//! answer still has its end of the pipe open until its `send` returns, so a "received" that
+//! comes in that moment is written without error, and the receiver may post files that the
+//! sender then opens itself. That needs a receiver that is more than three seconds late.
 //!
 //! Explorer starts one Folio per file for a multiple selection. A named mutex makes those
 //! Folios look in turn: the first one finds none open and creates its pipe before it lets go

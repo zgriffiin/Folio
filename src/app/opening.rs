@@ -47,12 +47,18 @@ impl App {
 
     /// Opens the files that arrived since the last frame. It runs even while the window is
     /// minimized, so the sender learns at once that the files were taken. A closing window
-    /// takes none: its sender gets them back after its wait and opens a window of its own.
+    /// takes none, and tells the receiver, which then declines at once: the sender opens a
+    /// window of its own, without waiting.
     pub(crate) fn open_received(&mut self, ctx: &egui::Context) {
-        if self.closing_window(ctx) {
+        let closing = self.closing_window(ctx);
+        let Some(inbox) = &self.inbox else {
+            return;
+        };
+        inbox.set_closing(closing);
+        if closing {
             return;
         }
-        if let Some(paths) = self.inbox.as_ref().and_then(Inbox::take) {
+        if let Some(paths) = inbox.take() {
             self.open(paths);
         }
     }

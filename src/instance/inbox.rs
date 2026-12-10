@@ -7,6 +7,7 @@
 
 use eframe::egui;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -27,6 +28,7 @@ impl Slot {
 pub struct Inbox {
     slots: Receiver<Arc<Slot>>,
     wake: Arc<OnceLock<egui::Context>>,
+    closing: Arc<AtomicBool>,
 }
 
 /// The receiving thread's end: it puts paths in for the window.
@@ -34,6 +36,7 @@ pub struct Inbox {
 pub struct Postbox {
     slots: Sender<Arc<Slot>>,
     wake: Arc<OnceLock<egui::Context>>,
+    closing: Arc<AtomicBool>,
 }
 
 /// One batch of paths that was posted, to learn whether the window took it.
@@ -43,18 +46,28 @@ pub struct Ticket(Arc<Slot>);
 pub fn inbox() -> (Postbox, Inbox) {
     let (slots, queue) = channel();
     let wake = Arc::new(OnceLock::new());
+    let closing = Arc::new(AtomicBool::new(false));
     (
         Postbox {
             slots,
             wake: Arc::clone(&wake),
+            closing: Arc::clone(&closing),
         },
-        Inbox { slots: queue, wake },
+        Inbox {
+            slots: queue,
+            wake,
+            closing,
+        },
     )
 }
 
 impl Postbox {
-    /// Puts `paths` in for the window and wakes it. `None` when the window is gone.
+    /// Puts `paths` in for the window and wakes it. `None` when the window is gone or is
+    /// closing, which takes no paths.
     pub fn post(&self, paths: Vec<PathBuf>) -> Option<Ticket> {
+        if self.closing.load(Ordering::Acquire) {
+            return None;
+        }
         let slot = Arc::new(Slot {
             paths: Mutex::new(Some(paths)),
             taken: Condvar::new(),
@@ -86,6 +99,12 @@ impl Inbox {
     /// Lets the postbox wake the window when paths arrive.
     pub fn wake_with(&self, ctx: &egui::Context) {
         let _ = self.wake.set(ctx.clone());
+    }
+
+    /// Tells the postbox whether the window is closing, or asks whether to. While it is, the
+    /// postbox takes no paths, so the receiver declines them at once instead of after its wait.
+    pub fn set_closing(&self, closing: bool) {
+        self.closing.store(closing, Ordering::Release);
     }
 
     /// The paths that arrived since the last call, in order; `None` when none did. It does not
@@ -139,6 +158,16 @@ mod tests {
             std::thread::yield_now();
         }
         assert!(waiter.join().unwrap());
+    }
+
+    #[test]
+    fn nothing_is_posted_while_the_window_is_closing() {
+        let (postbox, inbox) = inbox();
+        inbox.set_closing(true);
+        assert!(postbox.post(paths(&["a"])).is_none(), "declined at once");
+        inbox.set_closing(false);
+        assert!(postbox.post(paths(&["b"])).is_some());
+        assert_eq!(inbox.take(), Some(paths(&["b"])), "the declined path never arrives");
     }
 
     #[test]

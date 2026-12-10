@@ -371,13 +371,15 @@ fn files_sent_to_a_closing_window_are_left_for_the_sender() {
         .push(close);
     wait_for(&mut harness, "Save changes before closing?");
 
-    // A file sent now is not taken, so its sender opens a window of its own for it.
-    let ticket = postbox.post(vec![files[1].clone()]).unwrap();
-    settle(&mut harness);
-    assert!(!ticket.wait(Duration::ZERO), "the closing window took the file");
+    // A file sent now is declined at once, so its sender opens a window of its own for it.
+    assert!(
+        postbox.post(vec![files[1].clone()]).is_none(),
+        "the closing window accepted the file"
+    );
 
-    // When the user keeps the window open, it takes files again, and never the one given back.
+    // When the user keeps the window open, it takes files again, and never the one declined.
     harness.get_by_label("Cancel").click();
+    settle(&mut harness);
     let ticket = postbox.post(vec![files[2].clone()]).unwrap();
     wait_for(&mut harness, "Close p.pdf");
     assert!(ticket.wait(Duration::ZERO));

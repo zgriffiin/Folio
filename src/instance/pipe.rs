@@ -1,6 +1,7 @@
 //! The pipes that carry files to an open Folio, and the checks that a pipe is Folio's own.
-//! Part of this feature's `unsafe` code: the other part is in `win` and `pipe/io`.
+//! Part of this feature's `unsafe` code: the other part is in `win` and `pipe/overlapped`.
 
+mod integrity;
 mod overlapped;
 #[cfg(test)]
 mod tests;
@@ -12,7 +13,7 @@ use std::io;
 use std::os::windows::io::AsRawHandle;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    ERROR_PIPE_BUSY, ERROR_SUCCESS, GENERIC_ALL, GENERIC_READ, GENERIC_WRITE, HANDLE, LocalFree,
+    ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_SUCCESS, GENERIC_ALL, GENERIC_READ, GENERIC_WRITE, HANDLE, LocalFree,
 };
 use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
 use windows_sys::Win32::Security::{
@@ -149,8 +150,20 @@ impl PipeServer {
 
     /// Waits for the next sender. The connection ends when the returned value is dropped.
     pub fn accept(&mut self) -> io::Result<Connection<'_>> {
-        self.0.wait_for_sender()?;
-        Ok(Connection(&mut self.0))
+        loop {
+            match self.0.wait_for_sender() {
+                Ok(()) => return Ok(Connection(&mut self.0)),
+                Err(error) => {
+                    // A sender that opened the pipe and left before this call leaves it closing:
+                    // every later call fails, and every new sender finds it busy, until it is
+                    // disconnected. That is also right after any other failure.
+                    self.0.disconnect();
+                    if error.raw_os_error() != Some(ERROR_NO_DATA as i32) {
+                        return Err(error);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -227,7 +240,7 @@ pub fn connect(name: &str, server: u32, limit: Duration) -> io::Result<Pipe> {
 }
 
 /// True when `pipe` is served by process `server`, which runs this same folio.exe in this
-/// session, as this user. The pipe name alone proves none of that: it is the same on the
+/// session, as this user, at an integrity level not lower than ours. The pipe name alone proves none of that: it is the same on the
 /// whole PC, and other users can make pipes with any name.
 fn served_by_us(pipe: &Pipe, server: u32) -> io::Result<bool> {
     let (mut pid, mut session) = (0, 0);
@@ -239,9 +252,11 @@ fn served_by_us(pipe: &Pipe, server: u32) -> io::Result<bool> {
     if !known || pid != server || session != session_id() || !runs_this_program(pid) {
         return Ok(false);
     }
-    // The pipe is owned by who made it: this user, unless it was made by an elevated Folio.
+    // The pipe is owned by who made it: this user, unless it was made by an elevated Folio. A
+    // program of a lower integrity level, such as a sandboxed one, can make a pipe as this user
+    // too; its label says so.
     let mut buffer: Buffer = [0; 16];
-    owned_by(pipe.raw(), user_sid(&mut buffer)?)
+    Ok(owned_by(pipe.raw(), user_sid(&mut buffer)?)? && !integrity::below_ours(pipe.raw())?)
 }
 
 /// True when process `pid` runs the same folio.exe as this process.

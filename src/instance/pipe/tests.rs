@@ -71,6 +71,25 @@ fn a_sender_that_writes_nothing_holds_up_the_receiver_only_until_its_deadline() 
 }
 
 #[test]
+fn a_sender_that_left_before_the_first_accept_does_not_block_the_next_one() {
+    let name = pipe_name("early-leaver");
+    let mut server = PipeServer::create(&name).unwrap();
+    // Opens the pipe and closes it again before the receiver ever listens.
+    drop(connect(&name, std::process::id(), SECOND).unwrap());
+
+    let client_name = name.clone();
+    let client = std::thread::spawn(move || {
+        let mut next = connect(&client_name, std::process::id(), Duration::from_secs(3)).unwrap();
+        next.write_all(b"hi", in_a_while(2000)).unwrap();
+    });
+    let mut connection = server.accept().unwrap();
+    let mut text = [0; 2];
+    connection.pipe().read_exact(&mut text, in_a_while(2000)).unwrap();
+    assert_eq!(&text, b"hi", "the next sender was served");
+    client.join().unwrap();
+}
+
+#[test]
 fn a_sender_that_never_reads_the_answer_is_waited_for_only_until_the_deadline() {
     let name = pipe_name("deaf");
     let mut server = PipeServer::create(&name).unwrap();
