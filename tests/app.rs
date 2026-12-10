@@ -6,7 +6,7 @@ mod common;
 use common::*;
 use egui::{Key, Modifiers, Pos2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use folio::app::App;
 use std::time::{Duration, Instant};
 
@@ -303,4 +303,43 @@ fn opening_the_same_file_twice_shows_one_tab_whatever_the_spelling() {
     wait_for(&mut harness, "Close t.pdf");
     harness.run_steps(5);
     assert_eq!(harness.query_all_by_label("Close s.pdf").count(), 1);
+}
+
+fn is_active_tab(harness: &Harness<'_, App>, name: &str) -> bool {
+    let toggled = harness.get_by_label(name).accesskit_node().toggled();
+    toggled == Some(egui::accesskit::Toggled::True)
+}
+
+#[test]
+fn files_sent_from_explorer_open_as_tabs_and_an_open_file_switches_to_its_tab() {
+    let files = make_pdfs(
+        "explorer",
+        &[("k.pdf", &[100.0]), ("l.pdf", &[200.0]), ("m.pdf", &[300.0])],
+    );
+    let mut harness = start(vec![files[0].clone()]);
+    let (postbox, inbox) = folio::instance::inbox();
+    harness.state_mut().receive_files(inbox);
+    wait_for(&mut harness, "k.pdf");
+
+    // Two Folios started from Explorer send l.pdf and m.pdf: both open as tabs here.
+    let sent = [files[1].clone(), files[2].clone()].map(|file| postbox.post(vec![file]).unwrap());
+    wait_for(&mut harness, "Close l.pdf");
+    wait_for(&mut harness, "Close m.pdf");
+    assert!(
+        sent.into_iter().all(|ticket| ticket.wait(Duration::ZERO)),
+        "the window took both"
+    );
+    assert!(is_active_tab(&harness, "m.pdf"));
+
+    // A file that is open already switches to its tab, as dropping it on the window does.
+    let ticket = postbox.post(vec![files[0].clone()]).unwrap();
+    wait_until(&mut harness, "k.pdf to be the active tab", |h| {
+        is_active_tab(h, "k.pdf")
+    });
+    assert!(ticket.wait(Duration::ZERO));
+    assert_eq!(
+        harness.query_all_by_label_contains("Close ").count(),
+        3,
+        "no tab was added"
+    );
 }

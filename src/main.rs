@@ -1,10 +1,16 @@
 #![windows_subsystem = "windows"]
 
 use eframe::egui;
+use folio::instance::{self, Launch};
 use std::path::PathBuf;
 
 fn main() -> eframe::Result {
     let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    // Files opened from Windows Explorer go to the Folio window that is open already.
+    let inbox = match instance::start(&files) {
+        Launch::HandedOver => return Ok(()),
+        Launch::Open(inbox) => inbox,
+    };
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Folio")
         .with_inner_size([1120.0, 680.0])
@@ -21,6 +27,10 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Folio",
         options,
-        Box::new(move |cc| Ok(Box::new(folio::app::App::new(cc, files)?))),
+        Box::new(move |cc| {
+            let mut app = folio::app::App::new(cc, files)?;
+            app.receive_files(inbox);
+            Ok(Box::new(app))
+        }),
     )
 }

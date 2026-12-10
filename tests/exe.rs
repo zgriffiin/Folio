@@ -1,6 +1,15 @@
-//! The built folio.exe carries its icon and its name, so the taskbar shows "Folio" with the
-//! Folio icon instead of a generic program. It also survives other programs resizing its window.
+//! Tests of the built folio.exe: it carries its icon and its name, so the taskbar shows
+//! "Folio" with the Folio icon, files opened from Windows Explorer go to an open window, and
+//! Folio survives other programs resizing its window.
+//!
+//! The process tests start real Folio windows. Each test uses its own group of Folios
+//! (`FOLIO_INSTANCE_GROUP`), so no Folio the user has open ever receives a test file, and each
+//! ends only the processes it started. They send no input to any window.
 
+mod common;
+
+use common::make_pdfs;
+use folio::instance::GROUP_VARIABLE;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -9,8 +18,8 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows_sys::Win32::UI::Shell::ExtractIconExW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClientRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, SWP_NOACTIVATE,
-    SWP_NOZORDER, SetWindowPos,
+    EnumWindows, GWL_EXSTYLE, GetClientRect, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId,
+    IsWindowVisible, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WS_EX_TOOLWINDOW,
 };
 use windows_sys::core::BOOL;
 
@@ -52,6 +61,156 @@ fn folio_exe_has_the_folio_name_and_icon() {
     // SAFETY: index -1 with no output arrays only counts the icons in the file.
     let icons = unsafe { ExtractIconExW(file.as_ptr(), -1, std::ptr::null_mut(), std::ptr::null_mut(), 0) };
     assert!(icons >= 1, "folio.exe has no icon");
+}
+
+/// A Folio this test started. It is ended, by its process handle, when the test ends.
+struct Folio(Child);
+
+impl Folio {
+    fn start(group: &str, files: &[PathBuf]) -> Self {
+        let child = Command::new(env!("CARGO_BIN_EXE_folio"))
+            .args(files)
+            .env(GROUP_VARIABLE, group)
+            .spawn()
+            .expect("folio.exe starts");
+        Self(child)
+    }
+
+    fn pid(&self) -> u32 {
+        self.0.id()
+    }
+
+    fn has_ended(&mut self) -> bool {
+        self.0.try_wait().expect("the process can be asked").is_some()
+    }
+
+    /// The titles of this process's visible top-level windows.
+    fn windows(&self) -> Vec<String> {
+        visible_windows()
+            .into_iter()
+            .filter(|&(_, pid)| pid == self.pid())
+            .map(|(window, _)| title(window))
+            .collect()
+    }
+}
+
+impl Drop for Folio {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A group name for one test, unique among test runs on this PC.
+fn group(test: &str) -> String {
+    format!("t{}-{test}", std::process::id())
+}
+
+fn visible_windows() -> Vec<(HWND, u32)> {
+    unsafe extern "system" fn add(window: HWND, list: LPARAM) -> i32 {
+        // SAFETY: `list` is the vector passed to EnumWindows below, alive during the call.
+        unsafe {
+            // Tool windows, such as the hidden helper window of the window library, are
+            // not windows the user works in.
+            let tool = GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0;
+            if IsWindowVisible(window) != 0 && !tool {
+                let mut pid = 0;
+                GetWindowThreadProcessId(window, &raw mut pid);
+                (*(list as *mut Vec<(HWND, u32)>)).push((window, pid));
+            }
+        }
+        1
+    }
+    let mut list: Vec<(HWND, u32)> = Vec::new();
+    // SAFETY: `add` only uses the pointer to `list` while EnumWindows runs.
+    unsafe { EnumWindows(Some(add), &raw mut list as LPARAM) };
+    list
+}
+
+fn title(window: HWND) -> String {
+    let mut text = [0u16; 512];
+    // SAFETY: the buffer is writable for the length given.
+    let len = unsafe { GetWindowTextW(window, text.as_mut_ptr(), 512) };
+    String::from_utf16_lossy(&text[..usize::try_from(len).unwrap_or(0)])
+}
+
+/// Checks `done` every 20 ms until it is true; fails after `limit`.
+fn wait_until(what: &str, limit: Duration, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + limit;
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Long enough for a debug build to open its window on a slow CI machine.
+const WINDOW_LIMIT: Duration = Duration::from_secs(30);
+
+/// Waits until `sender` ends, checking that it never shows a window. It must end well before
+/// a window would show for the user.
+fn ends_without_a_window(sender: &mut Folio) {
+    wait_until("the second Folio to end", Duration::from_secs(15), || {
+        assert!(sender.windows().is_empty(), "the second Folio showed a window");
+        sender.has_ended()
+    });
+    let status = sender.0.wait().unwrap();
+    assert!(status.success(), "ended with {status}");
+}
+
+#[test]
+fn a_folio_started_with_a_file_hands_it_to_the_open_window() {
+    let files = make_pdfs("exe-hand-over", &[("x.pdf", &[100.0])]);
+    let group = group("hand-over");
+    let open = Folio::start(&group, &[]);
+    wait_until("the first window", WINDOW_LIMIT, || !open.windows().is_empty());
+
+    let mut sender = Folio::start(&group, &files);
+    ends_without_a_window(&mut sender);
+    wait_until("x.pdf in the open window", Duration::from_secs(15), || {
+        open.windows() == ["x.pdf – Folio"]
+    });
+}
+
+#[test]
+fn folios_started_together_with_files_open_one_window() {
+    let files = make_pdfs(
+        "exe-together",
+        &[("p.pdf", &[100.0]), ("q.pdf", &[110.0]), ("r.pdf", &[120.0])],
+    );
+    let group = group("together");
+    // As Explorer does for three selected files: one process per file, at the same moment.
+    let mut folios: Vec<Folio> = files
+        .iter()
+        .map(|file| Folio::start(&group, std::slice::from_ref(file)))
+        .collect();
+
+    let mut ended = Vec::new();
+    wait_until("two of the three to end", WINDOW_LIMIT, || {
+        ended = folios.iter_mut().map(Folio::has_ended).collect();
+        ended.iter().filter(|&&e| e).count() == 2
+    });
+    let window = &folios[ended.iter().position(|&e| !e).unwrap()];
+    wait_until("the one window", WINDOW_LIMIT, || window.windows().len() == 1);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(window.windows().len(), 1, "still one window");
+    for (folio, _) in folios.iter_mut().zip(ended).filter(|&(_, e)| e) {
+        let status = folio.0.wait().unwrap();
+        assert!(
+            status.success(),
+            "a Folio that handed over its file ended with {status}"
+        );
+    }
+}
+
+#[test]
+fn a_folio_started_without_files_opens_a_window_of_its_own() {
+    let group = group("own-window");
+    let first = Folio::start(&group, &[]);
+    wait_until("the first window", WINDOW_LIMIT, || !first.windows().is_empty());
+    let mut second = Folio::start(&group, &[]);
+    wait_until("the second window", WINDOW_LIMIT, || !second.windows().is_empty());
+    assert!(!second.has_ended());
+    assert_eq!(first.windows(), ["Folio"], "the first window is still open, and empty");
 }
 
 /// A folder for Folio's settings (`APPDATA`) and error output, deleted when it goes out of scope.

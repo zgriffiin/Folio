@@ -3,6 +3,7 @@
 mod blank;
 mod files;
 mod goto;
+mod opening;
 mod prefs;
 mod recent;
 mod replies;
@@ -14,12 +15,11 @@ mod text_cache;
 
 use crate::doc::{Document, Edit, PageRef, SourceId};
 use crate::engine::PageSize;
-use crate::fsutil::same_path;
 use crate::settings::{self, Settings, TabsAt};
 use crate::text::{TextSelection, Waiting};
 use crate::textures::Textures;
 use crate::theme;
-use crate::worker::{Command, Worker};
+use crate::worker::Worker;
 use eframe::egui;
 pub use goto::GoTo;
 pub use search::{PAGES_PER_FRAME, Search};
@@ -162,6 +162,8 @@ pub struct App {
     quit_ready: bool,
     /// Files being opened, so a second request for the same file is ignored.
     opening: Vec<PathBuf>,
+    /// Files that other Folios started from Windows Explorer send to this window.
+    inbox: Option<crate::instance::Inbox>,
     /// Blank pages the worker is still making.
     blanking: usize,
     /// The open "Go to page" box.
@@ -223,6 +225,7 @@ impl App {
             quit_after_saves: None,
             quit_ready: false,
             opening: Vec::new(),
+            inbox: None,
             blanking: 0,
             goto: None,
             recent: recent::Recent::default(),
@@ -321,36 +324,6 @@ impl App {
             }
         }
         ctx.request_repaint();
-    }
-
-    fn open_dialog(&mut self) {
-        if let Some(paths) = rfd::FileDialog::new()
-            .add_filter("PDF documents", &["pdf"])
-            .pick_files()
-        {
-            self.open(paths);
-        }
-    }
-
-    /// Opens files in new tabs, or switches to a tab that shows the file already. Paths are
-    /// compared as text here; the worker finds the canonical path, and a tab that shows the
-    /// same file under another spelling is found when the file has loaded.
-    pub fn open(&mut self, paths: Vec<PathBuf>) {
-        for path in paths {
-            let shown = self
-                .tabs
-                .iter()
-                .position(|t| t.path.as_deref().is_some_and(|p| same_path(p, &path)));
-            if let Some(index) = shown {
-                self.active = index;
-                continue;
-            }
-            if self.opening.iter().any(|p| same_path(p, &path)) {
-                continue;
-            }
-            self.opening.push(path.clone());
-            self.worker.send(Command::Open(path));
-        }
     }
 }
 

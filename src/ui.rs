@@ -20,6 +20,7 @@ impl eframe::App for App {
         }
         self.textures.begin_frame();
         self.guard_close(ctx);
+        self.open_received();
         let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if !dropped.is_empty() {
             self.actions.push(Action::Open(dropped));

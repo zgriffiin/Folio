@@ -1,0 +1,54 @@
+//! Opening files: from the Open dialog, dropped on the window, or sent by another Folio.
+
+use super::App;
+use crate::fsutil::same_path;
+use crate::instance::Inbox;
+use crate::worker::Command;
+use std::path::PathBuf;
+
+impl App {
+    pub(super) fn open_dialog(&mut self) {
+        if let Some(paths) = rfd::FileDialog::new()
+            .add_filter("PDF documents", &["pdf"])
+            .pick_files()
+        {
+            self.open(paths);
+        }
+    }
+
+    /// Opens files in new tabs, or switches to a tab that shows the file already. Paths are
+    /// compared as text here; the worker finds the canonical path, and a tab that shows the
+    /// same file under another spelling is found when the file has loaded.
+    pub fn open(&mut self, paths: Vec<PathBuf>) {
+        for path in paths {
+            let shown = self
+                .tabs
+                .iter()
+                .position(|t| t.path.as_deref().is_some_and(|p| same_path(p, &path)));
+            if let Some(index) = shown {
+                self.active = index;
+                continue;
+            }
+            if self.opening.iter().any(|p| same_path(p, &path)) {
+                continue;
+            }
+            self.opening.push(path.clone());
+            self.worker.send(Command::Open(path));
+        }
+    }
+
+    /// Opens, from now on, the files that arrive in `inbox`: those of Folios started from
+    /// Windows Explorer while this window is open.
+    pub fn receive_files(&mut self, inbox: Inbox) {
+        inbox.wake_with(&self.egui_ctx);
+        self.inbox = Some(inbox);
+    }
+
+    /// Opens the files that arrived since the last frame. It runs even while the window is
+    /// minimized, so the sender learns at once that the files were taken.
+    pub(crate) fn open_received(&mut self) {
+        if let Some(paths) = self.inbox.as_ref().and_then(Inbox::take) {
+            self.open(paths);
+        }
+    }
+}

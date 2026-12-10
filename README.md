@@ -58,7 +58,7 @@ How Folio stays fast:
 
 ### Read
 
-- **Tabs:** open several PDFs at once with Ctrl+O, by dragging files onto the window, or from the command line.
+- **Tabs:** open several PDFs at once with Ctrl+O, by dragging files onto the window, or from the command line. Files you open from Windows Explorer open as tabs in the Folio window you used last, and that window comes to the front.
 - **Recent files:** the last 10 files are on the start screen and in the menu beside the open button. Files that no longer exist are marked as missing.
 - **Continuous scrolling** with fit to width, fit a whole page, and smooth zoom.
 - **Go to a page:** click "Page N of M" or press Ctrl+G, then type a number.
