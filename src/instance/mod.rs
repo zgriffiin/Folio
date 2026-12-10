@@ -6,20 +6,30 @@
 //! ends without a window. When that fails for any reason, it opens its own window with the
 //! files, as before, so no file is lost.
 //!
+//! A sender only trusts a pipe that this user's own folio.exe serves in this session, and every
+//! wait on a pipe, on either side, has a deadline, so a stuck program costs a few seconds.
+//! The receiver answers twice: "received" once it has read the message, and later whether the
+//! window took the files. A sender that gave up before the first answer has closed the pipe, so
+//! that answer fails and the receiver does not post the files. After it, the sender waits longer
+//! than the receiver does, and the receiver takes back files its window did not take, so a file
+//! opens once.
+//!
 //! Explorer starts one Folio per file for a multiple selection. A named mutex makes those
 //! Folios look in turn: the first one finds none open and creates its pipe before it lets go
 //! of the mutex, so the others find it and send their files there.
 
 mod inbox;
 pub mod message;
+mod pipe;
 mod win;
 
 pub use inbox::{Inbox, Postbox, Ticket, inbox};
+use pipe::{Connection, Pipe, PipeServer};
 use std::collections::BTreeSet;
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Selects a separate group of Folios, so tests never send files to the user's own Folio.
 pub const GROUP_VARIABLE: &str = "FOLIO_INSTANCE_GROUP";
@@ -32,11 +42,25 @@ const WINDOW_WAIT: Duration = Duration::from_secs(4);
 const PIPE_WAIT: Duration = Duration::from_secs(2);
 /// How many open Folios a sender tries before it opens its own window.
 const MAX_TRIES: usize = 2;
-/// How long a sender waits for an answer in all. It is longer than all tries can take, so a
-/// receiver that took the files has always said so before the sender gives up.
-const ANSWER_WAIT: Duration = Duration::from_secs(15);
+/// How long a receiver gives a sender to write its message.
+const READ_WAIT: Duration = Duration::from_secs(2);
+/// How long a receiver gives a sender to read an answer and close its end.
+const REPLY_WAIT: Duration = Duration::from_secs(2);
+/// How long a sender takes to write its message and learn that it arrived. It is longer than
+/// the receiver's `READ_WAIT`, so a receiver that read the message has said so by then.
+const RECEIPT_WAIT: Duration = Duration::from_secs(5);
+/// How long a sender waits, after its message arrived, for the window to take the files. It is
+/// longer than the receiver's `WINDOW_WAIT`, which takes the files back after that.
+const TAKEN_WAIT: Duration = Duration::from_secs(7);
+/// How long a sender waits in all. It is longer than all tries can take, so the sender never
+/// gives up while a try could still end with the files taken.
+const ANSWER_WAIT: Duration = Duration::from_secs(30);
+/// The answer of a receiver that did not take the files.
+const DECLINED: u8 = 0;
 /// The answer of a receiver whose window took the files.
 const ACCEPTED: u8 = 1;
+/// The answer of a receiver that has read the message, before its window took the files.
+const RECEIVED: u8 = 2;
 
 /// What this Folio does after it looked for an open one.
 pub enum Launch {
@@ -54,7 +78,7 @@ pub fn start(files: &[PathBuf]) -> Launch {
         // A Folio started without files always opens a window, so it need not wait for
         // anyone: the pipe is made on the receiving thread, off the start-up path.
         let pipe = names.pipe(std::process::id());
-        spawn_receiver(move || win::PipeServer::create(&pipe), postbox);
+        spawn_receiver(move || PipeServer::create(&pipe), postbox);
         return Launch::Open(inbox);
     }
     let lock = win::LaunchLock::acquire(&names.mutex, LOCK_WAIT);
@@ -62,7 +86,7 @@ pub fn start(files: &[PathBuf]) -> Launch {
         return Launch::HandedOver;
     }
     // Made before the mutex is released, so a Folio started with the next file finds this one.
-    let server = win::PipeServer::create(&names.pipe(std::process::id()));
+    let server = PipeServer::create(&names.pipe(std::process::id()));
     spawn_receiver(move || server, postbox);
     drop(lock);
     Launch::Open(inbox)
@@ -150,40 +174,51 @@ fn receivers(names: &Names) -> Vec<u32> {
         .filter(|pid| listeners.remove(pid))
         .collect();
     order.extend(listeners);
-    order.truncate(MAX_TRIES);
-    order
+    choose(order, pipe::runs_this_program)
 }
 
-/// Sends the message to process `pid`. True when its window took the files.
+/// The first `MAX_TRIES` of `order` that `ours` accepts. Others are left out before the count,
+/// so Folios of another install cannot hide this one.
+fn choose(order: Vec<u32>, ours: impl Fn(u32) -> bool) -> Vec<u32> {
+    order.into_iter().filter(|&pid| ours(pid)).take(MAX_TRIES).collect()
+}
+
+/// Sends the message to process `pid`. True when its window took the files. A receiver that
+/// does not answer in time costs at most `RECEIPT_WAIT`.
 fn send(names: &Names, pid: u32, message: &[u8]) -> io::Result<bool> {
+    let mut pipe = pipe::connect(&names.pipe(pid), pid, PIPE_WAIT)?;
+    // Only a verified Folio may bring its window to the front.
     win::allow_foreground(pid);
-    let mut pipe = win::connect(&names.pipe(pid), pid, PIPE_WAIT)?;
+    let deadline = Instant::now() + RECEIPT_WAIT;
     let length = u32::try_from(message.len()).map_err(io::Error::other)?;
-    pipe.write_all(&length.to_le_bytes())?;
-    pipe.write_all(message)?;
-    let mut answer = [0u8];
-    pipe.read_exact(&mut answer)?;
+    pipe.write_all(&length.to_le_bytes(), deadline)?;
+    pipe.write_all(message, deadline)?;
+    let mut answer = [DECLINED];
+    pipe.read_exact(&mut answer, deadline)?;
+    if answer[0] != RECEIVED {
+        return Ok(false);
+    }
+    pipe.read_exact(&mut answer, Instant::now() + TAKEN_WAIT)?;
     Ok(answer[0] == ACCEPTED)
 }
 
 /// Starts the thread that receives files for this Folio's window. Without a pipe, this Folio
 /// cannot receive files; it still works on its own.
-fn spawn_receiver(server: impl FnOnce() -> io::Result<win::PipeServer> + Send + 'static, postbox: Postbox) {
+fn spawn_receiver(server: impl FnOnce() -> io::Result<PipeServer> + Send + 'static, postbox: Postbox) {
     let _ = std::thread::Builder::new().name("receiver".into()).spawn(move || {
-        if let Ok(server) = server() {
-            receive(&server, &postbox);
+        if let Ok(mut server) = server() {
+            receive(&mut server, &postbox);
         }
     });
 }
 
-fn receive(server: &win::PipeServer, postbox: &Postbox) {
+fn receive(server: &mut PipeServer, postbox: &Postbox) {
     let session = win::session_id();
     loop {
         match server.accept() {
-            Ok(connection) => {
+            Ok(mut connection) => {
                 if connection.client_session() == Some(session) {
-                    let taken = read_request(connection.file()).is_ok_and(|paths| deliver(postbox, paths));
-                    let _ = connection.file().write_all(&[u8::from(taken)]);
+                    serve(&mut connection, postbox);
                 }
             }
             // A sender that left before it was accepted; wait a little, so a pipe that keeps
@@ -193,16 +228,35 @@ fn receive(server: &win::PipeServer, postbox: &Postbox) {
     }
 }
 
+/// Answers one sender. Every wait on it is bounded, so one that stops reading or writing
+/// holds up this thread for a few seconds at most.
+fn serve(connection: &mut Connection<'_>, postbox: &Postbox) {
+    // A sender that does not hear that the message arrived gives up and opens its own window;
+    // then its files must not be opened here too, so none is posted after a failed answer.
+    let taken = read_request(connection.pipe(), Instant::now() + READ_WAIT)
+        .is_ok_and(|paths| reply(connection, RECEIVED) && deliver(postbox, paths));
+    reply(connection, if taken { ACCEPTED } else { DECLINED });
+    connection.wait_for_close(Instant::now() + REPLY_WAIT);
+}
+
+/// Writes one answer byte. False when the sender did not take it in time.
+fn reply(connection: &mut Connection<'_>, answer: u8) -> bool {
+    connection
+        .pipe()
+        .write_all(&[answer], Instant::now() + REPLY_WAIT)
+        .is_ok()
+}
+
 /// Reads one message. Its length comes first and is checked before anything else is read.
-fn read_request(mut pipe: &std::fs::File) -> io::Result<Vec<PathBuf>> {
+fn read_request(pipe: &mut Pipe, deadline: Instant) -> io::Result<Vec<PathBuf>> {
     let mut length = [0u8; 4];
-    pipe.read_exact(&mut length)?;
+    pipe.read_exact(&mut length, deadline)?;
     let length = usize::try_from(u32::from_le_bytes(length)).map_err(io::Error::other)?;
     if length > message::MAX_BYTES {
         return Err(io::Error::other("message too large"));
     }
     let mut bytes = vec![0u8; length];
-    pipe.read_exact(&mut bytes)?;
+    pipe.read_exact(&mut bytes, deadline)?;
     message::decode(&bytes).map_err(|invalid| io::Error::other(format!("{invalid:?}")))
 }
 
@@ -213,4 +267,18 @@ fn deliver(postbox: &Postbox, paths: Vec<PathBuf>) -> bool {
         win::bring_own_window_to_front();
     }
     taken
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folios_of_another_install_do_not_use_up_the_tries() {
+        // Three Folios of another install come first; two of this install are behind them.
+        let ours = |pid| pid == 4 || pid == 5;
+        assert_eq!(choose(vec![1, 2, 3, 4, 5, 6], ours), [4, 5]);
+        assert_eq!(choose(vec![4, 1, 5, 2, 3], ours), [4, 5]);
+        assert!(choose(vec![1, 2], ours).is_empty());
+    }
 }
