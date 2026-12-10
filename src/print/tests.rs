@@ -182,6 +182,13 @@ fn a_page_fills_the_printable_area_centered_on_the_sheet() {
     }
 }
 
+/// Folio loads the print dialog only when it is needed, not at start-up. This loads it without
+/// showing it.
+#[test]
+fn the_print_dialog_loads_when_it_is_needed() {
+    assert!(win::print_dlg_ex().is_ok());
+}
+
 /// A page shape from an untrusted PDF never makes a drawing area outside the printable area.
 #[test]
 fn extreme_page_shapes_stay_inside_the_printable_area() {

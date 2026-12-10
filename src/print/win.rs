@@ -13,12 +13,14 @@ use windows_sys::Win32::Graphics::Gdi::{
     QUERYESCSUPPORT, ResetDCW, VERTRES,
 };
 use windows_sys::Win32::Storage::Xps::{AbortDoc, DOCINFOW, EndDoc, EndPage, ExtEscape, StartDocW, StartPage};
+use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows_sys::Win32::UI::Controls::Dialogs::{
     PD_ALLPAGES, PD_COLLATE, PD_NOCURRENTPAGE, PD_NOSELECTION, PD_PAGENUMS, PD_RESULT_PRINT, PD_RETURNDC, PD_SELECTION,
-    PD_USEDEVMODECOPIESANDCOLLATE, PRINTDLGEXW, PRINTPAGERANGE, PrintDlgExW, START_PAGE_GENERAL,
+    PD_USEDEVMODECOPIESANDCOLLATE, PRINTDLGEXW, PRINTPAGERANGE, START_PAGE_GENERAL,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+use windows_sys::core::HRESULT;
 
 // PDFium's values from fpdfview.h; pdfium-render does not export them.
 /// Draw annotations, as on screen.
@@ -55,10 +57,11 @@ impl Dialog for WindowsDialog {
             nStartPage: START_PAGE_GENERAL,
             ..Default::default()
         };
+        let print_dlg_ex = print_dlg_ex()?;
         // SAFETY: `dialog` is fully set up with its true size, and `lpPageRanges` points to
         // `nMaxPageRanges` ranges that outlive the call. The dialog is modal and runs its own
         // message loop on this (the window's) thread, like the open and save dialogs.
-        let result = unsafe { PrintDlgExW(&raw mut dialog) };
+        let result = unsafe { print_dlg_ex(&raw mut dialog) };
         // Owns what the dialog allocated from here on, so it is freed on every path.
         let mut owned = Owned {
             dc: dialog.hDC,
@@ -84,6 +87,24 @@ impl Dialog for WindowsDialog {
             printer: Box::new(printer),
         }))
     }
+}
+
+type PrintDlgEx = unsafe extern "system" fn(*mut PRINTDLGEXW) -> HRESULT;
+
+/// `PrintDlgExW`, from comdlg32.dll loaded when the dialog first opens, so Folio does not load
+/// that library at start-up. It stays loaded afterwards.
+pub(super) fn print_dlg_ex() -> Result<PrintDlgEx, String> {
+    let failed = || "The print dialog could not be loaded.".to_string();
+    let name: Vec<u16> = "comdlg32.dll".encode_utf16().chain([0]).collect();
+    // SAFETY: `name` is a null-terminated wide string; the library is looked up in System32 only.
+    let module = unsafe { LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    if module.is_null() {
+        return Err(failed());
+    }
+    // SAFETY: `module` is loaded and the name is a null-terminated ANSI string.
+    let function = unsafe { GetProcAddress(module, c"PrintDlgExW".as_ptr().cast()) }.ok_or_else(failed)?;
+    // SAFETY: comdlg32's PrintDlgExW has exactly this signature (commdlg.h).
+    Ok(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, PrintDlgEx>(function) })
 }
 
 /// The pages the user chose in a confirmed dialog. The dialog checked the ranges' text and
