@@ -38,7 +38,7 @@ impl App {
             self.request_close_tab(tab_id);
         }
         if let Some(discard) = self.quit_after_saves
-            && self.saving.is_empty()
+            && !self.work_running()
         {
             self.quit(ctx, discard);
         }
@@ -133,19 +133,19 @@ impl App {
         self.worker.send(Command::Close(unused));
     }
 
-    /// Called every frame: keeps the window open while documents have unsaved changes or a
-    /// save is still being written.
+    /// Called every frame: keeps the window open while documents have unsaved changes, a
+    /// save is still being written, or a print job is still running.
     pub(crate) fn guard_close(&mut self, ctx: &egui::Context) {
         if self.quit_ready || !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
         if self.waiting_to_quit() {
-            // Already closing once the saves finish.
+            // Already closing once the saves and the print finish.
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             return;
         }
         let modified = self.tabs.iter().any(|t| t.doc.is_modified());
-        if !modified && self.saving.is_empty() {
+        if !modified && !self.work_running() {
             return;
         }
         ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -171,9 +171,24 @@ impl App {
         self.quit(ctx, false);
     }
 
-    /// True while the window waits for saves to finish before it closes.
+    /// True while a save is being written or a print job runs: closing the window now would
+    /// cut it short.
+    pub(super) fn work_running(&self) -> bool {
+        !self.saving.is_empty() || self.printing.is_some()
+    }
+
+    /// True while the window waits for saves and the print to finish before it closes.
     pub(crate) fn waiting_to_quit(&self) -> bool {
         self.quit_after_saves.is_some()
+    }
+
+    /// What the window waits for before it closes.
+    pub(crate) fn quit_wait_text(&self) -> &'static str {
+        if self.saving.is_empty() {
+            "Finishing printing before closing…"
+        } else {
+            "Finishing saving before closing…"
+        }
     }
 
     /// The user chose to keep the window open while it waited for saves.
@@ -182,12 +197,12 @@ impl App {
         self.tell("Closing was cancelled.", false);
     }
 
-    /// Closes the window once every save has finished. Unless `discard` is set, it asks
-    /// again if a document still has unsaved changes at that point.
+    /// Closes the window once every save and the print job have finished. Unless `discard` is
+    /// set, it asks again if a document still has unsaved changes at that point.
     pub(crate) fn quit(&mut self, ctx: &egui::Context, discard: bool) {
-        if !self.saving.is_empty() {
+        if self.work_running() {
             self.quit_after_saves = Some(discard);
-            self.tell("Finishing saving before closing…", false);
+            self.tell(self.quit_wait_text(), false);
             return;
         }
         self.quit_after_saves = None;

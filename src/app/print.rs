@@ -94,5 +94,11 @@ impl App {
             PrintEnd::Failed(error) => self.tell(format!("Could not print {}. {error}", printing.name), true),
         }
         self.release_unused_sources();
+        // The window was asked to close while this job ran.
+        if let Some(discard) = self.quit_after_saves
+            && !self.work_running()
+        {
+            self.quit(&self.egui_ctx.clone(), discard);
+        }
     }
 }

@@ -21,12 +21,13 @@ pub(crate) fn dialog_frame(p: &Palette) -> Frame {
         .inner_margin(Margin::same(24))
 }
 
-/// Shown while the window waits for saves before it closes. It blocks editing, so no change
+/// Shown while the window waits for saves and the print before it closes. It blocks editing, so no change
 /// made after the close choice can be lost.
 pub fn quit_wait_dialog(app: &mut App, ctx: &egui::Context, p: &Palette) {
     if !app.waiting_to_quit() {
         return;
     }
+    let text = app.quit_wait_text();
     let mut cancel = ctx.input(|i| i.key_pressed(Key::Escape));
     Modal::new(Id::unique("quit-wait-dialog"))
         .frame(dialog_frame(p))
@@ -34,11 +35,7 @@ pub fn quit_wait_dialog(app: &mut App, ctx: &egui::Context, p: &Palette) {
             ui.set_width(360.0);
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(16.0));
-                ui.label(
-                    RichText::new("Finishing saving before closing…")
-                        .font(theme::bold(15.0))
-                        .color(p.text),
-                );
+                ui.label(RichText::new(text).font(theme::bold(15.0)).color(p.text));
             });
             ui.add_space(20.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

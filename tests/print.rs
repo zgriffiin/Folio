@@ -179,6 +179,55 @@ fn a_running_print_shows_progress_and_cancel_stops_it() {
     assert!(print_button_enabled(&harness));
 }
 
+/// Asks the window to close, as the close button does.
+fn request_close(harness: &mut Harness<'_, App>) {
+    harness
+        .input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(egui::ViewportEvent::Close);
+}
+
+/// True when the last frame told the window to close.
+fn close_sent(harness: &Harness<'_, App>) -> bool {
+    harness.output().viewport_output[&egui::ViewportId::ROOT]
+        .commands
+        .iter()
+        .any(|command| matches!(command, egui::ViewportCommand::Close))
+}
+
+#[test]
+fn closing_the_window_waits_for_a_running_print() {
+    let files = make_pdfs("print-close", &[("c.pdf", &[100.0, 110.0])]);
+    let mut harness = start(files);
+    let fake = fake(&mut harness, true);
+    wait_for(&mut harness, "c.pdf");
+    harness.get_by_label(PRINT).click();
+    wait_for(&mut harness, "Printing page 1 of 2");
+
+    request_close(&mut harness);
+    wait_for(&mut harness, "Finishing printing before closing…");
+    for _ in 0..5 {
+        harness.step();
+        assert!(!close_sent(&harness), "the window closed in the middle of the print");
+    }
+
+    for _ in 0..2 {
+        fake.permits.send(()).unwrap();
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !close_sent(&harness) {
+        assert!(std::time::Instant::now() < deadline, "the window did not close");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let record = fake.record.lock().unwrap();
+    assert_eq!(record.pages.len(), 2, "the whole job was printed");
+    assert_eq!(record.calls, ["start", "finish"]);
+}
+
 fn pages(harness: &Harness<'_, App>) -> Vec<PageRef> {
     harness.state().tab().unwrap().doc.pages().to_vec()
 }
