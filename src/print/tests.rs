@@ -235,6 +235,34 @@ fn settings_for_one_copy_ask_the_driver_for_one() {
     assert_eq!(settings.copies(), 1);
 }
 
+/// The copies are made by the driver or by Folio, never by both.
+#[test]
+fn copies_are_made_by_the_driver_or_by_folio_never_both() {
+    use win::{Copies, split_copies};
+    let driver = Copies {
+        by_driver: true,
+        count: 1,
+        collate: false,
+    };
+    let folio = |count, collate| Copies {
+        by_driver: false,
+        count,
+        collate,
+    };
+    let cases = [
+        // (name, the settings' copies, the dialog's Copies box, collate, who makes them)
+        ("the driver makes 3 copies", 3, 3, true, driver),
+        ("the driver makes 2 copies, uncollated", 2, 2, false, driver),
+        ("Folio makes 3 copies, collated", 1, 3, true, folio(3, true)),
+        ("Folio makes 3 copies, uncollated", 1, 3, false, folio(3, false)),
+        ("one copy", 1, 1, true, folio(1, true)),
+        ("no copies count as one", 0, 0, false, folio(1, false)),
+    ];
+    for (name, devmode_copies, dialog_copies, collate, expected) in cases {
+        assert_eq!(split_copies(devmode_copies, dialog_copies, collate), expected, "{name}");
+    }
+}
+
 /// Folio loads the print dialog only when it is needed, not at start-up. This loads it without
 /// showing it.
 #[test]

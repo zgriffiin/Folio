@@ -114,6 +114,10 @@ fn print_status(app: &mut App, ui: &mut Ui) -> Option<String> {
         return Some("Cancelling printing…".into());
     }
     let text = format!("Printing page {} of {}", printing.page, printing.of);
+    if app.waiting_to_quit() {
+        // The dialog that waits to close has the Cancel button.
+        return Some(text);
+    }
     let cancel = ui.add(egui::Button::new(RichText::new("Cancel").size(12.0)).small());
     // The visible word is short; the accessible name says what it cancels.
     cancel.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Cancel printing"));

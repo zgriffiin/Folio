@@ -97,7 +97,7 @@ impl App {
         false
     }
 
-    pub(super) fn cancel_print(&mut self) {
+    pub(crate) fn cancel_print(&mut self) {
         if let Some(printing) = &mut self.printing {
             printing.cancelling = true;
             printing.cancel.store(true, Ordering::Relaxed);
@@ -115,7 +115,11 @@ impl App {
         match end {
             PrintEnd::Done => self.tell(format!("Sent {} to the printer.", printing.name), false),
             PrintEnd::Cancelled => self.tell("Printing was cancelled.", false),
-            PrintEnd::Failed(error) => self.tell(format!("Could not print {}. {error}", printing.name), true),
+            PrintEnd::Failed(error) => {
+                // The window stays open, so the user can read why the print failed.
+                self.quit_after_saves = None;
+                self.tell(format!("Could not print {}. {error}", printing.name), true);
+            }
         }
         self.release_unused_sources();
         // The window was asked to close while this job ran.

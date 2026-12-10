@@ -66,20 +66,38 @@ impl Dialog for WindowsDialog {
 /// What the user chose in a confirmed dialog, and the printer for the job.
 fn choice(dialog: &PRINTDLGEXW, ranges: &[PRINTPAGERANGE], mut owned: Owned) -> Result<Choice, String> {
     let mut devmode = owned.devmode()?;
-    // A driver that makes copies has them in its settings, and then Folio prints once.
-    // Otherwise the settings ask for one copy, and Folio repeats the pages itself. The
-    // copies are never made twice.
-    let driver_copies = devmode.copies() > 1;
-    if !driver_copies {
+    let copies = split_copies(devmode.copies(), dialog.nCopies, dialog.Flags & PD_COLLATE != 0);
+    if !copies.by_driver {
         devmode.one_copy();
     }
     let printer = GdiPrinter::new(owned.take_dc()?, devmode, None);
     Ok(Choice {
         which: chosen(dialog, ranges),
-        copies: if driver_copies { 1 } else { dialog.nCopies.max(1) },
-        collate: !driver_copies && dialog.Flags & PD_COLLATE != 0,
+        copies: copies.count,
+        collate: copies.collate,
         printer: Box::new(printer),
     })
+}
+
+/// Who makes the copies, and how Folio makes them when it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Copies {
+    pub by_driver: bool,
+    /// The copies Folio prints itself, at least 1.
+    pub count: u32,
+    pub collate: bool,
+}
+
+/// A driver that makes copies has them in its settings (`devmode_copies`), and then Folio prints
+/// once. Otherwise the settings ask for one copy, and Folio repeats the pages itself, as many
+/// times as the dialog's Copies box (`dialog_copies`) says. The copies are never made twice.
+pub(super) fn split_copies(devmode_copies: i16, dialog_copies: u32, collate: bool) -> Copies {
+    let by_driver = devmode_copies > 1;
+    Copies {
+        by_driver,
+        count: if by_driver { 1 } else { dialog_copies.max(1) },
+        collate: !by_driver && collate,
+    }
 }
 
 type PrintDlgEx = unsafe extern "system" fn(*mut PRINTDLGEXW) -> HRESULT;

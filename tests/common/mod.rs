@@ -1,6 +1,7 @@
 //! Helpers shared by the end-to-end tests: test PDFs, starting the app, and pointer input.
 #![allow(dead_code)] // Each test file uses some of them.
 
+pub mod fake_print;
 pub mod process;
 
 use egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, vec2};
