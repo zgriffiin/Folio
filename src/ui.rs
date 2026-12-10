@@ -13,7 +13,11 @@ impl eframe::App for App {
         visuals.panel_fill.to_normalized_gamma_f32()
     }
 
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // eframe shows the window only after the first frame, so the limit is in place before then.
+        if ctx.cumulative_frame_nr() == 0 {
+            crate::window_limit::limit(frame, ctx.input(|i| i.max_texture_side));
+        }
         self.textures.begin_frame();
         self.guard_close(ctx);
         let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());

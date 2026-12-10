@@ -21,4 +21,5 @@ mod ui_text;
 mod ui_thumbs;
 mod ui_viewer;
 mod widgets;
+mod window_limit;
 pub mod worker;

@@ -1034,6 +1034,7 @@ dependencies = [
  "egui_kittest",
  "pdfium-render",
  "proptest",
+ "raw-window-handle",
  "rfd",
  "windows-sys 0.61.2",
  "winresource",
