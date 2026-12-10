@@ -321,3 +321,53 @@ fn reads_and_copies_large_pages_quickly() {
     assert!(copied.len() > 60_000, "the copy has the pages' text");
     assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
 }
+
+/// The characters of a tall page, turned `turns` quarter turns, with `rows` rows of a form:
+/// two short labels side by side, then a line across both. Read column by column, each
+/// label on the right and each line across starts a column of its own.
+fn form(rows: usize, turns: u8) -> (Vec<TextChar>, Vec2) {
+    let size = vec2(612.0, 40.0 + 6.0 * rows as f32);
+    let mut chars = Vec::new();
+    for row in 0..rows {
+        let top = 20.0 + 6.0 * row as f32;
+        for (left, top, text) in [(20.0, top, "lab"), (25.0, top, "lab"), (20.0, top + 3.0, "labelxyz")] {
+            for (i, ch) in text.chars().enumerate() {
+                let r = egui::Rect::from_min_size(egui::pos2(left + i as f32, top), vec2(1.0, 2.0));
+                chars.push(TextChar {
+                    ch,
+                    rect: folio::text::turn::turn_rect(r, size, turns),
+                    hyphen: false,
+                });
+            }
+            chars.extend(['\r', '\n'].map(|ch| TextChar {
+                ch,
+                rect: egui::Rect::NOTHING,
+                hyphen: false,
+            }));
+        }
+    }
+    (chars, folio::text::turn::turned_size(size, turns))
+}
+
+/// The shortest of three times to read a page of `rows` rows of [`form`].
+fn read_time(rows: usize, turns: u8) -> Duration {
+    let (chars, size) = form(rows, turns);
+    let time = || {
+        let started = Instant::now();
+        let text = PageText::new(chars.clone(), size);
+        let elapsed = started.elapsed();
+        assert_eq!(text.lines.len(), 3 * rows, "each label is a line");
+        elapsed
+    };
+    (0..3).map(|_| time()).min().unwrap_or_default()
+}
+
+/// Reading a turned page of many lines costs about as much as reading the same page upright:
+/// close to linear in its lines. Reading it column by column once grew with the square of
+/// them, more than 10 times the upright time at this size.
+#[test]
+fn reads_a_turned_page_of_many_lines_about_as_fast_as_an_upright_one() {
+    let (upright, turned) = (read_time(6_000, 0), read_time(6_000, 1));
+    println!("upright {upright:?}, turned {turned:?}");
+    assert!(turned < 5 * upright, "upright {upright:?}, turned {turned:?}");
+}
