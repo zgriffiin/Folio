@@ -67,12 +67,14 @@ impl Search {
                 self.kept = count(self);
             }
         }
+        // Pages that came back, as with an undo, can bring the matches kept over the limit.
+        self.full |= self.kept >= MAX_MATCHES;
     }
 
     /// The matches of a page to keep: all of them, unless that would keep more than
     /// [`MAX_MATCHES`]. Then it keeps the first ones up to the limit and stops the search.
     pub(super) fn keep(&mut self, mut found: Vec<Range<usize>>) -> Vec<Range<usize>> {
-        let room = MAX_MATCHES - self.kept;
+        let room = MAX_MATCHES.saturating_sub(self.kept);
         if found.len() > room {
             found.truncate(room);
             found.shrink_to_fit();

@@ -170,7 +170,8 @@ impl Search {
     }
 
     /// Counts the matches on each page. A page that is in the document twice has the same
-    /// matches twice; the current match stays on the copy nearest to where it was.
+    /// matches twice; the current match stays on the copy nearest to where it was, unless its
+    /// page was read again and no longer has that many matches.
     fn rebuild(&mut self, pages: &[PageRef]) {
         self.dirty = false;
         self.counts.clear();
@@ -181,7 +182,7 @@ impl Search {
         self.place = self.current.and_then(|(page, k)| {
             let copies = (0..pages.len()).filter(|&i| key(pages[i]) == page);
             let position = copies.min_by_key(|&i| i.abs_diff(near))?;
-            Some((position, self.counts[..position].iter().sum::<usize>() + k))
+            (k < self.counts[position]).then(|| (position, self.counts[..position].iter().sum::<usize>() + k))
         });
         if self.place.is_none() {
             self.current = None;

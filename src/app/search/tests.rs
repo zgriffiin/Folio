@@ -118,6 +118,71 @@ fn a_full_search_shows_at_most_the_limit() {
 }
 
 #[test]
+fn pages_that_come_back_after_an_undo_cannot_overflow_the_limit() {
+    // Delete the first page, read more, then undo: the deleted page's matches come back, and
+    // the kept matches are over the limit while the search was not full.
+    let pages = pages(4);
+    let mut search = Search::new();
+    search.query = Query::new("x");
+    for (&page, count) in pages.iter().zip([6_000, 5_000, 4_000]) {
+        search.results.insert(key(page), vec![0..1; count]);
+    }
+    search.refresh(&pages[1..], 1, 0);
+    assert_eq!(search.kept, 9_000);
+    search.refresh(&pages, 2, 0);
+    assert!(search.full, "15,000 kept matches fill the search");
+    search.reading.push_back(pages[3]);
+    let kept = search.keep(vec![0..1; 10]);
+    assert!(kept.is_empty(), "no room is left for the next page");
+    search.results.insert(key(pages[3]), kept);
+    search.rebuild(&pages);
+    assert_eq!(search.summary().as_deref(), Some("10,000+ matches"));
+}
+
+#[test]
+fn a_current_match_past_the_end_of_a_page_read_again_is_dropped() {
+    let pages = pages(3);
+    let mut search = searched(&pages, &[1, 5, 1]);
+    search.current = Some((key(pages[1]), 4));
+    search.rebuild(&pages);
+    assert_eq!(search.current(), Some((1, 4)));
+    // The page was cut short when the search was full; it is read again with fewer matches.
+    (search.full, search.cut, search.kept) = (true, Some(key(pages[1])), 7);
+    search.refresh(&pages, 1, 0);
+    search.results.insert(key(pages[1]), vec![0..1; 2]);
+    search.pending.clear();
+    search.rebuild(&pages);
+    assert_eq!(search.current(), None);
+    assert_eq!(search.place, None);
+    assert_eq!(search.summary().as_deref(), Some("4 matches"));
+}
+
+#[test]
+fn a_cut_page_that_stays_in_the_document_is_read_again_in_full() {
+    let pages = pages(3);
+    let mut search = Search::new();
+    search.query = Query::new("x");
+    // The first page keeps 6,000 matches, the second is cut to 4,000 of its 5,000.
+    search.results.insert(key(pages[0]), vec![0..1; 6_000]);
+    search.kept = 6_000;
+    let kept = search.keep(vec![0..1; 5_000]);
+    assert_eq!(kept.len(), 4_000);
+    search.results.insert(key(pages[1]), kept);
+    search.cut = Some(key(pages[1]));
+    assert!(search.full);
+    // The first page is deleted: the search goes on, and reads the cut page again.
+    search.refresh(&pages[1..], 1, 0);
+    assert!(!search.full);
+    assert_eq!(search.pending, [pages[1], pages[2]]);
+    let kept = search.keep(vec![0..1; 5_000]);
+    assert_eq!(kept.len(), 5_000, "the full count, not the shortened one");
+    search.results.insert(key(pages[1]), kept);
+    search.rebuild(&pages[1..]);
+    assert_eq!(search.counts, [5_000, 0]);
+    assert_eq!(search.kept, 5_000);
+}
+
+#[test]
 fn enter_while_typing_pauses_searches_at_once_and_still_goes_on() {
     let pages = pages(3);
     let mut search = searched(&pages, &[1, 1, 1]);
