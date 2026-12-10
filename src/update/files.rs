@@ -85,6 +85,17 @@ pub fn start_if_unchanged(
     result
 }
 
+/// Deletes the download folders of earlier updates in `base`. A folder still in use (a setup
+/// that is still running) stays until a later start.
+pub fn remove_old_downloads(base: &Path) {
+    let Ok(entries) = std::fs::read_dir(base) else { return };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with("Folio-update-") {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// The path that an open file really has, with every folder link resolved.
 fn final_path(file: &std::fs::File) -> Result<PathBuf, String> {
     use std::os::windows::io::AsRawHandle;
@@ -196,6 +207,23 @@ mod tests {
             start_if_unchanged(&file, &expected, || Ok(())).is_err(),
             "a missing file"
         );
+    }
+
+    #[test]
+    fn old_downloads_are_removed_and_nothing_else() {
+        let base = temp_path("updates");
+        let old = base.join("Folio-update-1-2-0");
+        let other = base.join("keep");
+        std::fs::create_dir_all(&base).unwrap();
+        create_private_folder(&old).unwrap();
+        std::fs::write(old.join("Folio-setup-9.0.0.exe"), b"abc").unwrap();
+        std::fs::create_dir(&other).unwrap();
+
+        remove_old_downloads(&base);
+        assert!(!old.exists());
+        assert!(other.exists());
+        remove_old_downloads(&base.join("missing"));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     /// A folder link in the path could be pointed elsewhere between the check and the start,

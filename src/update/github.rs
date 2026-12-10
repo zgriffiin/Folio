@@ -21,6 +21,10 @@ pub struct GitHub;
 
 impl Updater for GitHub {
     fn check(&self) -> Option<Found> {
+        // The setup of an earlier update is done by now (it started this Folio again).
+        if let Some(base) = updates_folder() {
+            files::remove_old_downloads(&base);
+        }
         let answer = net::get(LATEST, MAX_ANSWER, Instant::now() + CHECK_TIME).ok()?;
         newer_release(
             std::str::from_utf8(&answer).ok()?,
@@ -96,14 +100,17 @@ fn this_install() -> Install {
     install_kind(&dir, dir.join("unins000.exe").is_file(), program_files.as_deref())
 }
 
+/// `%LOCALAPPDATA%\Folio\updates`, where downloaded setups are kept.
+fn updates_folder() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Folio").join("updates"))
+}
+
 /// A new, empty folder in `%LOCALAPPDATA%\Folio\updates` that only this account can change.
 /// Not in the temporary folder: on some machines other accounts can replace that folder, and
 /// with it what the download's path leads to. Creating the folder fails when it is there
 /// already, so a folder made by someone else is never used.
 fn new_folder() -> Result<PathBuf, String> {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(|dir| PathBuf::from(dir).join("Folio").join("updates"))
-        .ok_or("Could not make a folder for the download. LOCALAPPDATA is not set.")?;
+    let base = updates_folder().ok_or("Could not make a folder for the download. LOCALAPPDATA is not set.")?;
     std::fs::create_dir_all(&base).map_err(|e| format!("Could not make a folder for the download. {e}"))?;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
