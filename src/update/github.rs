@@ -96,16 +96,22 @@ fn this_install() -> Install {
     install_kind(&dir, dir.join("unins000.exe").is_file(), program_files.as_deref())
 }
 
-/// A new, empty folder in the temporary folder that only this account can use. Creating it
-/// fails when the folder is there already, so a folder made by someone else is never used.
+/// A new, empty folder in `%LOCALAPPDATA%\Folio\updates` that only this account can change.
+/// Not in the temporary folder: on some machines other accounts can replace that folder, and
+/// with it what the download's path leads to. Creating the folder fails when it is there
+/// already, so a folder made by someone else is never used.
 fn new_folder() -> Result<PathBuf, String> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(|dir| PathBuf::from(dir).join("Folio").join("updates"))
+        .ok_or("Could not make a folder for the download. LOCALAPPDATA is not set.")?;
+    std::fs::create_dir_all(&base).map_err(|e| format!("Could not make a folder for the download. {e}"))?;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let mut error = None;
     for attempt in 0..10 {
         let name = format!("Folio-update-{}-{nanos}-{attempt}", std::process::id());
-        let path = std::env::temp_dir().join(name);
+        let path = base.join(name);
         match files::create_private_folder(&path) {
             Ok(()) => return Ok(path),
             Err(e) => error = Some(e),

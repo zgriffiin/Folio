@@ -72,7 +72,7 @@ fn notice_body(ui: &mut Ui, notice: &Notice, progress: Progress, p: &Palette) ->
             working(ui, "Downloading the update…", p);
             ui.add_space(8.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if button(ui, "Cancel", Kind::Secondary).clicked() {
+                if button(ui, "Cancel download", Kind::Secondary).clicked() {
                     action = Some(Action::CancelUpdate);
                 }
             });

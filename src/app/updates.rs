@@ -189,6 +189,13 @@ impl App {
         let Some((setup, download)) = self.updates.ready.take() else {
             return true;
         };
+        // A window opened during the download or the save question would be closed by the
+        // setup, unsaved changes and all, so it is checked again now.
+        if self.updates.updater.other_windows() {
+            self.updates.updater.discard(&download.path);
+            self.updates.other_windows = true;
+            return false;
+        }
         match self.updates.updater.install(&setup, &download) {
             Ok(()) => true,
             Err(error) => {

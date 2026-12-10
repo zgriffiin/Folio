@@ -279,7 +279,7 @@ fn cancel_stops_a_download_that_is_still_running() {
     wait_for(&mut harness, "Update now");
     harness.get_by_label("Update now").click();
     wait_for(&mut harness, DOWNLOADING);
-    harness.get_by_label("Cancel").click();
+    harness.get_by_label("Cancel download").click();
     wait_for(&mut harness, "Update now");
     assert!(harness.query_by_label(DOWNLOADING).is_none());
 
@@ -339,4 +339,32 @@ fn other_folio_windows_must_be_closed_before_the_update() {
     });
     assert_eq!(updater.downloads.load(Ordering::SeqCst), 1);
     assert_eq!(*updater.installed.lock().unwrap(), vec![(setup, true)]);
+}
+
+/// A window opened while the save question is up is found before the setup starts: the setup
+/// would close it, unsaved changes and all.
+#[test]
+fn a_window_opened_during_the_save_question_stops_the_setup() {
+    let files = make_pdfs("update-late-window", &[("u.pdf", &[100.0, 150.0])]);
+    let settings = files[0].with_file_name("settings.txt");
+    std::fs::write(&settings, "update_check=on\n").unwrap();
+    let setup = files[0].with_file_name("Folio-setup-99.0.0.exe");
+    let updater = fake(Some(newer_release(false)));
+    *updater.download.lock().unwrap() = Some(Ok(setup.clone()));
+    let mut harness = start_with_updater(files, Some(settings), updater.clone());
+    wait_for(&mut harness, "u.pdf");
+    harness.get_by_label("Page 1").click();
+    harness.run_steps(2);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    wait_for(&mut harness, "u.pdf (unsaved changes)");
+    wait_for(&mut harness, "Update now");
+    harness.get_by_label("Update now").click();
+    wait_for(&mut harness, "Don't save");
+
+    updater.other_windows.store(true, Ordering::SeqCst);
+    harness.get_by_label("Don't save").click();
+    wait_for(&mut harness, OTHER_WINDOWS);
+    assert!(updater.installed.lock().unwrap().is_empty());
+    assert_eq!(*updater.discarded.lock().unwrap(), vec![setup]);
+    assert!(harness.query_by_label("Update now").is_some());
 }
