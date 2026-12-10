@@ -65,7 +65,7 @@ How Folio stays fast:
 
 ### Find and copy
 
-- **Search** (Ctrl+F) highlights every match on the pages and counts them ("3 of 41 matches"). Case is ignored, a phrase that wraps onto the next line is still found, and a word split by a hyphen at a line end is joined. The matches stay correct while you delete, move or rotate pages.
+- **Search** (Ctrl+F) highlights every match on the pages and counts them ("3 of 41 matches"). Case is ignored, a phrase that wraps onto the next line is still found, and a word split by a hyphen at a line end is joined. The matches stay correct while you delete, move or rotate pages. A search keeps at most 10,000 matches; when a document has more, the count shows "10,000+ matches" and Enter and Shift+Enter go through the ones kept.
 - **Select text** by dragging across words, lines and pages. Double-click selects a word, triple-click a paragraph, Shift+click extends the selection.
 - **Clean copies:** Ctrl+C copies paragraphs as flowing text, with wrapped lines joined and split words rejoined. A copy across pages leaves out running headers, footers and page numbers, so a sentence that runs on to the next page stays whole. Sideways text, such as a stamp in the margin, stays in one piece. Right-click offers "Copy with original line breaks".
 - Scanned pages have no text to select. Folio does no OCR.

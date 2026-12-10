@@ -16,8 +16,8 @@ const MATCH: Color32 = Color32::from_rgba_premultiplied(110, 85, 0, 110);
 const CURRENT: Color32 = Color32::from_rgba_premultiplied(170, 76, 0, 170);
 /// The current match scrolls into view when it is closer than this to the edge of the view.
 const EDGE: f32 = 48.0;
-/// The width of the count of matches in the box, enough for "1234 matches so far…".
-const COUNT_WIDTH: f32 = 130.0;
+/// The width of the count of matches in the box, enough for "10,000 of 10,000+ matches".
+const COUNT_WIDTH: f32 = 160.0;
 
 /// The search box, at the top right of the page view.
 pub fn search_box(app: &mut App, ui: &Ui, p: &Palette) {

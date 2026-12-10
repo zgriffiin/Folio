@@ -97,6 +97,41 @@ fn a_search_finishes_on_a_document_with_more_text_than_the_cache_holds() {
     wait_for(&mut harness, "2 of 40 matches");
 }
 
+/// A search keeps at most 10,000 matches, so a huge document cannot fill the memory. The
+/// count shows that there are more, and Enter and Shift+Enter go through the ones kept.
+#[test]
+fn a_search_keeps_at_most_ten_thousand_matches() {
+    const PAGES: usize = 40;
+    // 10 lines of 30 matches on each page: 12,000 in all.
+    let line = "x ".repeat(30);
+    let items: Vec<(f32, f32, f32, &str)> = (0..10)
+        .map(|n| (40.0, 20.0 + 16.0 * n as f32, 8.0, line.as_str()))
+        .collect();
+    let pages = vec![&items[..]; PAGES];
+    let size = PageSize {
+        width: 612.0,
+        height: 200.0,
+    };
+    let mut harness = start(vec![make_text_pdf("search-cap", size, &pages)]);
+    wait_for(&mut harness, "Viewer page 1");
+    search_for(&mut harness, "x");
+    wait_until(&mut harness, "the search to stop", |h| !h.state().is_busy());
+    assert_eq!(
+        harness.state().search_summary().as_deref(),
+        Some("1 of 10,000+ matches")
+    );
+    assert_eq!(harness.state().search_matches_kept(), 10_000);
+    assert!(
+        harness.state().search_pages_matched() < PAGES,
+        "it stopped reading pages"
+    );
+    enter(&mut harness, false);
+    wait_for(&mut harness, "2 of 10,000+ matches");
+    enter(&mut harness, true);
+    enter(&mut harness, true);
+    wait_for(&mut harness, "10,000 of 10,000+ matches");
+}
+
 /// Steps until the search has matched `target` pages in all, checking that no frame matches
 /// more than `PAGES_PER_FRAME`. Returns the longest frame.
 fn watch(harness: &mut Harness<'_, App>, target: usize) -> Duration {
