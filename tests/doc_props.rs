@@ -24,7 +24,7 @@ fn page() -> impl Strategy<Value = PageRef> {
     (1..4u32, 0..20u32, 0..4u8).prop_map(|(source, index, turns)| PageRef { source, index, turns })
 }
 
-/// Mostly the small turns the UI sends, plus the extremes a caller such as the AI assistant
+/// Mostly the small turns the UI sends, plus the extremes any caller of `Document::apply`
 /// could pass.
 fn turns() -> impl Strategy<Value = i32> {
     prop_oneof![-8..8i32, Just(i32::MAX), Just(i32::MIN), any::<i32>()]

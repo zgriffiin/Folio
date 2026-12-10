@@ -98,14 +98,6 @@ pub fn start_with(files: Vec<PathBuf>, settings: Option<PathBuf>) -> Harness<'st
         .build_eframe(move |cc| App::with_settings(cc, files, settings).unwrap())
 }
 
-/// Like `start_with`, with the API key kept in `key`, never in the user's own folder.
-pub fn start_with_key(files: Vec<PathBuf>, settings: Option<PathBuf>, key: PathBuf) -> Harness<'static, App> {
-    Harness::builder()
-        .with_size([WIDTH, 800.0])
-        .with_step_dt(1.0 / 30.0)
-        .build_eframe(move |cc| App::with_paths(cc, files, settings, Some(key)).unwrap())
-}
-
 /// Opens Settings, chooses where the tabs go (`"Tabs on top"` or `"Tabs on the right"`), and
 /// closes Settings again.
 pub fn choose_tabs(harness: &mut Harness<'_, App>, choice: &str) {

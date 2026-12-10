@@ -2,7 +2,7 @@
 //!
 //! A document is a list of references to pages in loaded source PDFs. Edits change only this
 //! list, so they are cheap and easy to undo. The real PDF is built when the document is saved.
-//! Buttons, drag and drop, and the AI assistant all change documents through [`Edit`].
+//! Buttons, shortcuts, and drag and drop all change documents through [`Edit`].
 
 use std::fmt;
 

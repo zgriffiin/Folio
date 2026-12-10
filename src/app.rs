@@ -12,7 +12,6 @@ mod tabs;
 mod text;
 mod text_cache;
 
-use crate::api_key;
 use crate::doc::{Document, Edit, PageRef, SourceId};
 use crate::engine::PageSize;
 use crate::fsutil::same_path;
@@ -23,7 +22,7 @@ use crate::theme;
 use crate::worker::{Command, Worker};
 use eframe::egui;
 pub use goto::GoTo;
-pub use prefs::{KeyState, SettingsWindow};
+pub use prefs::SettingsWindow;
 pub use search::{PAGES_PER_FRAME, Search};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -124,8 +123,6 @@ pub enum Action {
     SetTabsAt(TabsAt),
     OpenSettings,
     CloseSettings,
-    SaveApiKey,
-    RemoveApiKey,
     /// Copy the selected text; `true` joins lines that wrapped inside a paragraph.
     CopyText(bool),
     SelectAllText,
@@ -180,8 +177,6 @@ pub struct App {
     settings_writer: Option<settings_writer::SettingsWriter>,
     /// Lets background threads wake the window.
     egui_ctx: egui::Context,
-    /// Where the encrypted API key is kept; `None` keeps no key.
-    key_path: Option<PathBuf>,
     pub(crate) settings_window: prefs::SettingsWindow,
     /// Page text by source page; `None` while the worker reads it.
     texts: text_cache::TextCache,
@@ -202,26 +197,15 @@ const LETTER: PageSize = PageSize {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> Result<Self, String> {
-        Self::with_paths(cc, files, settings::default_path(), api_key::default_path())
+        Self::with_settings(cc, files, settings::default_path())
     }
 
     /// Like `new`, with settings read from and saved to `settings_path` instead of the user's
-    /// own file, and no place to keep the API key.
+    /// own file. With `None`, settings are kept for this run only.
     pub fn with_settings(
         cc: &eframe::CreationContext<'_>,
         files: Vec<PathBuf>,
         settings_path: Option<PathBuf>,
-    ) -> Result<Self, String> {
-        Self::with_paths(cc, files, settings_path, None)
-    }
-
-    /// Like `with_settings`, with the API key kept in `key_path`. With `None` for a path, that
-    /// part is kept for this run only (settings) or cannot be saved (the key).
-    pub fn with_paths(
-        cc: &eframe::CreationContext<'_>,
-        files: Vec<PathBuf>,
-        settings_path: Option<PathBuf>,
-        key_path: Option<PathBuf>,
     ) -> Result<Self, String> {
         theme::setup(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
@@ -249,7 +233,6 @@ impl App {
             settings_path,
             settings_writer: None,
             egui_ctx: cc.egui_ctx.clone(),
-            key_path,
             settings_window: prefs::SettingsWindow::default(),
             texts: text_cache::TextCache::new(text_cache::LIMIT),
             frame: 0,
@@ -332,8 +315,6 @@ impl App {
             Action::SetTabsAt(tabs_at) => self.set_tabs_at(tabs_at),
             Action::OpenSettings => self.open_settings(),
             Action::CloseSettings => self.close_settings(),
-            Action::SaveApiKey => self.save_api_key(),
-            Action::RemoveApiKey => self.remove_api_key(),
             Action::CopyText(reflow) => self.copy_selection(ctx, reflow),
             Action::SelectAllText => self.select_all_text(),
             Action::OpenSearch => self.open_search(),
