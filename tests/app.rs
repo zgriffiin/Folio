@@ -343,3 +343,46 @@ fn files_sent_from_explorer_open_as_tabs_and_an_open_file_switches_to_its_tab() 
         "no tab was added"
     );
 }
+
+#[test]
+fn files_sent_to_a_closing_window_are_left_for_the_sender() {
+    let files = make_pdfs(
+        "closing",
+        &[("n.pdf", &[100.0]), ("o.pdf", &[200.0]), ("p.pdf", &[300.0])],
+    );
+    let mut harness = start(vec![files[0].clone()]);
+    let (postbox, inbox) = folio::instance::inbox();
+    harness.state_mut().receive_files(inbox);
+    wait_for(&mut harness, "n.pdf");
+    harness.get_by_label("Page 1").click();
+    harness.run_steps(2);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    wait_for(&mut harness, "n.pdf (unsaved changes)");
+
+    // The user closes the window; it asks about the unsaved change.
+    let root = egui::ViewportId::ROOT;
+    let close = egui::ViewportEvent::Close;
+    harness
+        .input_mut()
+        .viewports
+        .entry(root)
+        .or_default()
+        .events
+        .push(close);
+    wait_for(&mut harness, "Save changes before closing?");
+
+    // A file sent now is not taken, so its sender opens a window of its own for it.
+    let ticket = postbox.post(vec![files[1].clone()]).unwrap();
+    settle(&mut harness);
+    assert!(!ticket.wait(Duration::ZERO), "the closing window took the file");
+
+    // When the user keeps the window open, it takes files again, and never the one given back.
+    harness.get_by_label("Cancel").click();
+    let ticket = postbox.post(vec![files[2].clone()]).unwrap();
+    wait_for(&mut harness, "Close p.pdf");
+    assert!(ticket.wait(Duration::ZERO));
+    assert!(
+        harness.query_by_label("Close o.pdf").is_none(),
+        "the file given back opened"
+    );
+}

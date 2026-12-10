@@ -1,9 +1,10 @@
 //! Opening files: from the Open dialog, dropped on the window, or sent by another Folio.
 
-use super::App;
+use super::{App, Closing};
 use crate::fsutil::same_path;
 use crate::instance::Inbox;
 use crate::worker::Command;
+use eframe::egui;
 use std::path::PathBuf;
 
 impl App {
@@ -45,10 +46,23 @@ impl App {
     }
 
     /// Opens the files that arrived since the last frame. It runs even while the window is
-    /// minimized, so the sender learns at once that the files were taken.
-    pub(crate) fn open_received(&mut self) {
+    /// minimized, so the sender learns at once that the files were taken. A closing window
+    /// takes none: its sender gets them back after its wait and opens a window of its own.
+    pub(crate) fn open_received(&mut self, ctx: &egui::Context) {
+        if self.closing_window(ctx) {
+            return;
+        }
         if let Some(paths) = self.inbox.as_ref().and_then(Inbox::take) {
             self.open(paths);
         }
+    }
+
+    /// True while the window is closing or asks whether to: it was asked to close, waits for
+    /// saves, or shows the question about unsaved changes. The user may still cancel.
+    fn closing_window(&self, ctx: &egui::Context) -> bool {
+        self.quit_ready
+            || self.waiting_to_quit()
+            || matches!(self.closing, Some(Closing::App))
+            || ctx.input(|i| i.viewport().close_requested())
     }
 }
