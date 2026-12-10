@@ -30,12 +30,8 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context, p: &Palette) {
     app.actions.extend(actions);
 }
 
-fn heading(ui: &mut Ui, p: &Palette, text: &str) {
-    ui.label(RichText::new(text).font(theme::bold(15.0)).color(p.text));
-}
-
 fn tab_position(ui: &mut Ui, p: &Palette, current: TabsAt, actions: &mut Vec<Action>) {
-    heading(ui, p, "Tab position");
+    ui.label(RichText::new("Tab position").font(theme::bold(15.0)).color(p.text));
     for (label, value) in [("Tabs on top", TabsAt::Top), ("Tabs on the right", TabsAt::Right)] {
         if ui.radio(current == value, label).clicked() {
             actions.push(Action::SetTabsAt(value));

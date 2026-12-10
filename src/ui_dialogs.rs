@@ -13,7 +13,7 @@ enum Choice {
     Cancel,
 }
 
-fn dialog_frame(p: &Palette) -> Frame {
+pub(crate) fn dialog_frame(p: &Palette) -> Frame {
     Frame::new()
         .fill(p.surface)
         .corner_radius(CornerRadius::same(12))

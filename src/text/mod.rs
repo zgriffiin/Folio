@@ -114,6 +114,19 @@ impl PageText {
     }
 }
 
+/// The letters a ligature stands for, such as "fi" for "ﬁ". Copy and search spell them out.
+fn ligature(ch: char) -> Option<&'static str> {
+    Some(match ch {
+        'ﬀ' => "ff",
+        'ﬁ' => "fi",
+        'ﬂ' => "fl",
+        'ﬃ' => "ffi",
+        'ﬄ' => "ffl",
+        'ﬅ' | 'ﬆ' => "st",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

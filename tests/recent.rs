@@ -19,7 +19,7 @@ fn recent_files_are_listed_reopened_and_kept_between_runs() {
     // The folder name holds `=`, which the settings file must keep intact.
     let files = make_pdfs("recent=eq", &[("a.pdf", &[100.0]), ("b.pdf", &[200.0])]);
     let settings = files[0].with_file_name("settings.txt");
-    let mut harness = start_with(files.clone(), Some(settings.clone()));
+    let mut harness = start_with(files, Some(settings.clone()));
     wait_for(&mut harness, "a.pdf");
     wait_for(&mut harness, "b.pdf");
 

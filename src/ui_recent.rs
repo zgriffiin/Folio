@@ -34,7 +34,8 @@ pub fn menu_button(app: &mut App, ui: &mut Ui, p: &Palette, height: f32) {
         app.check_recent(ui.ctx());
     }
     let chosen = egui::Popup::menu(&resp).show(|ui| menu_items(app, ui));
-    app.actions.extend(chosen.and_then(|c| c.inner).map(Action::OpenRecent));
+    app.actions
+        .extend(chosen.and_then(|c| c.inner).map(|path| Action::Open(vec![path])));
 }
 
 fn menu_items(app: &App, ui: &mut Ui) -> Option<PathBuf> {
@@ -76,5 +77,5 @@ pub fn start_list(app: &mut App, ui: &mut Ui, p: &Palette) {
             chosen = Some(path.clone());
         }
     }
-    app.actions.extend(chosen.map(Action::OpenRecent));
+    app.actions.extend(chosen.map(|path| Action::Open(vec![path])));
 }

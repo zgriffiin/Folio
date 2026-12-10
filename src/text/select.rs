@@ -144,27 +144,19 @@ impl PageText {
         };
         match class(c.ch) {
             Class::Other => i..i + 1,
-            Class::Space => self.run(i, |ch| class(ch) == Class::Space),
-            Class::Word => {
-                let (mut start, mut end) = (i, i + 1);
-                while start > 0 && self.joins_word(start - 1) {
-                    start -= 1;
-                }
-                while end < self.chars.len() && self.joins_word(end) {
-                    end += 1;
-                }
-                start..end
-            }
+            Class::Space => self.run(i, |j| class(self.chars[j].ch) == Class::Space),
+            Class::Word => self.run(i, |j| self.joins_word(j)),
         }
     }
 
-    fn run(&self, i: usize, keep: impl Fn(char) -> bool) -> Range<usize> {
+    /// The characters around `i` for which `keep` holds, and `i` itself.
+    fn run(&self, i: usize, keep: impl Fn(usize) -> bool) -> Range<usize> {
         let mut start = i;
-        while start > 0 && keep(self.chars[start - 1].ch) {
+        while start > 0 && keep(start - 1) {
             start -= 1;
         }
         let mut end = i + 1;
-        while end < self.chars.len() && keep(self.chars[end].ch) {
+        while end < self.chars.len() && keep(end) {
             end += 1;
         }
         start..end

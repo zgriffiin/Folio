@@ -35,7 +35,7 @@ impl App {
             }
         }
         if tab_idle && self.close_after_save.remove(&tab_id) {
-            self.close_or_ask_again(tab_id);
+            self.request_close_tab(tab_id);
         }
         if let Some(discard) = self.quit_after_saves
             && self.saving.is_empty()
@@ -54,16 +54,6 @@ impl App {
         tab.doc.mark_saved(pages);
         let text = format!("Saved {}.", tab.name);
         self.tell(text, false);
-    }
-
-    /// Closes a tab after "Save", unless it was edited while the save ran.
-    fn close_or_ask_again(&mut self, tab_id: u64) {
-        let modified = self.tabs.iter().any(|t| t.id == tab_id && t.doc.is_modified());
-        if modified {
-            self.closing = Some(Closing::Tab(tab_id));
-        } else {
-            self.close_tab_now(tab_id);
-        }
     }
 
     pub(super) fn save_active(&mut self, choose_path: bool) {
@@ -103,7 +93,6 @@ impl App {
         if modified {
             self.closing = Some(Closing::Tab(id));
         } else if self.saving.contains_key(&id) {
-            // Close once the running save has finished.
             self.close_after_save.insert(id);
         } else {
             self.close_tab_now(id);

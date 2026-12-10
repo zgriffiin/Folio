@@ -4,8 +4,8 @@ use crate::app::{Action, App};
 use crate::theme::{self, Palette};
 use crate::widgets::{Kind, button};
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Modal, RichText, Role, Sense, Stroke,
-    StrokeKind, TextEdit, Ui, WidgetInfo, vec2,
+    self, Align, Color32, CornerRadius, FontId, Id, Key, Layout, Modal, RichText, Role, Sense, Stroke, StrokeKind,
+    TextEdit, Ui, WidgetInfo, vec2,
 };
 
 /// "Page N of M", drawn as a button. Clicking it opens the box for typing a page number.
@@ -44,13 +44,7 @@ pub fn goto_dialog(app: &mut App, ctx: &egui::Context, p: &Palette) {
     let Some(goto) = app.goto.as_mut() else { return };
     let (mut submit, mut cancel) = (false, ctx.input(|i| i.key_pressed(Key::Escape)));
     Modal::new(Id::unique("goto-dialog"))
-        .frame(
-            Frame::new()
-                .fill(p.surface)
-                .corner_radius(12)
-                .stroke(egui::Stroke::new(1.0, p.border))
-                .inner_margin(Margin::same(24)),
-        )
+        .frame(crate::ui_dialogs::dialog_frame(p))
         .show(ctx, |ui| {
             ui.set_width(300.0);
             let title = format!("Go to page (1–{count})");

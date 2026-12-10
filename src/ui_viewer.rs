@@ -80,7 +80,7 @@ fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {
     };
     let (rects, content) = layout(app, scale, view_width);
     let mut area = egui::ScrollArea::both().id_salt(("viewer", tab_id)).auto_shrink(false);
-    if let Some(index) = scroll_to.filter(|&i| i < rects.len()) {
+    if let Some(index) = jumped {
         area = area.vertical_scroll_offset(rects[index].top() - MARGIN);
     }
     let ppp = ui.ctx().pixels_per_point();

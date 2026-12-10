@@ -22,7 +22,6 @@ use crate::theme;
 use crate::worker::{Command, Worker};
 use eframe::egui;
 pub use goto::GoTo;
-pub use prefs::SettingsWindow;
 pub use search::{PAGES_PER_FRAME, Search};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -116,8 +115,6 @@ pub enum Action {
     InsertBlank(bool),
     /// Open the box for typing a page number.
     OpenGoTo,
-    /// Open a file from the recent files list.
-    OpenRecent(PathBuf),
     SetZoom(Zoom),
     ZoomBy(f32),
     SetTabsAt(TabsAt),
@@ -283,8 +280,6 @@ impl App {
         });
     }
 
-    // ------------------------------------------------------------ actions
-
     pub(crate) fn apply_actions(&mut self, ctx: &egui::Context) {
         for action in std::mem::take(&mut self.actions) {
             self.apply(ctx, action);
@@ -309,7 +304,6 @@ impl App {
             Action::CopyToNewTab => self.copy_to_new_tab(),
             Action::InsertBlank(after) => self.insert_blank(after),
             Action::OpenGoTo => self.open_goto(),
-            Action::OpenRecent(path) => self.open(vec![path]),
             Action::SetZoom(zoom) => self.set_zoom(zoom),
             Action::ZoomBy(factor) => self.zoom_by(factor),
             Action::SetTabsAt(tabs_at) => self.set_tabs_at(tabs_at),

@@ -48,7 +48,8 @@ pub fn copy_text(slices: &[PageSlice], reflow: bool) -> String {
         }
         out.push_str(&piece.text);
     }
-    out.trim_end().to_string()
+    out.truncate(out.trim_end().len());
+    out
 }
 
 /// The selected parts of the lines of one page, but for the lines in `skip`.
@@ -82,18 +83,12 @@ fn pieces(page: usize, slice: &PageSlice, skip: &[usize]) -> Vec<Piece> {
 fn plain(c: &TextChar, ends_line: bool) -> String {
     let text = match c.ch {
         _ if c.hyphen => "-",
-        'ﬀ' => "ff",
-        'ﬁ' => "fi",
-        'ﬂ' => "fl",
-        'ﬃ' => "ffi",
-        'ﬄ' => "ffl",
-        'ﬅ' | 'ﬆ' => "st",
         '\u{00A0}' | '\u{2007}' | '\u{202F}' => " ",
         // A soft hyphen shows only where it splits a word at the end of a line.
         '\u{00AD}' if ends_line => "-",
         '\u{00AD}' | '\u{200B}' | '\u{FEFF}' | '\u{FFFE}' | '\u{FFFF}' => "",
         ch if ch.is_control() && ch != '\t' => "",
-        ch => return ch.to_string(),
+        ch => return super::ligature(ch).map_or_else(|| ch.to_string(), String::from),
     };
     text.to_string()
 }
@@ -110,13 +105,10 @@ fn join(out: &mut String, prev: &Piece, next: &Piece, reflow: bool) {
         // A sentence that runs on to the next page. A table row, with its tabs, never does.
         !prev.row && !next.row && !super::ends_sentence(&prev.text) && starts_lowercase(&next.text)
     };
-    if !(reflow && same_paragraph) {
-        out.truncate(out.trim_end().len());
-        out.push('\n');
-        return;
-    }
     out.truncate(out.trim_end().len());
-    if prev.hyphen && starts_lowercase(&next.text) {
+    if !(reflow && same_paragraph) {
+        out.push('\n');
+    } else if prev.hyphen && starts_lowercase(&next.text) {
         out.pop();
     } else {
         out.push(' ');

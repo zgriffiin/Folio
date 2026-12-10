@@ -1,7 +1,7 @@
 //! Page text: loading it on the worker, selecting it, and copying it.
 
 use super::App;
-use super::text_cache::Key;
+use super::text_cache::{Key, key};
 use crate::doc::{PageRef, SourceId};
 use crate::text::{PageSlice, PageText, TextPos, TextSelection, Unit, Waiting, copy_text};
 use eframe::egui;
@@ -52,12 +52,7 @@ impl App {
                 let (first, last) = copy_span(selection, pages.len());
                 positions.extend(first..=last);
             }
-            keep.extend(
-                positions
-                    .iter()
-                    .filter_map(|&i| pages.get(i))
-                    .map(|p| (p.source, p.index)),
-            );
+            keep.extend(positions.iter().filter_map(|&i| pages.get(i)).map(|&p| key(p)));
         }
         keep.extend(
             self.tab()

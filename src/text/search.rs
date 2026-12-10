@@ -105,7 +105,7 @@ fn fold(chars: impl Iterator<Item = (char, bool, bool)>) -> (Vec<char>, Vec<usiz
             continue;
         }
         if ch.is_whitespace() && !hyphen {
-            out.gap.get_or_insert((i, false)).1 |= matches!(ch, '\r' | '\n');
+            out.gap.get_or_insert((i, false)).1 |= super::is_break(ch);
         } else {
             out.push(ch, hyphen, i);
         }
@@ -115,8 +115,7 @@ fn fold(chars: impl Iterator<Item = (char, bool, bool)>) -> (Vec<char>, Vec<usiz
 
 /// Invisible marks, which are neither text nor a gap.
 fn ignored(ch: char) -> bool {
-    matches!(ch, '\u{00AD}' | '\u{200B}' | '\u{FEFF}' | '\u{FFFE}' | '\u{FFFF}')
-        || (ch.is_control() && !ch.is_whitespace())
+    matches!(ch, '\u{200B}' | '\u{FEFF}' | '\u{FFFE}' | '\u{FFFF}') || (ch.is_control() && !ch.is_whitespace())
 }
 
 #[derive(Default)]
@@ -169,20 +168,17 @@ impl Folded {
 
 /// The lowercase characters `ch` stands for.
 fn spelled(ch: char) -> Vec<char> {
-    let ligature = match ch {
-        'ﬀ' => "ff",
-        'ﬁ' => "fi",
-        'ﬂ' => "fl",
-        'ﬃ' => "ffi",
-        'ﬄ' => "ffl",
-        'ﬅ' | 'ﬆ' => "st",
+    let letters = match ch {
         // Letters whose lowercase form is not the one case-insensitive matching uses.
         'ß' | 'ẞ' => "ss",
         'ς' => "σ",
         'ſ' => "s",
-        _ => return ch.to_lowercase().collect(),
+        _ => match super::ligature(ch) {
+            Some(letters) => letters,
+            None => return ch.to_lowercase().collect(),
+        },
     };
-    ligature.chars().collect()
+    letters.chars().collect()
 }
 
 #[cfg(test)]
