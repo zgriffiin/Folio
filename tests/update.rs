@@ -152,7 +152,7 @@ fn update_now_asks_about_unsaved_changes_before_starting_the_setup() {
 
     wait_for(&mut harness, "Update now");
     harness.get_by_label("Update now").click();
-    wait_for(&mut harness, "Save changes before closing?");
+    wait_for(&mut harness, "Save changes before Folio updates?");
     harness.get_by_label("Cancel").click();
     wait_for(&mut harness, "Update now");
     assert!(updater.installed.lock().unwrap().is_empty());

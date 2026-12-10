@@ -51,7 +51,7 @@ fn updates(ui: &mut Ui, p: &Palette, on: bool, actions: &mut Vec<Action>) {
         actions.push(Action::SetUpdateCheck(checked));
     }
     ui.label(
-        RichText::new("Folio connects to the internet only for this check, and to download an update you ask for.")
+        RichText::new("Folio connects to GitHub only for this check, and to download an update you ask for.")
             .size(12.0)
             .color(p.text_weak),
     );

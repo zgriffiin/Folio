@@ -24,17 +24,27 @@ pub fn update_notice(app: &mut App, ctx: &egui::Context, p: &Palette) {
                     .color(p.text),
             );
             ui.add_space(4.0);
-            if ui.link("What's new").clicked() {
+            let can_install = notice.found.setup.is_some();
+            let link = if can_install {
+                "What's new"
+            } else {
+                "Download it from the release page"
+            };
+            if ui.link(link).clicked() {
                 action = Some(Action::OpenReleasePage);
             }
-            if notice.found.setup.is_none() && ui.link("Download it from the release page").clicked() {
-                action = Some(Action::OpenReleasePage);
+            if can_install && !busy {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Update now closes Folio, installs the update, and opens Folio again.")
+                        .color(p.text_weak),
+                );
             }
             ui.add_space(12.0);
             if busy {
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(14.0));
-                    ui.label(RichText::new("Getting the update ready…").color(p.text_weak));
+                    ui.label(RichText::new("Downloading the update…").color(p.text_weak));
                 });
                 return;
             }
