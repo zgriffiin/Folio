@@ -68,7 +68,8 @@ impl Search {
             }
         }
         // Pages that came back, as with an undo, can bring the matches kept over the limit.
-        self.full |= self.kept >= MAX_MATCHES;
+        // Exactly the limit is not over it: `keep` stops the search if another match turns up.
+        self.full |= self.kept > MAX_MATCHES;
     }
 
     /// The matches of a page to keep: all of them, unless that would keep more than

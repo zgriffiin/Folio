@@ -139,6 +139,22 @@ fn pages_that_come_back_after_an_undo_cannot_overflow_the_limit() {
     assert_eq!(search.summary().as_deref(), Some("10,000+ matches"));
 }
 
+/// A document with exactly the limit of matches is not "more than" the limit after an edit.
+#[test]
+fn exactly_the_limit_stays_exact_after_an_edit() {
+    let pages = pages(2);
+    let mut search = Search::new();
+    search.query = Query::new("x");
+    for (&page, count) in pages.iter().zip([6_000, 4_000]) {
+        search.results.insert(key(page), vec![0..1; count]);
+    }
+    search.refresh(&pages, 1, 0);
+    search.refresh(&pages, 2, 0);
+    search.rebuild(&pages);
+    assert!(!search.full, "exactly the limit is not more than it");
+    assert_eq!(search.summary().as_deref(), Some("10,000 matches"));
+}
+
 #[test]
 fn a_current_match_past_the_end_of_a_page_read_again_is_dropped() {
     let pages = pages(3);
