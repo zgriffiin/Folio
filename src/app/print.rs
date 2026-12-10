@@ -116,8 +116,11 @@ impl App {
             PrintEnd::Done => self.tell(format!("Sent {} to the printer.", printing.name), false),
             PrintEnd::Cancelled => self.tell("Printing was cancelled.", false),
             PrintEnd::Failed(error) => {
-                // The window stays open, so the user can read why the print failed.
-                self.quit_after_saves = None;
+                // The window stays open, so the user can read why the print failed. A close for
+                // an update is over too: its setup is deleted, as after a failed save.
+                if self.quit_after_saves.take().is_some() {
+                    self.cancel_update();
+                }
                 self.tell(format!("Could not print {}. {error}", printing.name), true);
             }
         }

@@ -11,6 +11,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use folio::app::App;
 use folio::doc::PageRef;
 use folio::print::NotStarted;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -308,4 +310,70 @@ fn printing_unsaved_edits_prints_them_and_changes_nothing() {
     undo(&mut harness, 2);
     assert_eq!(pages(&harness), original);
     assert!(!harness.state().tab().unwrap().doc.can_undo());
+}
+
+/// Starts a print of `u.pdf`, then clicks "Update now" with the update downloaded at once: Folio
+/// waits to close for the update until the print has ended. Returns the app, the print fake,
+/// the update fake and the path of the fake setup.
+fn update_while_printing(
+    test: &str,
+) -> (
+    Harness<'static, App>,
+    common::fake_print::Fake,
+    Arc<FakeUpdater>,
+    PathBuf,
+) {
+    let files = make_pdfs(test, &[("u.pdf", &[100.0, 110.0])]);
+    let settings = files[0].with_file_name("settings.txt");
+    std::fs::write(&settings, "update_check=on\n").unwrap();
+    let setup = files[0].with_file_name("Folio-setup-99.0.0.exe");
+    let updater = Arc::new(FakeUpdater {
+        found: Some(newer_release(false)),
+        download: std::sync::Mutex::new(Some(Ok(setup.clone()))),
+        ..FakeUpdater::default()
+    });
+    let mut harness = start_with_updater(files, Some(settings), updater.clone());
+    let fake = fake(&mut harness, true);
+    wait_for(&mut harness, "u.pdf");
+    harness.get_by_label(PRINT).click();
+    wait_for(&mut harness, "Printing page 1 of 2");
+    wait_for(&mut harness, "Update now");
+    harness.get_by_label("Update now").click();
+    wait_for(&mut harness, "Finishing printing before closing…");
+    for _ in 0..5 {
+        harness.step();
+        assert!(!close_sent(&harness), "the window closed in the middle of the print");
+        assert!(
+            updater.installed.lock().unwrap().is_empty(),
+            "the setup started during the print"
+        );
+    }
+    (harness, fake, updater, setup)
+}
+
+#[test]
+fn an_update_starts_its_setup_only_after_the_print_has_ended() {
+    let (mut harness, fake, updater, setup) = update_while_printing("print-update");
+    for _ in 0..2 {
+        fake.permits.send(()).unwrap();
+    }
+    wait_until(&mut harness, "the window to close", close_sent);
+    assert_eq!(*updater.installed.lock().unwrap(), vec![(setup, true)]);
+    assert_eq!(fake.record.lock().unwrap().calls, ["begin", "finish"]);
+}
+
+/// A print that fails while Folio waits to close for an update ends the close: the window
+/// stays open, and the downloaded setup is deleted, as after a failed save.
+#[test]
+fn a_print_that_fails_while_updating_cancels_the_update() {
+    let (mut harness, fake, updater, setup) = update_while_printing("print-update-fail");
+    drop(fake.permits);
+    wait_until(&mut harness, "the print error", |h| {
+        h.query_by_label_contains("Could not print u.pdf.").is_some()
+    });
+    harness.run_steps(5);
+    assert!(!close_sent(&harness), "the window closed over the error");
+    assert!(updater.installed.lock().unwrap().is_empty());
+    assert_eq!(*updater.discarded.lock().unwrap(), vec![setup]);
+    wait_for(&mut harness, "Update now");
 }
