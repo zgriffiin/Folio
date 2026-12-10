@@ -115,13 +115,10 @@ fn check_move(before: &[PageRef], moved: &[usize], to: usize, after: &[PageRef],
     let stay = |range: std::ops::Range<usize>| -> Vec<PageRef> {
         range.filter(|i| !moved.contains(i)).map(|i| before[i]).collect()
     };
-    let expected: Vec<_> = stay(0..to)
-        .into_iter()
-        .chain(block)
-        .chain(stay(to..before.len()))
-        .collect();
+    let head = stay(0..to);
+    let start = head.len();
+    let expected: Vec<_> = head.into_iter().chain(block).chain(stay(to..before.len())).collect();
     assert_eq!(after, expected.as_slice(), "move");
-    let start = stay(0..to).len();
     assert_eq!(affected, (start..start + moved.len()).collect::<Vec<_>>().as_slice());
 }
 

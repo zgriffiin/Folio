@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use egui::{Key, Modifiers};
+use egui::{Key, Modifiers, PointerButton};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use folio::app::App;
@@ -170,6 +170,75 @@ fn results_follow_their_pages_through_a_delete_a_move_and_undo() {
     wait_for(&mut harness, "1 of 4 matches");
     // The whole document was matched once: edits did not read or match a page again.
     assert_eq!(harness.state().search_pages_matched(), 4);
+}
+
+/// A tab can open in the middle of a frame, when dragged pages hover it. Its search must not
+/// look for a match on a page that was deleted while the tab was in the background.
+#[test]
+fn a_tab_opened_by_dragged_pages_survives_a_deleted_match_page() {
+    let text = make_text_pdf("search-stale", TALL, &APPLES);
+    let other = make_pdfs("search-stale-other", &[("b.pdf", &[300.0])]).remove(0);
+    let mut harness = start(vec![text, other]);
+    wait_for(&mut harness, "b.pdf");
+    harness.get_by_label("text.pdf").click();
+    wait_for(&mut harness, "Viewer page 1");
+    // Only pages in view keep their text, so showing the match again must read page 4 again.
+    harness.state_mut().limit_text_cache(1);
+    click_page(&mut harness, 4);
+    search_for(&mut harness, "last apple");
+    wait_for(&mut harness, "1 of 1 match");
+    harness.get_by_label("Page 4 of 4").click();
+    wait_for(&mut harness, "Page number");
+    harness.get_by_label("Page number").type_text("1");
+    harness.get_by_label("Go").click();
+    wait_for(&mut harness, "Page 1 of 4");
+    harness.run_steps(5);
+
+    // The match is asked for again. Before page 4's text is back, the selected page 4 is
+    // deleted and b.pdf becomes active, in one frame.
+    harness.get_by_label("Next match (Enter)").click();
+    harness.step();
+    delete_and_click(&mut harness, "b.pdf");
+    wait_for(&mut harness, "Page 1 of 1");
+    wait_for(&mut harness, "text.pdf (unsaved changes)");
+
+    // A page of b.pdf dragged over the text.pdf tab opens it after a moment.
+    let (from, to) = (
+        center(&harness, "Page 1"),
+        center(&harness, "text.pdf (unsaved changes)"),
+    );
+    harness.hover_at(from);
+    harness.step();
+    harness.drag_at(from);
+    harness.step();
+    harness.hover_at(to);
+    wait_for(&mut harness, "Page 3");
+    harness.drop_at(to);
+    wait_for(&mut harness, "Page 4");
+}
+
+/// Presses Delete and clicks `label` in one frame. The harness runs a frame for each queued
+/// event, so the events go straight into one frame's input instead.
+fn delete_and_click(harness: &mut Harness<'_, App>, label: &str) {
+    let pos = center(harness, label);
+    let press = |pressed| egui::Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let input = harness.input_mut();
+    input.events.push(egui::Event::PointerMoved(pos));
+    input.events.push(egui::Event::Key {
+        key: Key::Delete,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+        repeat: false,
+        physical_key: None,
+    });
+    input.events.push(press(true));
+    input.events.push(press(false));
+    harness.step();
 }
 
 #[test]

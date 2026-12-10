@@ -9,7 +9,7 @@
 //! Matches belong to source pages, not to positions, so edits only change which pages count
 //! and in what order. Typing waits for a short pause before the search starts again.
 
-use super::text_cache::{Key, Reader};
+use super::text_cache::{Key, Reader, key};
 use super::{App, Tab};
 use crate::doc::PageRef;
 use crate::text::{Query, find_matches};
@@ -25,10 +25,6 @@ const WINDOW: usize = 4;
 /// The most pages one frame matches, and the most time it spends on it.
 pub const PAGES_PER_FRAME: usize = 32;
 const FRAME_BUDGET: Duration = Duration::from_millis(4);
-
-fn key(page: PageRef) -> Key {
-    (page.source, page.index)
-}
 
 /// The open search box of a tab, and what the search found.
 #[derive(Default)]
@@ -158,7 +154,7 @@ impl Search {
             return;
         }
         let view = view.min(pages.len());
-        let mut seen: HashSet<Key> = self.reading.iter().map(|&p| key(p)).collect();
+        let mut seen: HashSet<Key> = self.reading_keys().collect();
         for &page in pages[view..].iter().chain(&pages[..view]) {
             if !self.results.contains_key(&key(page)) && seen.insert(key(page)) {
                 self.pending.push_back(page);

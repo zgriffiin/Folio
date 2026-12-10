@@ -15,6 +15,10 @@ use std::sync::Arc;
 /// A page of a source PDF.
 pub type Key = (SourceId, u32);
 
+pub(super) fn key(page: PageRef) -> Key {
+    (page.source, page.index)
+}
+
 /// The most characters of page text kept: about 50 to 100 MB.
 pub const LIMIT: usize = 2_000_000;
 
@@ -62,7 +66,7 @@ impl TextCache {
     /// The text of a page, or `None` while the worker reads it. The first call, or the first
     /// after the page was let go, asks for it.
     pub fn page_text(&mut self, page: PageRef, worker: &Worker, frame: u64) -> Option<Arc<PageText>> {
-        let key = (page.source, page.index);
+        let key = key(page);
         match self.entries.get_mut(&key) {
             Some(Entry::Ready { text, used }) => {
                 *used = frame;

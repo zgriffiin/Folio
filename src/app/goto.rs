@@ -50,7 +50,7 @@ impl App {
             Err(error) => {
                 self.goto = Some(GoTo {
                     error: Some(error),
-                    // The user keeps typing in the box.
+                    // Enter took the keyboard from the box; give it back to correct the number.
                     fresh: true,
                     ..goto
                 });

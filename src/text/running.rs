@@ -55,10 +55,7 @@ fn candidates(page: &PageText) -> Vec<Candidate> {
             if y > top && y < bottom {
                 return None;
             }
-            let text: String = page.chars[page.lines[line].chars.clone()]
-                .iter()
-                .map(|c| c.ch)
-                .collect();
+            let text = super::paragraphs::line_text(&page.chars, &page.lines[line]);
             let letters = text
                 .chars()
                 .filter(|c| c.is_alphabetic())

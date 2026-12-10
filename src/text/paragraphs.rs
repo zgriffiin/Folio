@@ -19,7 +19,7 @@ fn usual_gap(lines: &[Line]) -> f32 {
     gaps[(gaps.len() - 1) / 2].max(0.0)
 }
 
-fn line_text(chars: &[TextChar], line: &Line) -> String {
+pub(super) fn line_text(chars: &[TextChar], line: &Line) -> String {
     chars[line.chars.clone()].iter().map(|c| c.ch).collect()
 }
 

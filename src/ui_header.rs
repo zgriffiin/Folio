@@ -23,10 +23,10 @@ enum Item {
     },
 }
 
-fn tool(icon: &'static str, label: &str, enabled: bool, action: Action) -> Item {
+fn tool(icon: &'static str, label: impl Into<String>, enabled: bool, action: Action) -> Item {
     Item::Tool {
         icon,
-        label: label.to_string(),
+        label: label.into(),
         enabled,
         action,
     }
@@ -43,7 +43,7 @@ fn edit_tools(tab: &Tab) -> Vec<Item> {
         } else {
             format!("{label}: select pages first")
         };
-        tool(icon, &label, has_selection, action)
+        tool(icon, label, has_selection, action)
     };
     let rotate = |turns| {
         Action::Edit(Edit::Rotate {
@@ -62,9 +62,7 @@ fn edit_tools(tab: &Tab) -> Vec<Item> {
         page_tool(
             icon::DELETE,
             "Delete pages (Delete)",
-            Action::Edit(Edit::Delete {
-                pages: selected.clone(),
-            }),
+            Action::Edit(Edit::Delete { pages: selected }),
         ),
         page_tool(
             icon::COPY,

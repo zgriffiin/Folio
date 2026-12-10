@@ -21,6 +21,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Folio",
         options,
-        Box::new(move |cc| Ok(Box::new(folio::app::App::new(cc, files).map_err(|e| e.to_string())?))),
+        Box::new(move |cc| Ok(Box::new(folio::app::App::new(cc, files)?))),
     )
 }

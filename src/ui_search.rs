@@ -117,11 +117,10 @@ pub fn reveal(app: &mut App, ui: &Ui, pages: &[PageRef], screen: &[Rect], area: 
     let Some((position, k)) = search.current() else {
         return;
     };
-    let (Some(&page), Some(&rect), Some(range)) = (
-        pages.get(position),
-        screen.get(position),
-        search.matches_on(pages[position]).get(k).cloned(),
-    ) else {
+    let Some(&page) = pages.get(position) else {
+        return;
+    };
+    let (Some(&rect), Some(range)) = (screen.get(position), search.matches_on(page).get(k).cloned()) else {
         return;
     };
     // The page was read to find the match, but the text cache may have let it go since; then

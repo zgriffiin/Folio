@@ -143,7 +143,7 @@ pub fn setup(ctx: &egui::Context) {
     ctx.set_visuals_of(Theme::Dark, visuals(&DARK, true));
     ctx.all_styles_mut(|style| {
         style.text_styles = [
-            (TextStyle::Heading, FontId::new(20.0, FontFamily::Name(BOLD.into()))),
+            (TextStyle::Heading, bold(20.0)),
             (TextStyle::Body, FontId::proportional(14.0)),
             (TextStyle::Button, FontId::proportional(14.0)),
             (TextStyle::Small, FontId::proportional(12.0)),

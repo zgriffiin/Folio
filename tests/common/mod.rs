@@ -72,8 +72,7 @@ pub fn make_text_pdf(test: &str, size: PageSize, pages: &[&[(f32, f32, f32, &str
 }
 
 pub fn widths_on_disk(path: &Path) -> Vec<f32> {
-    let mut lib = Library::new().unwrap();
-    lib.open(path).unwrap().sizes.iter().map(|s| s.width).collect()
+    sizes_on_disk(path).into_iter().map(|(width, _)| width).collect()
 }
 
 /// The `(width, height)` of each page in a saved file, as PDFium shows it (turns included).

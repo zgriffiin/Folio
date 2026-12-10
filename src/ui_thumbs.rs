@@ -122,7 +122,6 @@ fn thumbnail(app: &mut App, ui: &mut Ui, p: &Palette, i: usize, image: Rect, who
         RENDER_STEP,
         max_side,
     ));
-    let painter = ui.painter();
     match app.textures.get(page, px, Priority::Thumbnail) {
         Some(texture) => {
             let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
