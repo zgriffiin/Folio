@@ -95,4 +95,18 @@ fn the_active_tab_stays_in_view_when_the_tabs_get_a_row_of_their_own() {
         tab.left() >= 0.0 && tab.right() <= NARROWEST,
         "the active tab is in view: {tab:?}"
     );
+    // Just wide enough for the tabs to share the row with the tools again: the strip is now
+    // much narrower, and still shows the active tab.
+    harness.set_size(egui::vec2(1080.0, 600.0));
+    harness.run_steps(6);
+    let tab = harness.get_by_label("file 10.pdf").rect();
+    let save = harness.get_by_label("Save (Ctrl+S). Save as: Ctrl+Shift+S").rect();
+    assert!(
+        (tab.center().y - save.center().y).abs() < 4.0,
+        "one row again: {tab:?} {save:?}"
+    );
+    assert!(
+        tab.left() >= 0.0 && tab.right() <= save.left(),
+        "the active tab is in view: {tab:?}, tools from {save:?}"
+    );
 }

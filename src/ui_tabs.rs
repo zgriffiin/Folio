@@ -77,7 +77,9 @@ fn tab_list(app: &mut App, ui: &mut Ui, p: &Palette, size: Vec2) {
     ui.spacing_mut().item_spacing = vec2(SPACING, SPACING);
     let mut actions = Vec::new();
     let mut hovered_by_drag = None;
-    let reveal_active = active_tab_changed(ui, app.tab().map(|t| (t.id, app.settings.tabs_at)));
+    // The width of the list in view: a narrower list can hide the active tab.
+    let shown = ui.clip_rect().width().round() as i32;
+    let reveal_active = active_tab_changed(ui, app.tab().map(|t| (t.id, app.settings.tabs_at, shown)));
     for (index, tab) in app.tabs.iter().enumerate() {
         let active = index == app.active;
         let outcome = tab_widget(ui, p, tab, active, size);
@@ -96,12 +98,12 @@ fn tab_list(app: &mut App, ui: &mut Ui, p: &Palette, size: Vec2) {
     app.actions.extend(actions);
 }
 
-/// True on the first frame a different tab is active, or the tabs moved, so the tab list can
-/// scroll to the active tab.
-fn active_tab_changed(ui: &Ui, active: Option<(u64, TabsAt)>) -> bool {
+/// True on the first frame a different tab is active, or the tabs moved, or the list shows a
+/// different width of them, so the tab list can scroll to the active tab.
+fn active_tab_changed(ui: &Ui, active: Option<(u64, TabsAt, i32)>) -> bool {
     let key = Id::unique("folio-shown-active-tab");
     ui.data_mut(|d| {
-        let changed = d.get_temp::<Option<(u64, TabsAt)>>(key) != Some(active);
+        let changed = d.get_temp::<Option<(u64, TabsAt, i32)>>(key) != Some(active);
         d.insert_temp(key, active);
         changed
     })

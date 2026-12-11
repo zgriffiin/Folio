@@ -106,6 +106,9 @@ fn the_pages_get_the_window_height_and_the_toolbar_can_go_on_the_left() {
 
     choose_setting(&mut harness, "Tabs on the right");
     let with_header = page(&harness).height();
+    // Chosen again, so the view was sent to page 1, as after "Go to page".
+    harness.get_by_label("Fit page (Ctrl+9)").click();
+    harness.run_steps(3);
     choose_setting(&mut harness, "Toolbar on the left");
     wait_until(&mut harness, "the page to grow", |h| {
         page(h).height() > with_header + 20.0
@@ -281,6 +284,28 @@ fn zooming_keeps_the_view_on_the_same_page() {
     assert!(
         (after.y - spot.y).abs() < 2.0,
         "the spot under the pointer moved: {spot:?} to {after:?}"
+    );
+}
+
+/// At "Fit page", a page reached with "Go to page" stays in view when the window widens, even
+/// where the view could not scroll that page up to its top.
+#[test]
+fn a_resize_keeps_a_page_reached_with_go_to_page_in_view() {
+    let sizes = [(1000.0, 500.0), (1000.0, 100.0), (1000.0, 100.0)];
+    let mut harness = start(vec![make_sized_pdf("goto-resize", "g.pdf", &sizes)]);
+    harness.set_size(egui::vec2(820.0, 520.0));
+    wait_for(&mut harness, "Page 1 of 3");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::G);
+    wait_for(&mut harness, "Page number");
+    type_page_number(&mut harness, "3");
+    harness.key_press(Key::Enter);
+    wait_for(&mut harness, "Page 3 of 3");
+    wait_for(&mut harness, "Viewer page 3");
+    harness.set_size(egui::vec2(1150.0, 520.0));
+    harness.run_steps(4);
+    assert!(
+        harness.query_by_label("Viewer page 3").is_some() && harness.query_by_label("Page 3 of 3").is_some(),
+        "page 3 is still in view and current"
     );
 }
 

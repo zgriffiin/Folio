@@ -130,22 +130,29 @@ fn scale_changed(tab: &Tab, scale: f32) -> bool {
 /// the view (#47), and the page to keep as the current one.
 /// - A zoom with the mouse wheel keeps the spot under the pointer.
 /// - A resize at a fit zoom (`fitted`) keeps what is at the top of the view, so a page shown from
-///   its top still is, and a reader halfway down a page stays there.
+///   its top still is, and a reader halfway down a page stays there. While the view is still
+///   where it was sent to a page ("Go to page", choosing the zoom), it keeps that page's top
+///   where it is instead, so the page stays in view and current.
 /// - A zoom with the keys or buttons keeps a spot on the current page, as near as it gets to a
 ///   third of the way down the view, where `current_page` looks; that page stays current even
 ///   where `current_page` would now find another, such as at the end of the document.
 fn kept_offset(app: &mut App, rects: &[Rect], scale: f32, view: Vec2, fitted: bool) -> Option<(Vec2, Option<usize>)> {
     let tab = app.tab_mut()?;
-    let (pointer, current) = (tab.zoom_focus.take(), tab.current);
+    let (pointer, current, sent) = (tab.zoom_focus.take(), tab.current, tab.pinned.is_some());
     let last = tab.last_view.filter(|_| scale_changed(tab, scale))?;
     let (before, _) = layout(app, last.scale, last.width);
-    let focus = pointer.unwrap_or(vec2(view.x / 2.0, if fitted { 0.0 } else { view.y / 3.0 }));
+    let top = fitted && !sent;
+    let focus = pointer.unwrap_or(vec2(view.x / 2.0, if top { 0.0 } else { view.y / 3.0 }));
     let mut spot = last.offset + focus;
-    let (index, keep) = if pointer.is_some() || fitted {
+    let (index, keep) = if pointer.is_some() || top {
         (page_at(&before, spot.y)?, None)
     } else {
         let page = before.get(current)?;
-        spot.y = spot.y.clamp(page.top(), page.bottom());
+        spot.y = if fitted {
+            page.top()
+        } else {
+            spot.y.clamp(page.top(), page.bottom())
+        };
         (current, Some(current))
     };
     let (from, to) = (before[index], *rects.get(index)?);
