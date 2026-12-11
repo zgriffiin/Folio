@@ -1,10 +1,76 @@
-//! Tab handling: adding and switching tabs, applying edits to the active tab, and zoom.
+//! Tabs: what a tab holds, adding and switching tabs, applying edits to the active tab, and zoom.
 
-use super::{App, Tab, Zoom, plural};
+use super::{App, Search, plural};
 use crate::doc::{Document, Edit, PageRef};
-use crate::text::Waiting;
+use crate::text::{TextSelection, Waiting};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Zoom {
+    FitWidth,
+    /// The largest scale that shows every page whole.
+    FitPage,
+    /// 1.0 shows a page at its printed size.
+    Scale(f32),
+}
+
+impl Zoom {
+    /// The scale on screen; `fitted` is what the fit modes produced last frame.
+    pub fn scale(self, fitted: f32) -> f32 {
+        match self {
+            Self::Scale(s) => s,
+            Self::FitWidth | Self::FitPage => fitted,
+        }
+    }
+}
+
+pub struct Tab {
+    pub id: u64,
+    pub path: Option<PathBuf>,
+    /// The file's canonical path, found by the worker, to tell whether a tab shows a file.
+    pub canonical: Option<PathBuf>,
+    pub name: String,
+    pub doc: Document,
+    pub selection: BTreeSet<usize>,
+    pub anchor: Option<usize>,
+    pub zoom: Zoom,
+    /// The scale that fit-width produced last frame, so zooming starts from what is on screen.
+    pub shown_scale: f32,
+    pub scroll_to: Option<usize>,
+    pub current: usize,
+    /// A page the view was sent to, so that page stays the current one while the view stays
+    /// there, even when the view cannot scroll to put it on top.
+    pub pinned: Option<Pin>,
+    /// Selected text in the page view. Page edits clear it.
+    pub text_selection: Option<TextSelection>,
+    /// The parts of the selection that wait for the text of a page to be read.
+    pub waiting: Waiting,
+    /// The open search box and what it found.
+    pub search: Option<Search>,
+}
+
+/// Where the view was when it was sent to a page. A zoom or a resize changes the scale or the
+/// height of the content, and the pin no longer holds then.
+#[derive(Clone, Copy)]
+pub struct Pin {
+    pub page: usize,
+    pub offset: f32,
+    pub scale: f32,
+    pub content_height: f32,
+}
+
+impl Tab {
+    pub fn selected(&self) -> Vec<usize> {
+        self.selection.iter().copied().collect()
+    }
+}
+
+/// Pages being dragged from a tab's thumbnail list.
+pub struct PageDrag {
+    pub tab: u64,
+    pub pages: Vec<usize>,
+}
 
 impl App {
     pub(super) fn add_tab(&mut self, path: Option<PathBuf>, name: String, doc: Document) {

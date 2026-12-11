@@ -3,14 +3,23 @@
 //! Commands (open, save, close) go through a channel and are handled in order. Page renders use
 //! a shared "wanted" list instead: the UI replaces it every frame with the pages it needs now,
 //! so pages the user has scrolled past are never rendered.
+//!
+//! Work runs in this order: commands, then wanted renders, then text reads, then one page of a
+//! print job.
+
+mod print;
+
+pub use print::PrintEnd;
 
 use crate::doc::{PageRef, SourceId};
 use crate::engine::{Library, Opened, PageSize};
+use crate::print::Printer;
 use crate::text::PageText;
 use eframe::egui::ColorImage;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 
 /// A page render at a pixel width.
@@ -38,6 +47,14 @@ pub enum Command {
         tab: u64,
         place: Placement,
         size: PageSize,
+    },
+    /// Print `pages`, a copy of the page list taken when the user confirmed the print dialog.
+    /// The printer's job has started (`Printer::begin`). Setting `cancel` stops the job before
+    /// its next page. A new job replaces a running one.
+    Print {
+        pages: Vec<PageRef>,
+        printer: Box<dyn Printer>,
+        cancel: Arc<AtomicBool>,
     },
     /// The wanted list changed.
     Wake,
@@ -88,6 +105,12 @@ pub enum Reply {
         place: Placement,
         result: Result<Opened, String>,
     },
+    /// The print job is about to print page `page` of `of`.
+    Printing {
+        page: usize,
+        of: usize,
+    },
+    Printed(PrintEnd),
 }
 
 #[derive(Default)]
@@ -170,45 +193,81 @@ fn run(
     renders: &Mutex<Renders>,
     notify: &dyn Fn(),
 ) {
-    // Text reads wait until no page is waiting to be drawn, one read at a time. The newest
-    // goes first: after a long scroll, the pages in view were asked for last.
-    let mut texts: VecDeque<Command> = VecDeque::new();
-    let take = |library: &mut Library, texts: &mut VecDeque<Command>, command: Command| match command {
-        Command::Text { .. } => texts.push_back(command),
-        _ => handle(library, command, replies, notify),
-    };
+    let mut background = Background::default();
     loop {
-        for command in commands.try_iter() {
-            take(&mut library, &mut texts, command);
+        loop {
+            match commands.try_recv() {
+                Ok(command) => background.take(&mut library, command, replies, notify),
+                Err(TryRecvError::Empty) => break,
+                // The app has closed. A running print job is aborted as it drops.
+                Err(TryRecvError::Disconnected) => return,
+            }
         }
-        let next = {
-            let mut r = renders.lock().unwrap_or_else(|e| e.into_inner());
-            let next = (!r.wanted.is_empty()).then(|| r.wanted.remove(0));
-            r.in_flight = next;
-            next
-        };
-        if next.is_none()
-            && let Some(command) = texts.pop_back()
-        {
-            handle(&mut library, command, replies, notify);
-            continue;
-        }
-        if let Some(key) = next {
-            // The pixel conversion runs here, not on the UI thread: it is slow for large pages.
-            let result = library
-                .render(key.page, key.width)
-                .map(|b| ColorImage::from_rgba_unmultiplied([b.width, b.height], &b.rgba));
-            let mut r = renders.lock().unwrap_or_else(|e| e.into_inner());
-            r.done.push((key, result));
-            r.in_flight = None;
-            drop(r);
-            notify();
+        if render_next(&library, renders, notify) || background.step(&mut library, replies, notify) {
             continue;
         }
         match commands.recv() {
-            Ok(command) => take(&mut library, &mut texts, command),
+            Ok(command) => background.take(&mut library, command, replies, notify),
             Err(_) => return,
         }
+    }
+}
+
+/// Renders the first wanted page, if any. Returns false when no page is wanted.
+fn render_next(library: &Library, renders: &Mutex<Renders>, notify: &dyn Fn()) -> bool {
+    let next = {
+        let mut r = renders.lock().unwrap_or_else(|e| e.into_inner());
+        let next = (!r.wanted.is_empty()).then(|| r.wanted.remove(0));
+        r.in_flight = next;
+        next
+    };
+    let Some(key) = next else { return false };
+    // The pixel conversion runs here, not on the UI thread: it is slow for large pages.
+    let result = library
+        .render(key.page, key.width)
+        .map(|b| ColorImage::from_rgba_unmultiplied([b.width, b.height], &b.rgba));
+    let mut r = renders.lock().unwrap_or_else(|e| e.into_inner());
+    r.done.push((key, result));
+    r.in_flight = None;
+    drop(r);
+    notify();
+    true
+}
+
+/// Work that waits until no page is waiting to be drawn: text reads, then a print job.
+#[derive(Default)]
+struct Background {
+    /// One read at a time, the newest first: after a long scroll, the pages in view were
+    /// asked for last.
+    texts: VecDeque<Command>,
+    print: Option<print::Job>,
+}
+
+impl Background {
+    fn take(&mut self, library: &mut Library, command: Command, replies: &Sender<Reply>, notify: &dyn Fn()) {
+        match command {
+            Command::Text { .. } => self.texts.push_back(command),
+            Command::Print { pages, printer, cancel } => self.print = Some(print::Job::new(pages, printer, cancel)),
+            _ => handle(library, command, replies, notify),
+        }
+    }
+
+    /// Reads the text of one page, or prints one page. Returns false when there is nothing to do.
+    fn step(&mut self, library: &mut Library, replies: &Sender<Reply>, notify: &dyn Fn()) -> bool {
+        if let Some(command) = self.texts.pop_back() {
+            handle(library, command, replies, notify);
+            return true;
+        }
+        let Some(job) = &mut self.print else { return false };
+        let send = |reply| {
+            let _ = replies.send(reply);
+            notify();
+        };
+        if let Some(end) = job.step(library, |page, of| send(Reply::Printing { page, of })) {
+            self.print = None;
+            send(Reply::Printed(end));
+        }
+        true
     }
 }
 
@@ -243,7 +302,8 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
             }
             return;
         }
-        Command::Wake => return,
+        // Print jobs go to `Background`.
+        Command::Print { .. } | Command::Wake => return,
     };
     let _ = replies.send(reply);
     notify();

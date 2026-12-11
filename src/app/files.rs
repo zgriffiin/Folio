@@ -31,6 +31,7 @@ impl App {
             (Err(error), _) => {
                 self.close_after_save.remove(&tab_id);
                 self.quit_after_saves = None;
+                self.cancel_update();
                 self.tell(error, true);
             }
         }
@@ -38,7 +39,7 @@ impl App {
             self.request_close_tab(tab_id);
         }
         if let Some(discard) = self.quit_after_saves
-            && self.saving.is_empty()
+            && !self.work_running()
         {
             self.quit(ctx, discard);
         }
@@ -80,7 +81,7 @@ impl App {
         let tab = self.tabs.iter().find(|t| t.id == id).ok_or(None)?;
         let path = match (&tab.path, choose_path) {
             (Some(path), false) => path.clone(),
-            _ => ask_save_path(tab)?,
+            _ => with_pdf_extension((self.save_dialog)(tab).ok_or(None)?)?,
         };
         let pages = tab.doc.pages().to_vec();
         self.saving.entry(id).or_default().push_back(pages.clone());
@@ -119,7 +120,9 @@ impl App {
 
     /// Unloads source PDFs that no tab can reach any more, including through undo.
     pub(super) fn release_unused_sources(&mut self) {
-        let used: HashSet<SourceId> = self.tabs.iter().flat_map(|t| t.doc.sources()).collect();
+        let mut used: HashSet<SourceId> = self.tabs.iter().flat_map(|t| t.doc.sources()).collect();
+        // A print job still needs the pages it prints.
+        used.extend(self.printing.iter().flat_map(|p| p.sources.iter().copied()));
         self.texts.retain_sources(&used);
         let unused: Vec<SourceId> = self.sizes.keys().filter(|id| !used.contains(id)).copied().collect();
         if unused.is_empty() {
@@ -131,19 +134,19 @@ impl App {
         self.worker.send(Command::Close(unused));
     }
 
-    /// Called every frame: keeps the window open while documents have unsaved changes or a
-    /// save is still being written.
+    /// Called every frame: keeps the window open while documents have unsaved changes, a
+    /// save is still being written, or a print job is still running.
     pub(crate) fn guard_close(&mut self, ctx: &egui::Context) {
         if self.quit_ready || !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
         if self.waiting_to_quit() {
-            // Already closing once the saves finish.
+            // Already closing once the saves and the print finish.
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             return;
         }
         let modified = self.tabs.iter().any(|t| t.doc.is_modified());
-        if !modified && self.saving.is_empty() {
+        if !modified && !self.work_running() {
             return;
         }
         ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -159,6 +162,7 @@ impl App {
         let ids: Vec<u64> = self.tabs.iter().filter(|t| t.doc.is_modified()).map(|t| t.id).collect();
         for id in ids {
             if let Err(error) = self.start_save(id, false) {
+                self.cancel_update();
                 match error {
                     Some(error) => self.tell(format!("{error} Closing was cancelled."), true),
                     None => self.tell("Closing was cancelled.", false),
@@ -169,23 +173,39 @@ impl App {
         self.quit(ctx, false);
     }
 
-    /// True while the window waits for saves to finish before it closes.
+    /// True while a save is being written or a print job runs: closing the window now would
+    /// cut it short.
+    pub(super) fn work_running(&self) -> bool {
+        !self.saving.is_empty() || self.printing.is_some()
+    }
+
+    /// True while the window waits for saves and the print to finish before it closes.
     pub(crate) fn waiting_to_quit(&self) -> bool {
         self.quit_after_saves.is_some()
+    }
+
+    /// What the window waits for before it closes.
+    pub(crate) fn quit_wait_text(&self) -> &'static str {
+        if self.saving.is_empty() {
+            "Finishing printing before closing…"
+        } else {
+            "Finishing saving before closing…"
+        }
     }
 
     /// The user chose to keep the window open while it waited for saves.
     pub(crate) fn cancel_quit(&mut self) {
         self.quit_after_saves = None;
+        self.cancel_update();
         self.tell("Closing was cancelled.", false);
     }
 
-    /// Closes the window once every save has finished. Unless `discard` is set, it asks
-    /// again if a document still has unsaved changes at that point.
+    /// Closes the window once every save and the print job have finished. Unless `discard` is
+    /// set, it asks again if a document still has unsaved changes at that point.
     pub(crate) fn quit(&mut self, ctx: &egui::Context, discard: bool) {
-        if !self.saving.is_empty() {
+        if self.work_running() {
             self.quit_after_saves = Some(discard);
-            self.tell("Finishing saving before closing…", false);
+            self.tell(self.quit_wait_text(), false);
             return;
         }
         self.quit_after_saves = None;
@@ -193,13 +213,16 @@ impl App {
             self.closing = Some(Closing::App);
             return;
         }
+        if !self.start_setup() {
+            return;
+        }
         self.quit_ready = true;
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
 }
 
-/// Asks where to save. `Err(None)` means the user cancelled; `Err(Some(_))` explains a problem.
-fn ask_save_path(tab: &Tab) -> Result<PathBuf, Option<String>> {
+/// Shows the Save As dialog for a tab. `None` means the user cancelled.
+pub(super) fn save_dialog(tab: &Tab) -> Option<PathBuf> {
     let mut dialog = rfd::FileDialog::new().add_filter("PDF document", &["pdf"]);
     let name = if tab.name.to_lowercase().ends_with(".pdf") {
         tab.name.clone()
@@ -210,8 +233,7 @@ fn ask_save_path(tab: &Tab) -> Result<PathBuf, Option<String>> {
     if let Some(dir) = tab.path.as_deref().and_then(Path::parent) {
         dialog = dialog.set_directory(dir);
     }
-    let chosen = dialog.save_file().ok_or(None)?;
-    with_pdf_extension(chosen)
+    dialog.save_file()
 }
 
 /// Adds ".pdf" when the chosen name lacks it. The file dialog only asked about overwriting

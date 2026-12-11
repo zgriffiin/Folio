@@ -1,6 +1,6 @@
 [package]
 name = "folio"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A fast, simple PDF viewer and page editor for Windows"
@@ -12,9 +12,39 @@ eframe = { version = "0.37", default-features = false, features = ["accesskit", 
 egui = { version = "0.37", default-features = false }
 # The pdfium_<n> feature must match the PDFium build that scripts/get-pdfium.ps1 fetches, or be
 # pdfium-render's newest feature when it has none for that build yet (scripts/check-deps.ps1).
-pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdfium_8179", "thread_safe"] }
+# pdfium_use_win32 lets PDFium draw pages straight onto a printer (src/print/win.rs).
+pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdfium_8179", "pdfium_use_win32", "thread_safe"] }
+# The type of eframe's window handle, to limit the window size (src/window_limit.rs) and to give
+# the print dialog Folio's window as its owner. The version eframe already uses.
+raw-window-handle = { version = "=0.6.2", default-features = false }
 rfd = { version = "0.18", default-features = false }
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+# Reads the release information in the update check (src/update.rs).
+serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
+# pdfium_use_win32 asks for any `windows` 0.x. This pins the version that egui's accessibility
+# support already uses, so no second copy is built, and gives the printer HDC type it takes.
+windows = { version = "=0.62.2", default-features = false, features = ["Win32_Graphics_Gdi"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [build-dependencies]
 # Puts the icon and version information into folio.exe (build.rs).

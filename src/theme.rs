@@ -13,6 +13,7 @@ pub const ICONS: &str = "icons";
 /// The rotate, blank page and fit page icons are drawn by `widgets::icon_button`; their values are only names.
 pub mod icon {
     pub const SAVE: &str = "\u{E74E}";
+    pub const PRINT: &str = "\u{E749}";
     pub const UNDO: &str = "\u{E7A7}";
     pub const REDO: &str = "\u{E7A6}";
     pub const DELETE: &str = "\u{E74D}";

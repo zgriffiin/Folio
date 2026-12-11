@@ -7,7 +7,10 @@
 //! that is read is matched at once, and a frame matches at most [`PAGES_PER_FRAME`] pages.
 //!
 //! Matches belong to source pages, not to positions, so edits only change which pages count
-//! and in what order. Typing waits for a short pause before the search starts again.
+//! and in what order. Typing waits for a short pause before the search starts again. A
+//! search keeps at most [`count::MAX_MATCHES`] matches.
+
+mod count;
 
 use super::text_cache::{Key, Reader, key};
 use super::{App, Tab};
@@ -60,6 +63,14 @@ pub struct Search {
     dirty: bool,
     /// How many pages were matched, in all.
     matched: usize,
+    /// The matches kept in `results`.
+    kept: usize,
+    /// The search kept as many matches as it may, and stopped reading pages.
+    full: bool,
+    /// The page whose matches were cut short when the search became full.
+    cut: Option<Key>,
+    /// The pages in the document since it last changed; `None` before that.
+    present: Option<HashSet<Key>>,
 }
 
 impl Search {
@@ -82,31 +93,6 @@ impl Search {
 
     fn reading_pages(&self) -> bool {
         !self.pending.is_empty() || !self.reading.is_empty()
-    }
-
-    /// The count beside the search field: "3 of 41 matches", "41 matches so far…", or "No matches".
-    pub fn summary(&self) -> Option<String> {
-        if self.query.is_empty() {
-            return None;
-        }
-        let matches = |n: usize| format!("{n} match{}", if n == 1 { "" } else { "es" });
-        Some(match (self.total, self.reading_pages(), self.place) {
-            (0, true, _) => "Searching…".into(),
-            (0, false, _) => "No matches".into(),
-            (n, true, _) => format!("{} so far…", matches(n)),
-            (n, false, Some((_, ordinal))) => format!("{} of {}", ordinal + 1, matches(n)),
-            (n, false, None) => matches(n),
-        })
-    }
-
-    /// True when there is a match to go to.
-    pub fn has_matches(&self) -> bool {
-        self.total > 0
-    }
-
-    /// True when the phrase has no match and every page has been read.
-    pub fn found_nothing(&self) -> bool {
-        !self.query.is_empty() && self.total == 0 && !self.reading_pages()
     }
 
     /// The matches on `page`, as character ranges.
@@ -139,6 +125,7 @@ impl Search {
         }
         self.query = query;
         self.results.clear();
+        (self.kept, self.full, self.cut) = (0, false, None);
         self.reading.clear();
         self.current = None;
         self.announce = true;
@@ -147,10 +134,10 @@ impl Search {
     }
 
     /// Queues the pages that are not read yet: from the page in view to the end of the
-    /// document, then from its start.
+    /// document, then from its start. A search that kept its limit reads no more.
     fn queue(&mut self, pages: &[PageRef], view: usize) {
         self.pending.clear();
-        if self.query.is_empty() {
+        if self.query.is_empty() || self.full {
             return;
         }
         let view = view.min(pages.len());
@@ -170,6 +157,8 @@ impl Search {
             // go with it, and then its text never comes.
             let present: HashSet<Key> = pages.iter().map(|&p| key(p)).collect();
             self.reading.retain(|&p| present.contains(&key(p)));
+            self.present = Some(present);
+            self.recount();
             self.queue(pages, view);
             self.dirty = true;
         }
@@ -184,7 +173,8 @@ impl Search {
     }
 
     /// Counts the matches on each page. A page that is in the document twice has the same
-    /// matches twice; the current match stays on the copy nearest to where it was.
+    /// matches twice; the current match stays on the copy nearest to where it was, unless its
+    /// page was read again and no longer has that many matches.
     fn rebuild(&mut self, pages: &[PageRef]) {
         self.dirty = false;
         self.counts.clear();
@@ -195,7 +185,7 @@ impl Search {
         self.place = self.current.and_then(|(page, k)| {
             let copies = (0..pages.len()).filter(|&i| key(pages[i]) == page);
             let position = copies.min_by_key(|&i| i.abs_diff(near))?;
-            Some((position, self.counts[..position].iter().sum::<usize>() + k))
+            (k < self.counts[position]).then(|| (position, self.counts[..position].iter().sum::<usize>() + k))
         });
         if self.place.is_none() {
             self.current = None;
@@ -300,10 +290,16 @@ impl Search {
             let Some(text) = reader.page_text(page) else {
                 return false;
             };
-            self.results.insert(key(page), find_matches(&text, &self.query));
+            let found = find_matches(&text, &self.query);
             self.reading.pop_front();
+            let kept = self.keep(found);
+            self.results.insert(key(page), kept);
             self.matched += 1;
             self.dirty = true;
+            if self.full {
+                self.cut = Some(key(page));
+                return false;
+            }
             if started.elapsed() > FRAME_BUDGET {
                 return true;
             }
@@ -370,6 +366,12 @@ impl App {
     /// How many pages the active tab's search has matched so far, in all.
     pub fn search_pages_matched(&self) -> usize {
         self.tab().and_then(|t| t.search.as_ref()).map_or(0, |s| s.matched)
+    }
+
+    /// How many matches the active tab's search keeps, over all source pages.
+    pub fn search_matches_kept(&self) -> usize {
+        let search = self.tab().and_then(|t| t.search.as_ref());
+        search.map_or(0, |s| s.results.values().map(Vec::len).sum())
     }
 
     /// The count of matches shown in the search box for the active tab.

@@ -32,8 +32,9 @@ fn tool(icon: &'static str, label: impl Into<String>, enabled: bool, action: Act
     }
 }
 
-/// Undo, redo, and the tools that act on selected pages.
-fn edit_tools(tab: &Tab) -> Vec<Item> {
+/// Save, print, undo, redo, and the tools that act on selected pages. `can_print` is false
+/// while a print job runs.
+fn edit_tools(tab: &Tab, can_print: bool) -> Vec<Item> {
     let selected = tab.selected();
     let has_selection = !selected.is_empty();
     // Buttons that act on selected pages say why they are unavailable.
@@ -53,6 +54,7 @@ fn edit_tools(tab: &Tab) -> Vec<Item> {
     };
     vec![
         tool(icon::SAVE, "Save (Ctrl+S). Save as: Ctrl+Shift+S", true, Action::Save),
+        tool(icon::PRINT, "Print (Ctrl+P)", can_print, Action::Print),
         Item::Separator,
         tool(icon::UNDO, "Undo (Ctrl+Z)", tab.doc.can_undo(), Action::Undo),
         tool(icon::REDO, "Redo (Ctrl+Y)", tab.doc.can_redo(), Action::Redo),
@@ -142,7 +144,7 @@ fn blank_page_menu(ui: &mut Ui, enabled: bool, actions: &mut Vec<Action>) {
 pub fn header(app: &mut App, ui: &mut Ui, p: &Palette) {
     let Some(tab) = app.tab() else { return };
     let tabs_at = app.settings.tabs_at;
-    let (edit, view) = (edit_tools(tab), view_tools(tab));
+    let (edit, view) = (edit_tools(tab, app.can_print()), view_tools(tab));
     let mut actions = Vec::new();
     egui::Panel::top("header")
         .frame(

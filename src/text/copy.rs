@@ -9,7 +9,7 @@ use std::ops::Range;
 
 /// The selected characters of one page, in order of the pages. A page with an empty range
 /// is never copied; a copy across pages compares it with the selected pages, to find
-/// running headers and footers.
+/// running headers and footers. Slices of the same source page share one `PageText`.
 pub struct PageSlice<'a> {
     pub text: &'a PageText,
     pub range: Range<usize>,

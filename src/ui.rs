@@ -4,7 +4,9 @@ use crate::app::{Action, App, plural};
 use crate::settings::TabsAt;
 use crate::theme::{self, Palette, icon};
 use crate::widgets::{self, Kind};
-use crate::{ui_dialogs, ui_goto, ui_header, ui_keys, ui_recent, ui_settings, ui_tabs, ui_thumbs, ui_viewer};
+use crate::{
+    ui_dialogs, ui_goto, ui_header, ui_keys, ui_recent, ui_settings, ui_tabs, ui_thumbs, ui_update, ui_viewer,
+};
 use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Ui, ViewportCommand};
 use std::time::Duration;
 
@@ -13,9 +15,14 @@ impl eframe::App for App {
         visuals.panel_fill.to_normalized_gamma_f32()
     }
 
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // eframe shows the window only after the first frame, so the limit is in place before then.
+        if ctx.cumulative_frame_nr() == 0 {
+            crate::window_limit::limit(frame, ctx.input(|i| i.max_texture_side));
+        }
         self.textures.begin_frame();
         self.guard_close(ctx);
+        self.open_received(ctx);
         let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if !dropped.is_empty() {
             self.actions.push(Action::Open(dropped));
@@ -42,6 +49,7 @@ impl eframe::App for App {
         ui_dialogs::quit_wait_dialog(self, &ctx, &p);
         ui_goto::goto_dialog(self, &ctx, &p);
         ui_settings::settings_window(self, &ctx, &p);
+        ui_update::update_notice(self, &ctx, &p);
         ui_dialogs::file_hover_overlay(&ctx, &p);
         self.apply_actions(&ctx);
         self.poll(&ctx);
@@ -85,9 +93,11 @@ fn status_bar(app: &mut App, ui: &mut Ui, p: &Palette) {
                 if app.is_busy() {
                     ui.add(egui::Spinner::new().size(12.0));
                 }
-                let (text, color) = match (&app.status, app.tab()) {
-                    (Some(s), _) => (s.text.as_str(), if s.error { p.danger } else { p.text }),
-                    (None, Some(tab)) if tab.selection.is_empty() => (HINT, p.text_weak),
+                let printing = print_status(app, ui);
+                let (text, color) = match (&printing, &app.status, app.tab()) {
+                    (Some(progress), _, _) => (progress.as_str(), p.text),
+                    (None, Some(s), _) => (s.text.as_str(), if s.error { p.danger } else { p.text }),
+                    (None, None, Some(tab)) if tab.selection.is_empty() => (HINT, p.text_weak),
                     _ => ("", p.text),
                 };
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -98,6 +108,26 @@ fn status_bar(app: &mut App, ui: &mut Ui, p: &Palette) {
     if app.status.is_some() {
         ui.ctx().request_repaint_after(Duration::from_secs(1));
     }
+}
+
+/// While a print job runs: adds its Cancel button and returns its progress text.
+fn print_status(app: &mut App, ui: &mut Ui) -> Option<String> {
+    let printing = app.printing.as_ref()?;
+    if printing.cancelling {
+        return Some("Cancelling printing…".into());
+    }
+    let text = format!("Printing page {} of {}", printing.page, printing.of);
+    if app.waiting_to_quit() {
+        // The dialog that waits to close has the Cancel button.
+        return Some(text);
+    }
+    let cancel = ui.add(egui::Button::new(RichText::new("Cancel").size(12.0)).small());
+    // The visible word is short; the accessible name says what it cancels.
+    cancel.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Cancel printing"));
+    if cancel.clicked() {
+        app.actions.push(Action::CancelPrint);
+    }
+    Some(text)
 }
 
 /// "Page N of M" and the number of selected pages, for the active tab.

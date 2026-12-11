@@ -3,11 +3,13 @@
 //! [`Library`] is synchronous and owns every loaded PDF. The app runs it on one worker
 //! thread (see `worker.rs`), so the UI never waits for PDFium.
 
+mod print;
 mod text;
 
 use crate::doc::{PageRef, SourceId};
 use crate::fsutil::write_atomically;
 use pdfium_render::prelude::*;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -120,6 +122,8 @@ pub struct Library {
     pdfium: &'static Pdfium,
     docs: HashMap<SourceId, PdfDocument<'static>>,
     next_id: SourceId,
+    /// Copies of source PDFs that a print job prints form pages from (`print.rs`).
+    print_copies: RefCell<HashMap<SourceId, PdfDocument<'static>>>,
 }
 
 impl Library {
@@ -128,6 +132,7 @@ impl Library {
             pdfium: pdfium()?,
             docs: HashMap::new(),
             next_id: 1,
+            print_copies: RefCell::default(),
         })
     }
 
@@ -161,6 +166,7 @@ impl Library {
 
     pub fn close(&mut self, id: SourceId) {
         self.docs.remove(&id);
+        self.print_copies.get_mut().remove(&id);
     }
 
     fn source(&self, id: SourceId) -> Result<&PdfDocument<'static>, String> {
@@ -169,14 +175,23 @@ impl Library {
             .ok_or_else(|| "The source PDF is no longer loaded.".to_string())
     }
 
-    /// Renders a page at the given pixel width, with its extra rotation applied.
-    pub fn render(&self, page: PageRef, width: u32) -> Result<Bitmap, String> {
+    /// Loads a page of a source PDF.
+    pub(crate) fn pdf_page(&self, page: PageRef) -> Result<PdfPage<'_>, String> {
         let page_index = PdfPageIndex::try_from(page.index).map_err(|_| "Page index is too large.")?;
-        let pdf_page = self
-            .source(page.source)?
+        self.source(page.source)?
             .pages()
             .get(page_index)
-            .map_err(|e| describe(&e))?;
+            .map_err(|e| describe(&e))
+    }
+
+    /// PDFium's own functions, for printing (`print/win.rs`).
+    pub(crate) fn bindings(&self) -> &'static dyn PdfiumLibraryBindings {
+        self.pdfium.bindings()
+    }
+
+    /// Renders a page at the given pixel width, with its extra rotation applied.
+    pub fn render(&self, page: PageRef, width: u32) -> Result<Bitmap, String> {
+        let pdf_page = self.pdf_page(page)?;
         let size = PageSize {
             width: pdf_page.width().value,
             height: pdf_page.height().value,

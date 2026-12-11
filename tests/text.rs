@@ -133,6 +133,50 @@ fn copying_across_pages_leaves_out_headers_found_on_pages_around_the_selection()
     );
 }
 
+/// A page with lines in its top and bottom margins that are not running lines, and a page
+/// after it.
+const TWICE: [&[(f32, f32, f32, &str)]; 2] = [
+    &[
+        (72.0, 20.0, 9.0, "Results"),
+        (72.0, 60.0, 12.0, "We ran it for a week."),
+        (72.0, 245.0, 9.0, "It worked."),
+    ],
+    &[(72.0, 60.0, 12.0, "Next part.")],
+];
+
+#[test]
+fn copying_a_page_that_is_in_the_document_twice_keeps_its_lines() {
+    let size = PageSize {
+        width: 612.0,
+        height: 260.0,
+    };
+    let text = make_text_pdf("text-twice", size, &TWICE);
+    let blank = make_pdfs("text-twice", &[("blank.pdf", &[612.0])]).remove(0);
+    let mut harness = start(vec![text, blank]);
+    wait_for(&mut harness, "text.pdf");
+    wait_for(&mut harness, "blank.pdf");
+    // Drag the first page onto blank.pdf twice, then the second page: blank, A, A, B.
+    harness.get_by_label("text.pdf").click();
+    wait_for(&mut harness, "Page 2");
+    let changed = "blank.pdf (unsaved changes)";
+    let drags = [
+        ("Page 1", "blank.pdf", "Page 2"),
+        ("Page 1", changed, "Page 3"),
+        ("Page 2", changed, "Page 4"),
+    ];
+    for (page, target, after) in drags {
+        harness.get_by_label("text.pdf").click();
+        harness.run_steps(2);
+        let (from, to) = (center(&harness, page), center(&harness, target));
+        drag(&mut harness, from, to);
+        wait_for(&mut harness, after);
+    }
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.run_steps(2);
+    let page = "Results\nWe ran it for a week.\nIt worked.";
+    assert_eq!(copy(&mut harness), Some(format!("{page}\n{page}\nNext part.")));
+}
+
 #[test]
 fn double_click_selects_a_word_and_triple_click_a_paragraph() {
     let mut harness = open("text-clicks");
@@ -276,4 +320,58 @@ fn reads_and_copies_large_pages_quickly() {
     assert!(pages.iter().all(|p| p.chars.len() > 20_000), "each page is large");
     assert!(copied.len() > 60_000, "the copy has the pages' text");
     assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
+}
+
+/// The characters of a tall page, turned `turns` quarter turns, with `rows` rows of a form:
+/// two short labels side by side, then a line across both. Read column by column, each
+/// label on the right and each line across starts a column of its own.
+fn form(rows: usize, turns: u8) -> (Vec<TextChar>, Vec2) {
+    let size = vec2(612.0, 40.0 + 6.0 * rows as f32);
+    let mut chars = Vec::new();
+    for row in 0..rows {
+        let top = 20.0 + 6.0 * row as f32;
+        for (left, top, text) in [(20.0, top, "lab"), (25.0, top, "lab"), (20.0, top + 3.0, "labelxyz")] {
+            for (i, ch) in text.chars().enumerate() {
+                let r = egui::Rect::from_min_size(egui::pos2(left + i as f32, top), vec2(1.0, 2.0));
+                chars.push(TextChar {
+                    ch,
+                    rect: folio::text::turn::turn_rect(r, size, turns),
+                    hyphen: false,
+                });
+            }
+            chars.extend(['\r', '\n'].map(|ch| TextChar {
+                ch,
+                rect: egui::Rect::NOTHING,
+                hyphen: false,
+            }));
+        }
+    }
+    (chars, folio::text::turn::turned_size(size, turns))
+}
+
+/// The shortest of five times to read a page of `rows` rows of [`form`] upright, and of five
+/// to read it turned. The reads take turns, so a busy machine slows both alike.
+fn read_times(rows: usize) -> (Duration, Duration) {
+    let forms = [form(rows, 0), form(rows, 1)];
+    let mut shortest = [Duration::MAX; 2];
+    for _ in 0..5 {
+        for (best, (chars, size)) in shortest.iter_mut().zip(&forms) {
+            let started = Instant::now();
+            let text = PageText::new(chars.clone(), *size);
+            let elapsed = started.elapsed();
+            assert_eq!(text.lines.len(), 3 * rows, "each label is a line");
+            *best = (*best).min(elapsed);
+        }
+    }
+    (shortest[0], shortest[1])
+}
+
+/// Reading a turned page of many lines costs about as much as reading the same page upright:
+/// close to linear in its lines. Reading it column by column once grew with the square of
+/// them, more than 10 times the upright time at this size.
+#[test]
+fn reads_a_turned_page_of_many_lines_about_as_fast_as_an_upright_one() {
+    let (upright, turned) = read_times(6_000);
+    println!("upright {upright:?}, turned {turned:?}");
+    assert!(turned < 5 * upright, "upright {upright:?}, turned {turned:?}");
 }

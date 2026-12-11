@@ -3,7 +3,9 @@
 mod blank;
 mod files;
 mod goto;
+mod opening;
 mod prefs;
+mod print;
 mod recent;
 mod replies;
 mod search;
@@ -11,87 +13,25 @@ mod settings_writer;
 mod tabs;
 mod text;
 mod text_cache;
+mod updates;
 
 use crate::doc::{Document, Edit, PageRef, SourceId};
 use crate::engine::PageSize;
-use crate::fsutil::same_path;
 use crate::settings::{self, Settings, TabsAt};
-use crate::text::{TextSelection, Waiting};
 use crate::textures::Textures;
 use crate::theme;
-use crate::worker::{Command, Worker};
+use crate::update::{GitHub, Offline, Updater};
+use crate::worker::Worker;
 use eframe::egui;
 pub use goto::GoTo;
+pub use print::Printing;
 pub use search::{PAGES_PER_FRAME, Search};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Zoom {
-    FitWidth,
-    /// The largest scale that shows every page whole.
-    FitPage,
-    /// 1.0 shows a page at its printed size.
-    Scale(f32),
-}
-
-impl Zoom {
-    /// The scale on screen; `fitted` is what the fit modes produced last frame.
-    pub fn scale(self, fitted: f32) -> f32 {
-        match self {
-            Self::Scale(s) => s,
-            Self::FitWidth | Self::FitPage => fitted,
-        }
-    }
-}
-
-pub struct Tab {
-    pub id: u64,
-    pub path: Option<PathBuf>,
-    /// The file's canonical path, found by the worker, to tell whether a tab shows a file.
-    pub canonical: Option<PathBuf>,
-    pub name: String,
-    pub doc: Document,
-    pub selection: BTreeSet<usize>,
-    pub anchor: Option<usize>,
-    pub zoom: Zoom,
-    /// The scale that fit-width produced last frame, so zooming starts from what is on screen.
-    pub shown_scale: f32,
-    pub scroll_to: Option<usize>,
-    pub current: usize,
-    /// A page the view was sent to, so that page stays the current one while the view stays
-    /// there, even when the view cannot scroll to put it on top.
-    pub pinned: Option<Pin>,
-    /// Selected text in the page view. Page edits clear it.
-    pub text_selection: Option<TextSelection>,
-    /// The parts of the selection that wait for the text of a page to be read.
-    pub waiting: Waiting,
-    /// The open search box and what it found.
-    pub search: Option<Search>,
-}
-
-/// Where the view was when it was sent to a page. A zoom or a resize changes the scale or the
-/// height of the content, and the pin no longer holds then.
-#[derive(Clone, Copy)]
-pub struct Pin {
-    pub page: usize,
-    pub offset: f32,
-    pub scale: f32,
-    pub content_height: f32,
-}
-
-impl Tab {
-    pub fn selected(&self) -> Vec<usize> {
-        self.selection.iter().copied().collect()
-    }
-}
-
-/// Pages being dragged from a tab's thumbnail list.
-pub struct PageDrag {
-    pub tab: u64,
-    pub pages: Vec<usize>,
-}
+pub use tabs::{PageDrag, Pin, Tab, Zoom};
+pub use updates::Notice;
 
 pub enum Action {
     OpenDialog,
@@ -128,6 +68,17 @@ pub enum Action {
     CloseSearch,
     /// Go to the next (`true`) or the previous match.
     SearchGo(bool),
+    /// Open the print dialog for the active tab.
+    Print,
+    CancelPrint,
+    SetUpdateCheck(bool),
+    /// Download the update, then close Folio and run the setup.
+    UpdateNow,
+    /// Stop the download that "Update now" started.
+    CancelUpdate,
+    DismissUpdate,
+    /// Open the page of the newer release in the browser.
+    OpenReleasePage,
 }
 
 pub enum Closing {
@@ -162,6 +113,8 @@ pub struct App {
     quit_ready: bool,
     /// Files being opened, so a second request for the same file is ignored.
     opening: Vec<PathBuf>,
+    /// Files that other Folios started from Windows Explorer send to this window.
+    inbox: Option<crate::instance::Inbox>,
     /// Blank pages the worker is still making.
     blanking: usize,
     /// The open "Go to page" box.
@@ -185,6 +138,16 @@ pub struct App {
     pub(crate) last_press: Option<(f64, egui::Pos2, u8)>,
     /// True while the pointer drags out a text selection.
     pub(crate) selecting_text: bool,
+    /// Shows the print dialog; tests replace it with a fake.
+    print_dialog: Box<dyn crate::print::Dialog>,
+    /// Folio's own window (an `HWND`), the owner of the print dialog; 0 when it is not known.
+    owner_window: isize,
+    /// The print job that runs now, if any.
+    pub(crate) printing: Option<Printing>,
+    /// The update check, its notice, and a downloaded update.
+    pub(crate) updates: updates::Updates,
+    /// Asks where to save a tab; `None` when the user cancels. Tests replace the dialog.
+    save_dialog: fn(&Tab) -> Option<PathBuf>,
 }
 
 const LETTER: PageSize = PageSize {
@@ -194,15 +157,26 @@ const LETTER: PageSize = PageSize {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> Result<Self, String> {
-        Self::with_settings(cc, files, settings::default_path())
+        Self::with_updater(cc, files, settings::default_path(), Arc::new(GitHub))
     }
 
     /// Like `new`, with settings read from and saved to `settings_path` instead of the user's
-    /// own file. With `None`, settings are kept for this run only.
+    /// own file. With `None`, settings are kept for this run only. It never connects to the
+    /// internet, whatever the settings say.
     pub fn with_settings(
         cc: &eframe::CreationContext<'_>,
         files: Vec<PathBuf>,
         settings_path: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        Self::with_updater(cc, files, settings_path, Arc::new(Offline))
+    }
+
+    /// Like `with_settings`, with `updater` for the update check.
+    pub fn with_updater(
+        cc: &eframe::CreationContext<'_>,
+        files: Vec<PathBuf>,
+        settings_path: Option<PathBuf>,
+        updater: Arc<dyn Updater>,
     ) -> Result<Self, String> {
         theme::setup(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
@@ -223,6 +197,7 @@ impl App {
             quit_after_saves: None,
             quit_ready: false,
             opening: Vec::new(),
+            inbox: None,
             blanking: 0,
             goto: None,
             recent: recent::Recent::default(),
@@ -236,9 +211,25 @@ impl App {
             pending_copy: None,
             last_press: None,
             selecting_text: false,
+            print_dialog: Box::new(crate::print::WindowsDialog),
+            owner_window: print::owner_window(cc),
+            printing: None,
+            updates: updates::Updates::new(updater),
+            save_dialog: files::save_dialog,
         };
+        // The only network use, and only when the user turned it on.
+        if app.settings.update_check {
+            app.start_update_check();
+        }
         app.open(files);
         Ok(app)
+    }
+
+    /// Uses `dialog` instead of the Save As window, so a test can choose or cancel.
+    #[must_use]
+    pub fn with_save_dialog(mut self, dialog: fn(&Tab) -> Option<PathBuf>) -> Self {
+        self.save_dialog = dialog;
+        self
     }
 
     pub fn tab(&self) -> Option<&Tab> {
@@ -314,6 +305,13 @@ impl App {
             Action::OpenSearch => self.open_search(),
             Action::CloseSearch => self.close_search(),
             Action::SearchGo(forward) => self.search_go(forward),
+            Action::Print => self.print(),
+            Action::CancelPrint => self.cancel_print(),
+            Action::SetUpdateCheck(on) => self.set_update_check(on),
+            Action::UpdateNow => self.update_now(),
+            Action::CancelUpdate => self.stop_update(),
+            Action::DismissUpdate => self.updates.notice = None,
+            Action::OpenReleasePage => self.open_release_page(),
             Action::ClearTextSelection => {
                 if let Some(tab) = self.tab_mut() {
                     tab.text_selection = None;
@@ -321,36 +319,6 @@ impl App {
             }
         }
         ctx.request_repaint();
-    }
-
-    fn open_dialog(&mut self) {
-        if let Some(paths) = rfd::FileDialog::new()
-            .add_filter("PDF documents", &["pdf"])
-            .pick_files()
-        {
-            self.open(paths);
-        }
-    }
-
-    /// Opens files in new tabs, or switches to a tab that shows the file already. Paths are
-    /// compared as text here; the worker finds the canonical path, and a tab that shows the
-    /// same file under another spelling is found when the file has loaded.
-    pub fn open(&mut self, paths: Vec<PathBuf>) {
-        for path in paths {
-            let shown = self
-                .tabs
-                .iter()
-                .position(|t| t.path.as_deref().is_some_and(|p| same_path(p, &path)));
-            if let Some(index) = shown {
-                self.active = index;
-                continue;
-            }
-            if self.opening.iter().any(|p| same_path(p, &path)) {
-                continue;
-            }
-            self.opening.push(path.clone());
-            self.worker.send(Command::Open(path));
-        }
     }
 }
 

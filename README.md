@@ -9,7 +9,7 @@
 Open a PDF, read it, find what you need, and put its pages in order.<br>
 No account, no cloud, no ads, no waiting.
 
-[![Download for Windows](https://img.shields.io/badge/Download-Folio%201.0-015bf4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/zgriffiin/Folio/releases/latest)
+[![Download for Windows](https://img.shields.io/badge/Download-Folio%201.1-015bf4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/zgriffiin/Folio/releases/latest)
 
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![Written in Rust](https://img.shields.io/badge/Rust-1.95-b7410e?logo=rust&logoColor=white)
@@ -29,7 +29,7 @@ Most PDF tools are either a web browser tab that can only look, or a large suite
 | ⚡ **Fast first** | Speed is the top rule. Start, open, scroll, zoom and search must never get slower, and every change to Folio is checked against that. |
 | 🛡️ **Your file is safe** | A save never damages the original, every page change can be undone, and Folio asks before it closes unsaved work. |
 | 🎯 **Direct** | Buttons and shortcuts do the work straight away. No chat assistant, no wizard, no subscriptions. |
-| 🔒 **Private** | Folio has no network code. It never connects to the internet, has no account, and sends no telemetry. |
+| 🔒 **Private** | Folio connects to the internet only to check for updates, and only when you turn that on in Settings. It has no account and sends no telemetry. |
 | ⌨️ **Keyboard-friendly** | Every common action has a shortcut, and every button has a clear label for screen readers. |
 
 ## Performance
@@ -45,7 +45,7 @@ Measured with the release build on an ordinary work laptop with integrated Intel
 
 How Folio stays fast:
 
-- **The window never waits for PDFium.** All PDF work (opening, rendering, reading text, saving) runs on one worker thread. The UI thread only draws, so scrolling stays smooth while pages are still rendering.
+- **The window never waits for PDFium.** All PDF work (opening, rendering, reading text, saving, printing) runs on one worker thread. The UI thread only draws, so scrolling stays smooth while pages are still rendering.
 - **Only the pages you can see are rendered.** Each frame, the viewer replaces the list of pages it wants. Pages you scrolled past are dropped from the queue before they cost anything.
 - **Visible pages come first.** Renders run in priority order: the pages in view, then the thumbnails, then the pages just above and below the view, so scrolling shows them at once.
 - **No blank flashes when you zoom.** While a sharper render is on its way, the nearest size Folio already has stands in for it.
@@ -58,14 +58,14 @@ How Folio stays fast:
 
 ### Read
 
-- **Tabs:** open several PDFs at once with Ctrl+O, by dragging files onto the window, or from the command line.
+- **Tabs:** open several PDFs at once with Ctrl+O, by dragging files onto the window, or from the command line. Files you open from Windows Explorer open as tabs in the Folio window you used last, and that window comes to the front.
 - **Recent files:** the last 10 files are on the start screen and in the menu beside the open button. Files that no longer exist are marked as missing.
 - **Continuous scrolling** with fit to width, fit a whole page, and smooth zoom.
 - **Go to a page:** click "Page N of M" or press Ctrl+G, then type a number.
 
 ### Find and copy
 
-- **Search** (Ctrl+F) highlights every match on the pages and counts them ("3 of 41 matches"). Case is ignored, a phrase that wraps onto the next line is still found, and a word split by a hyphen at a line end is joined. The matches stay correct while you delete, move or rotate pages.
+- **Search** (Ctrl+F) highlights every match on the pages and counts them ("3 of 41 matches"). Case is ignored, a phrase that wraps onto the next line is still found, and a word split by a hyphen at a line end is joined. The matches stay correct while you delete, move or rotate pages. A search keeps at most 10,000 matches; when a document has more, the count shows "10,000+ matches" and Enter and Shift+Enter go through the ones kept.
 - **Select text** by dragging across words, lines and pages. Double-click selects a word, triple-click a paragraph, Shift+click extends the selection.
 - **Clean copies:** Ctrl+C copies paragraphs as flowing text, with wrapped lines joined and split words rejoined. A copy across pages leaves out running headers, footers and page numbers, so a sentence that runs on to the next page stays whole. Sideways text, such as a stamp in the margin, stays in one piece. Right-click offers "Copy with original line breaks".
 - Scanned pages have no text to select. Folio does no OCR.
@@ -82,12 +82,19 @@ How Folio stays fast:
 
 - Ctrl+S saves and Ctrl+Shift+S saves as. Folio writes a new temporary file first and then swaps it into place, so a failed save never damages the original. The file keeps its permissions and its "downloaded from the internet" mark.
 
+### Print
+
+- **Printing** (Ctrl+P) opens the Windows print dialog: all pages, the pages selected in the thumbnails, or a range such as `1-3, 7`, with your printer, copies and printer settings.
+- Folio prints what the tab shows now, edits not saved yet included. Each page is fitted to the paper and centered, on portrait or landscape paper to match its shape.
+- PDFium draws the pages straight onto the printer, so text and lines stay sharp. The window stays usable while it prints, and the status bar shows the progress and a Cancel button.
+
 ## Keyboard shortcuts
 
 | Action | Shortcut |
 |---|---|
 | Open a PDF | Ctrl+O |
 | Save / Save as | Ctrl+S / Ctrl+Shift+S |
+| Print | Ctrl+P |
 | Close the tab | Ctrl+W |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Search | Ctrl+F (Enter for next, Shift+Enter for previous) |
@@ -104,13 +111,17 @@ How Folio stays fast:
 
 ## Install
 
-1. Download **`Folio-setup-1.0.0.exe`** from the [latest release](https://github.com/zgriffiin/Folio/releases/latest).
+1. Download **`Folio-setup-1.1.0.exe`** from the [latest release](https://github.com/zgriffiin/Folio/releases/latest).
 2. Run it and choose to install for all users (needs admin rights) or for your Windows account only (no admin rights).
 3. On the last page, choose to open Windows Settings and click **Set default** to make Folio your PDF viewer. Windows does not let an app make itself the default.
 
-The installer is not code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Click **More info**, then **Run anyway**. To update Folio, run a newer setup. To remove it, use Settings > Apps > Installed apps.
+The installer is not code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Click **More info**, then **Run anyway**. To remove Folio, use Settings > Apps > Installed apps.
 
 Prefer no installer? Download the `.zip` from the same release, extract it, and run `folio.exe`. Keep `pdfium.dll` in the same folder.
+
+### Updates
+
+To update Folio, run a newer setup. Or let Folio tell you about new versions: in Folio's Settings, turn on **Check for updates when Folio starts**. It is off until you turn it on. When it is on, Folio asks GitHub for the latest release each time it starts, in the background, and shows a notice when a newer version exists. **Update now** downloads the new setup, checks it against the release's `SHA256SUMS.txt`, asks about unsaved changes, then closes Folio and installs the update the same way (for all users or for your account), and starts Folio again. If other Folio windows are open, Folio asks you to close them first, because the setup would close them. You can cancel a download that is running. A copy from the `.zip` gets a link to the release page instead. If the check fails, Folio says nothing.
 
 ## Build from source
 
@@ -131,9 +142,8 @@ To build the setup wizard, install Inno Setup 6 (`winget install --id JRSoftware
 
 ## Roadmap
 
-1. ✅ View and organize pages (this version).
+1. ✅ View, organize and print pages (this version).
 2. Highlights, notes, ink, form filling, and signatures.
-3. Printing.
 
 Not planned: exporting pages as images, an AI assistant, and OCR.
 

@@ -21,12 +21,14 @@ pub(crate) fn dialog_frame(p: &Palette) -> Frame {
         .inner_margin(Margin::same(24))
 }
 
-/// Shown while the window waits for saves before it closes. It blocks editing, so no change
+/// Shown while the window waits for saves and the print before it closes. It blocks editing, so no change
 /// made after the close choice can be lost.
 pub fn quit_wait_dialog(app: &mut App, ctx: &egui::Context, p: &Palette) {
     if !app.waiting_to_quit() {
         return;
     }
+    let text = app.quit_wait_text();
+    let stop_print = app.printing.as_ref().is_some_and(|p| !p.cancelling);
     let mut cancel = ctx.input(|i| i.key_pressed(Key::Escape));
     Modal::new(Id::unique("quit-wait-dialog"))
         .frame(dialog_frame(p))
@@ -34,16 +36,16 @@ pub fn quit_wait_dialog(app: &mut App, ctx: &egui::Context, p: &Palette) {
             ui.set_width(360.0);
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(16.0));
-                ui.label(
-                    RichText::new("Finishing saving before closing…")
-                        .font(theme::bold(15.0))
-                        .color(p.text),
-                );
+                ui.label(RichText::new(text).font(theme::bold(15.0)).color(p.text));
             });
             ui.add_space(20.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if button(ui, "Keep Folio open", Kind::Secondary).clicked() {
                     cancel = true;
+                }
+                // The dialog blocks the status bar, so it offers the way to stop the print.
+                if stop_print && button(ui, "Cancel printing", Kind::Secondary).clicked() {
+                    app.cancel_print();
                 }
             });
         });
@@ -72,8 +74,13 @@ pub fn close_dialog(app: &mut App, ctx: &egui::Context, p: &Palette) {
         }
         Closing::App => {
             let n = app.tabs.iter().filter(|t| t.doc.is_modified()).count();
+            let title = if app.updates.is_ready() {
+                "Save changes before Folio updates?"
+            } else {
+                "Save changes before closing?"
+            };
             (
-                "Save changes before closing?".to_string(),
+                title.to_string(),
                 format!(
                     "{n} document{} {} unsaved changes.",
                     plural(n),
@@ -112,7 +119,8 @@ pub fn close_dialog(app: &mut App, ctx: &egui::Context, p: &Palette) {
 fn decide(app: &mut App, ctx: &egui::Context, choice: Choice) {
     let Some(closing) = app.closing.take() else { return };
     match (closing, choice) {
-        (_, Choice::Cancel) => {}
+        (Closing::Tab(_), Choice::Cancel) => {}
+        (Closing::App, Choice::Cancel) => app.cancel_update(),
         (Closing::Tab(id), Choice::Save) => app.save_and_close_tab(id),
         (Closing::Tab(id), Choice::Discard) => app.close_tab_now(id),
         (Closing::App, Choice::Save) => app.save_all_and_quit(ctx),

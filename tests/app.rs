@@ -6,7 +6,7 @@ mod common;
 use common::*;
 use egui::{Key, Modifiers, Pos2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use folio::app::App;
 use std::time::{Duration, Instant};
 
@@ -303,4 +303,88 @@ fn opening_the_same_file_twice_shows_one_tab_whatever_the_spelling() {
     wait_for(&mut harness, "Close t.pdf");
     harness.run_steps(5);
     assert_eq!(harness.query_all_by_label("Close s.pdf").count(), 1);
+}
+
+fn is_active_tab(harness: &Harness<'_, App>, name: &str) -> bool {
+    let toggled = harness.get_by_label(name).accesskit_node().toggled();
+    toggled == Some(egui::accesskit::Toggled::True)
+}
+
+#[test]
+fn files_sent_from_explorer_open_as_tabs_and_an_open_file_switches_to_its_tab() {
+    let files = make_pdfs(
+        "explorer",
+        &[("k.pdf", &[100.0]), ("l.pdf", &[200.0]), ("m.pdf", &[300.0])],
+    );
+    let mut harness = start(vec![files[0].clone()]);
+    let (postbox, inbox) = folio::instance::inbox();
+    harness.state_mut().receive_files(inbox);
+    wait_for(&mut harness, "k.pdf");
+
+    // Two Folios started from Explorer send l.pdf and m.pdf: both open as tabs here.
+    let sent = [files[1].clone(), files[2].clone()].map(|file| postbox.post(vec![file]).unwrap());
+    wait_for(&mut harness, "Close l.pdf");
+    wait_for(&mut harness, "Close m.pdf");
+    assert!(
+        sent.into_iter().all(|ticket| ticket.wait(Duration::ZERO)),
+        "the window took both"
+    );
+    assert!(is_active_tab(&harness, "m.pdf"));
+
+    // A file that is open already switches to its tab, as dropping it on the window does.
+    let ticket = postbox.post(vec![files[0].clone()]).unwrap();
+    wait_until(&mut harness, "k.pdf to be the active tab", |h| {
+        is_active_tab(h, "k.pdf")
+    });
+    assert!(ticket.wait(Duration::ZERO));
+    assert_eq!(
+        harness.query_all_by_label_contains("Close ").count(),
+        3,
+        "no tab was added"
+    );
+}
+
+#[test]
+fn files_sent_to_a_closing_window_are_left_for_the_sender() {
+    let files = make_pdfs(
+        "closing",
+        &[("n.pdf", &[100.0]), ("o.pdf", &[200.0]), ("p.pdf", &[300.0])],
+    );
+    let mut harness = start(vec![files[0].clone()]);
+    let (postbox, inbox) = folio::instance::inbox();
+    harness.state_mut().receive_files(inbox);
+    wait_for(&mut harness, "n.pdf");
+    harness.get_by_label("Page 1").click();
+    harness.run_steps(2);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    wait_for(&mut harness, "n.pdf (unsaved changes)");
+
+    // The user closes the window; it asks about the unsaved change.
+    let root = egui::ViewportId::ROOT;
+    let close = egui::ViewportEvent::Close;
+    harness
+        .input_mut()
+        .viewports
+        .entry(root)
+        .or_default()
+        .events
+        .push(close);
+    wait_for(&mut harness, "Save changes before closing?");
+
+    // A file sent now is declined at once, so its sender opens a window of its own for it.
+    assert!(
+        postbox.post(vec![files[1].clone()]).is_none(),
+        "the closing window accepted the file"
+    );
+
+    // When the user keeps the window open, it takes files again, and never the one declined.
+    harness.get_by_label("Cancel").click();
+    settle(&mut harness);
+    let ticket = postbox.post(vec![files[2].clone()]).unwrap();
+    wait_for(&mut harness, "Close p.pdf");
+    assert!(ticket.wait(Duration::ZERO));
+    assert!(
+        harness.query_by_label("Close o.pdf").is_none(),
+        "the file given back opened"
+    );
 }

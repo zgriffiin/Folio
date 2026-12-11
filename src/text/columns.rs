@@ -58,32 +58,32 @@ fn column_order(blocks: &[Rect]) -> Vec<usize> {
 /// Groups the blocks into columns, top to bottom. A block continues the open column whose
 /// last block it sits under. A block under several open columns closes them and starts a new
 /// one, as does a block under none.
+///
+/// The last blocks of the open columns never overlap side by side: a block that overlaps
+/// two closes both. So the open columns stay sorted left to right, and the ones a block is
+/// under are found by binary search. That keeps a page of many narrow lines near-linear.
 fn columns(blocks: &[Rect]) -> Vec<Vec<usize>> {
     let mut by_top: Vec<usize> = (0..blocks.len()).collect();
     by_top.sort_by(|&a, &b| {
         let (a, b) = (blocks[a], blocks[b]);
         a.top().total_cmp(&b.top()).then(a.left().total_cmp(&b.left()))
     });
-    let mut columns: Vec<(bool, Vec<usize>)> = Vec::new();
+    let mut columns: Vec<Vec<usize>> = Vec::new();
+    // The open columns, left to right, as (column, its last block).
+    let mut open: Vec<(usize, usize)> = Vec::new();
     for i in by_top {
         let r = blocks[i];
-        let under: Vec<usize> = (0..columns.len())
-            .filter(|&c| {
-                let (open, column) = &columns[c];
-                let last = column.last().map_or(Rect::NOTHING, |&l| blocks[l]);
-                *open && last.right().min(r.right()) > last.left().max(r.left())
-            })
-            .collect();
-        if let [c] = under[..] {
-            columns[c].1.push(i);
+        let first = open.partition_point(|&(_, l)| blocks[l].right() <= r.left());
+        let end = first + open[first..].partition_point(|&(_, l)| blocks[l].left() < r.right());
+        if end - first == 1 {
+            columns[open[first].0].push(i);
+            open[first].1 = i;
             continue;
         }
-        for c in under {
-            columns[c].0 = false;
-        }
-        columns.push((true, vec![i]));
+        open.splice(first..end, [(columns.len(), i)]);
+        columns.push(vec![i]);
     }
-    columns.into_iter().map(|(_, column)| column).collect()
+    columns
 }
 
 #[cfg(test)]
