@@ -212,7 +212,11 @@ fn a_tick_that_fails_stops_the_close_save_or_print_that_waited_for_it() {
             h.key_press_modifiers(Modifiers::COMMAND, Key::S);
             h.step();
             request_window_close(h);
-            while h.query_by_label("Don't save").is_none() {
+            // Frames without a pause, so the tick is still being put in when the answer is given.
+            for _ in 0..20 {
+                if h.query_by_label("Don't save").is_some() {
+                    break;
+                }
                 h.step();
             }
             h.get_by_label("Don't save").click();
