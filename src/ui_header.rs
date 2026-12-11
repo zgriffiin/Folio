@@ -227,30 +227,78 @@ pub fn header(app: &mut App, ui: &mut Ui, p: &Palette) {
     let mut actions = Vec::new();
     egui::Panel::top("header").frame(bar_frame(p)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        match tabs_at {
-            // Tools on the right; the tabs share what is left.
-            TabsAt::Top => {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    draw(ui, p, view.into_iter().rev(), &mut actions);
-                    separator(ui, p);
-                    draw(ui, p, edit.into_iter().rev(), &mut actions);
-                    separator(ui, p);
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        ui_tabs::tab_strip(app, ui, p);
-                    });
-                });
+        // The width the tools took in one row, measured when they last had one.
+        let id = egui::Id::unique(("header-tools", tabs_at == TabsAt::Top));
+        let tools = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+        let room = if tabs_at == TabsAt::Top { TAB_ROOM } else { 0.0 };
+        let width = if ui.available_width() < tools + room {
+            // Too narrow for one row: the tabs get a row of their own, and the tools wrap.
+            if tabs_at == TabsAt::Top {
+                ui.horizontal(|ui| ui_tabs::tab_strip(app, ui, p));
             }
-            TabsAt::Right => {
-                ui.horizontal(|ui| {
-                    draw(ui, p, edit.into_iter(), &mut actions);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        draw(ui, p, view.into_iter().rev(), &mut actions);
-                    });
-                });
-            }
-        }
+            ui.horizontal_wrapped(|ui| {
+                draw(ui, p, edit.into_iter(), &mut actions);
+                separator(ui, p);
+                draw(ui, p, view.into_iter(), &mut actions);
+            });
+            tools
+        } else if tabs_at == TabsAt::Top {
+            tools_and_tabs(app, ui, p, (edit, view), &mut actions)
+        } else {
+            tools_alone(ui, p, (edit, view), &mut actions)
+        };
+        ui.ctx().data_mut(|d| d.insert_temp(id, width));
     });
     app.actions.extend(actions);
+}
+
+/// Room for the tabs to share in the row with the tools: one tab, and the buttons that open a
+/// file. Narrower than this, the tabs get a row of their own.
+const TAB_ROOM: f32 = 240.0;
+
+/// One row: the tools on the right, and the tabs sharing what is left. Returns the tools' width.
+fn tools_and_tabs(
+    app: &mut App,
+    ui: &mut Ui,
+    p: &Palette,
+    (edit, view): (Vec<Item>, Vec<Item>),
+    actions: &mut Vec<Action>,
+) -> f32 {
+    // In a row of its own, so it is one row high even right after the window was too narrow
+    // and the toolbar took more rows.
+    let row = ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let right = ui.cursor().max.x;
+            draw(ui, p, view.into_iter().rev(), actions);
+            separator(ui, p);
+            draw(ui, p, edit.into_iter().rev(), actions);
+            separator(ui, p);
+            let width = right - ui.cursor().max.x;
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui_tabs::tab_strip(app, ui, p);
+            });
+            width
+        })
+        .inner
+    });
+    row.inner
+}
+
+/// One row: the editing tools on the left, the view tools on the right. Returns their width.
+fn tools_alone(ui: &mut Ui, p: &Palette, (edit, view): (Vec<Item>, Vec<Item>), actions: &mut Vec<Action>) -> f32 {
+    ui.horizontal(|ui| {
+        let left = ui.cursor().min.x;
+        draw(ui, p, edit.into_iter(), actions);
+        let edit_width = ui.cursor().min.x - left;
+        let view_width = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let right = ui.cursor().max.x;
+            draw(ui, p, view.into_iter().rev(), actions);
+            right - ui.cursor().max.x
+        });
+        // Room for a separator between the two groups.
+        edit_width + view_width.inner + 16.0
+    })
+    .inner
 }
 
 /// The toolbar on the left: the editing tools, then the settings. It scrolls in a window too

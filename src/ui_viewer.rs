@@ -1,10 +1,10 @@
 //! The page viewer: a continuous, zoomable column of pages.
 
-use crate::app::{Action, App, LastView, Pin, Zoom};
+use crate::app::{Action, App, LastView, Pin, Tab, Zoom};
 use crate::textures::{Priority, widest_render};
 use crate::theme::{self, Palette};
 use crate::widgets;
-use eframe::egui::{self, Color32, CornerRadius, Frame, Pos2, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
+use eframe::egui::{self, Color32, CornerRadius, Frame, Pos2, Rect, Sense, Ui, Vec2, WidgetInfo, pos2, vec2};
 
 const MARGIN: f32 = 24.0;
 const GAP: f32 = 16.0;
@@ -72,21 +72,30 @@ fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {
     let view = ui.available_size();
     let view_width = view.x;
     let Some(tab) = app.tab() else { return };
-    let (tab_id, zoom, scroll_to) = (tab.id, tab.zoom, tab.scroll_to);
-    let jumped = scroll_to.filter(|&i| i < tab.doc.len());
+    let (tab_id, zoom) = (tab.id, tab.zoom);
     let scale = match zoom {
         Zoom::FitWidth => fit_scale(app, view, false),
         Zoom::FitPage => fit_scale(app, view, true),
         Zoom::Scale(s) => s * POINTS_PER_PDF_POINT,
     };
+    // A resize that changes a fit zoom shows the current page from its top, as choosing the
+    // fit zoom does, so "Fit page" still shows it whole.
+    let fitted = matches!(zoom, Zoom::FitWidth | Zoom::FitPage);
+    let refit = (fitted && scale_changed(tab, scale)).then_some(tab.current);
+    let jumped = tab.scroll_to.or(refit).filter(|&i| i < tab.doc.len());
     let (rects, content) = layout(app, scale, view_width);
     let mut area = egui::ScrollArea::both().id_salt(("viewer", tab_id)).auto_shrink(false);
     let kept = kept_offset(app, &rects, scale, view);
     if let Some(index) = jumped {
         area = area.vertical_scroll_offset(rects[index].top() - MARGIN);
-    } else if let Some(offset) = kept {
+    } else if let Some((offset, _)) = kept {
         area = area.scroll_offset(offset);
     }
+    // No springing back past the ends: egui measures the overscroll against last frame's
+    // content, so after a zoom or a jump to the end the spring would carry the view to other
+    // pages. An offset past the end is cut back at once instead.
+    ui.spacing_mut().scroll.kinetic.rubber_band = false;
+    let pin = jumped.or(kept.and_then(|(_, page)| page));
     let ppp = ui.ctx().pixels_per_point();
     let output = area.show_viewport(ui, |ui, viewport| {
         ui.set_min_size(content);
@@ -95,13 +104,14 @@ fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {
         crate::ui_text::text_layer(app, ui, &rects, origin, viewport, p);
         crate::ui_form::form_layer(app, ui, &rects, origin, viewport, p);
         crate::ui_sign::sign_layer(app, ui, &rects, origin, viewport, p);
-        (current_page(&rects, viewport, content.y), viewport.min.to_vec2())
+        current_page(&rects, viewport, content.y)
     });
-    let (found, offset) = output.inner;
+    // Where the view is: an offset past the end of the content is pulled back to it.
+    let offset = output.state.clamped_offset();
     if let Some(tab) = app.tab_mut() {
         tab.scroll_to = None;
-        let now = (output.state.clamped_offset().y, scale, content.y);
-        tab.current = shown_page(&mut tab.pinned, jumped, now, found);
+        let now = (offset.y, scale, content.y);
+        tab.current = shown_page(&mut tab.pinned, pin, now, output.inner);
         tab.shown_scale = scale / POINTS_PER_PDF_POINT;
         tab.last_view = Some(LastView {
             offset,
@@ -112,23 +122,47 @@ fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {
     zoom_with_wheel(app, ui, output.inner_rect);
 }
 
-/// When the scale changed since last frame (a zoom, or a resize at a fit zoom), the scroll
-/// offset that keeps the same spot of the same page at the same place in the view (#47). The
-/// spot is the one under the pointer for a zoom with the mouse wheel; otherwise the one a third
-/// of the way down the middle of the view, where `current_page` looks, so the page stays current.
-fn kept_offset(app: &mut App, rects: &[Rect], scale: f32, view: egui::Vec2) -> Option<egui::Vec2> {
+/// Whether the pages are shown at another scale than last frame.
+fn scale_changed(tab: &Tab, scale: f32) -> bool {
+    tab.last_view.is_some_and(|last| (last.scale - scale).abs() > 1e-4)
+}
+
+/// After a zoom: the scroll offset that keeps a spot of a page at the same place in the view
+/// (#47), and the page to keep as the current one. A zoom with the mouse wheel keeps the spot
+/// under the pointer. Otherwise the spot is on the current page, as near as it gets to a third
+/// of the way down the view, where `current_page` looks; that page stays current even where
+/// `current_page` would now find another, such as at the end of the document.
+fn kept_offset(app: &mut App, rects: &[Rect], scale: f32, view: Vec2) -> Option<(Vec2, Option<usize>)> {
     let tab = app.tab_mut()?;
-    let focus = tab.zoom_focus.take().unwrap_or(vec2(view.x / 2.0, view.y / 3.0));
-    let last = tab.last_view.filter(|last| (last.scale - scale).abs() > 1e-4)?;
+    let (pointer, current) = (tab.zoom_focus.take(), tab.current);
+    let last = tab.last_view.filter(|_| scale_changed(tab, scale))?;
     let (before, _) = layout(app, last.scale, last.width);
-    let spot = last.offset + focus;
-    let index = before
-        .iter()
-        .position(|r| r.bottom() + GAP >= spot.y)
-        .or(before.len().checked_sub(1))?;
+    let (index, spot, keep) = match pointer {
+        Some(focus) => {
+            let spot = last.offset + focus;
+            (page_at(&before, spot.y)?, spot, None)
+        }
+        None => {
+            let page = before.get(current)?;
+            let probe = last.offset + vec2(view.x / 2.0, view.y / 3.0);
+            let spot = vec2(probe.x, probe.y.clamp(page.top(), page.bottom()));
+            (current, spot, Some(current))
+        }
+    };
     let (from, to) = (before[index], *rects.get(index)?);
+    if from.width() <= 0.0 || from.height() <= 0.0 {
+        return None;
+    }
     let fraction = (spot - from.min.to_vec2()) / from.size();
-    Some(to.min.to_vec2() + fraction * to.size() - focus)
+    Some((to.min.to_vec2() + fraction * to.size() - (spot - last.offset), keep))
+}
+
+/// The page at height `y` of the content, or the last page below them all.
+fn page_at(rects: &[Rect], y: f32) -> Option<usize> {
+    rects
+        .iter()
+        .position(|r| r.bottom() + GAP >= y)
+        .or(rects.len().checked_sub(1))
 }
 
 fn draw_pages(app: &mut App, ui: &Ui, rects: &[Rect], viewport: Rect, origin: egui::Vec2, ppp: f32) {

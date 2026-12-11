@@ -110,6 +110,9 @@ fn the_pages_get_the_window_height_and_the_toolbar_can_go_on_the_left() {
     wait_until(&mut harness, "the page to grow", |h| {
         page(h).height() > with_header + 20.0
     });
+    // The bigger view keeps showing the whole page, from its top.
+    let top = page(&harness).top();
+    assert!((top - 24.0).abs() < 2.0, "page 1 starts below the view's margin: {top}");
     let save = harness.get_by_label("Save (Ctrl+S). Save as: Ctrl+Shift+S").rect();
     assert!(
         save.left() < 20.0 && save.top() < 30.0,
@@ -240,12 +243,6 @@ fn scrolling_to_the_very_end_shows_the_last_page() {
 fn zooming_keeps_the_view_on_the_same_page() {
     let mut harness = start(make_pdfs("zoom-place", &[("z.pdf", &[612.0; 12])]));
     wait_for(&mut harness, "Page 1 of 12");
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::G);
-    wait_for(&mut harness, "Page number");
-    type_page_number(&mut harness, "5");
-    harness.key_press(Key::Enter);
-    wait_for(&mut harness, "Page 5 of 12");
-
     let keys = [
         Key::Minus,
         Key::Minus,
@@ -255,13 +252,23 @@ fn zooming_keeps_the_view_on_the_same_page() {
         Key::Plus,
         Key::Plus,
     ];
-    for (n, key) in keys.into_iter().enumerate() {
-        harness.key_press_modifiers(Modifiers::COMMAND, key);
-        harness.run_steps(3);
-        assert!(
-            harness.query_by_label("Page 5 of 12").is_some(),
-            "zoom {n} ({key:?}) left page 5"
-        );
+    // A page in the middle, and the last page, where the view ends below the page that a third
+    // of the way down the view shows.
+    for page in ["12", "5"] {
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::G);
+        wait_for(&mut harness, "Page number");
+        type_page_number(&mut harness, page);
+        harness.key_press(Key::Enter);
+        let indicator = format!("Page {page} of 12");
+        wait_for(&mut harness, &indicator);
+        for (n, key) in keys.into_iter().enumerate() {
+            harness.key_press_modifiers(Modifiers::COMMAND, key);
+            harness.run_steps(3);
+            assert!(
+                harness.query_by_label(&indicator).is_some(),
+                "zoom {n} ({key:?}) left page {page}"
+            );
+        }
     }
 
     let spot = at(&harness, 5, 300.0, 200.0);
