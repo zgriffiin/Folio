@@ -78,18 +78,17 @@ fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {
         Zoom::FitPage => fit_scale(app, view, true),
         Zoom::Scale(s) => s * POINTS_PER_PDF_POINT,
     };
-    // A resize that changes a fit zoom shows the current page from its top, as choosing the
-    // fit zoom does, so "Fit page" still shows it whole.
+    let jumped = tab.scroll_to.filter(|&i| i < tab.doc.len());
     let fitted = matches!(zoom, Zoom::FitWidth | Zoom::FitPage);
-    let refit = (fitted && scale_changed(tab, scale)).then_some(tab.current);
-    let jumped = tab.scroll_to.or(refit).filter(|&i| i < tab.doc.len());
     let (rects, content) = layout(app, scale, view_width);
     let mut area = egui::ScrollArea::both().id_salt(("viewer", tab_id)).auto_shrink(false);
-    let kept = kept_offset(app, &rects, scale, view);
+    let kept = kept_offset(app, &rects, scale, view, fitted);
+    // Offsets inside the content, so no frame is drawn past its end.
+    let max = (content - view).max(Vec2::ZERO);
     if let Some(index) = jumped {
-        area = area.vertical_scroll_offset(rects[index].top() - MARGIN);
+        area = area.vertical_scroll_offset((rects[index].top() - MARGIN).clamp(0.0, max.y));
     } else if let Some((offset, _)) = kept {
-        area = area.scroll_offset(offset);
+        area = area.scroll_offset(offset.clamp(Vec2::ZERO, max));
     }
     // No springing back past the ends: egui measures the overscroll against last frame's
     // content, so after a zoom or a jump to the end the spring would carry the view to other
@@ -127,27 +126,27 @@ fn scale_changed(tab: &Tab, scale: f32) -> bool {
     tab.last_view.is_some_and(|last| (last.scale - scale).abs() > 1e-4)
 }
 
-/// After a zoom: the scroll offset that keeps a spot of a page at the same place in the view
-/// (#47), and the page to keep as the current one. A zoom with the mouse wheel keeps the spot
-/// under the pointer. Otherwise the spot is on the current page, as near as it gets to a third
-/// of the way down the view, where `current_page` looks; that page stays current even where
-/// `current_page` would now find another, such as at the end of the document.
-fn kept_offset(app: &mut App, rects: &[Rect], scale: f32, view: Vec2) -> Option<(Vec2, Option<usize>)> {
+/// After a change of scale: the scroll offset that keeps a spot of a page at the same place in
+/// the view (#47), and the page to keep as the current one.
+/// - A zoom with the mouse wheel keeps the spot under the pointer.
+/// - A resize at a fit zoom (`fitted`) keeps what is at the top of the view, so a page shown from
+///   its top still is, and a reader halfway down a page stays there.
+/// - A zoom with the keys or buttons keeps a spot on the current page, as near as it gets to a
+///   third of the way down the view, where `current_page` looks; that page stays current even
+///   where `current_page` would now find another, such as at the end of the document.
+fn kept_offset(app: &mut App, rects: &[Rect], scale: f32, view: Vec2, fitted: bool) -> Option<(Vec2, Option<usize>)> {
     let tab = app.tab_mut()?;
     let (pointer, current) = (tab.zoom_focus.take(), tab.current);
     let last = tab.last_view.filter(|_| scale_changed(tab, scale))?;
     let (before, _) = layout(app, last.scale, last.width);
-    let (index, spot, keep) = match pointer {
-        Some(focus) => {
-            let spot = last.offset + focus;
-            (page_at(&before, spot.y)?, spot, None)
-        }
-        None => {
-            let page = before.get(current)?;
-            let probe = last.offset + vec2(view.x / 2.0, view.y / 3.0);
-            let spot = vec2(probe.x, probe.y.clamp(page.top(), page.bottom()));
-            (current, spot, Some(current))
-        }
+    let focus = pointer.unwrap_or(vec2(view.x / 2.0, if fitted { 0.0 } else { view.y / 3.0 }));
+    let mut spot = last.offset + focus;
+    let (index, keep) = if pointer.is_some() || fitted {
+        (page_at(&before, spot.y)?, None)
+    } else {
+        let page = before.get(current)?;
+        spot.y = spot.y.clamp(page.top(), page.bottom());
+        (current, Some(current))
     };
     let (from, to) = (before[index], *rects.get(index)?);
     if from.width() <= 0.0 || from.height() <= 0.0 {

@@ -6,7 +6,7 @@ use common::*;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use folio::app::{Action, App};
+use folio::app::{Action, App, Zoom};
 
 fn type_page_number(harness: &mut Harness<'_, App>, text: &str) {
     harness.get_by_label("Page number").type_text(text);
@@ -277,8 +277,45 @@ fn zooming_keeps_the_view_on_the_same_page() {
     harness.event(egui::Event::Zoom(0.5));
     harness.run_steps(3);
     let after = at(&harness, 5, 300.0, 200.0);
+    // Down the page only: a page narrower than the view stays in its middle.
     assert!(
-        (after - spot).length() < 2.0,
+        (after.y - spot.y).abs() < 2.0,
         "the spot under the pointer moved: {spot:?} to {after:?}"
+    );
+}
+
+/// At "Fit width", a reader halfway down a tall page stays there when the window's width
+/// changes; it does not jump back to the top of the page.
+#[test]
+fn a_resize_at_fit_width_keeps_the_place_in_the_page() {
+    let tall = (612.0, 1584.0);
+    let mut harness = start(vec![make_sized_pdf("fit-width-resize", "w.pdf", &[tall; 3])]);
+    wait_for(&mut harness, "Viewer page 1");
+    harness.state_mut().push_action(Action::SetZoom(Zoom::FitWidth));
+    harness.run_steps(3);
+    harness.hover_at(at(&harness, 1, 300.0, 100.0));
+    harness.step();
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -1500.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    // How far down page 1 the top of the view is.
+    let view_top = harness.get_by_label("Open settings").rect().bottom() + 6.0;
+    let down = move |h: &Harness<'_, App>| {
+        let page = h.get_by_label("Viewer page 1").rect();
+        (view_top - page.top()) / page.height()
+    };
+    wait_until(&mut harness, "the view to be partway down page 1", |h| down(h) > 0.2);
+    harness.run_steps(10);
+    let before = down(&harness);
+    harness.set_size(egui::vec2(WIDTH - 80.0, 800.0));
+    harness.run_steps(4);
+    let after = down(&harness);
+    assert!(
+        (after - before).abs() < 0.03,
+        "the place moved from {before} to {after}"
     );
 }

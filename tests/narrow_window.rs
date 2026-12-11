@@ -76,3 +76,23 @@ fn in_the_narrowest_window_every_toolbar_control_is_in_view() {
     harness.run_steps(4);
     check(&harness, "tabs on the right", &tools);
 }
+
+/// With many files open, the active tab stays in view when the window gets too narrow for the
+/// tabs to share a row with the tools, and they move to a row of their own.
+#[test]
+fn the_active_tab_stays_in_view_when_the_tabs_get_a_row_of_their_own() {
+    let names: Vec<String> = (1..=10).map(|n| format!("file {n}.pdf")).collect();
+    let files: Vec<(&str, &[f32])> = names.iter().map(|n| (n.as_str(), &[612.0][..])).collect();
+    let mut harness = start(make_pdfs("narrow-tabs", &files));
+    wait_for(&mut harness, "file 10.pdf");
+    wait_until(&mut harness, "the last file to be active", |h| {
+        h.state().tab().is_some_and(|t| t.name == "file 10.pdf")
+    });
+    harness.set_size(egui::vec2(NARROWEST, 600.0));
+    harness.run_steps(6);
+    let tab = harness.get_by_label("file 10.pdf").rect();
+    assert!(
+        tab.left() >= 0.0 && tab.right() <= NARROWEST,
+        "the active tab is in view: {tab:?}"
+    );
+}

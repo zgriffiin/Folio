@@ -29,13 +29,17 @@ pub fn tab_strip(app: &mut App, ui: &mut Ui, p: &Palette) {
     // The open button stays in view after the strip, however far the tabs scroll.
     let room = ui.available_width() - TAB_HEIGHT - ui_recent::BUTTON_WIDTH - 2.0 * SPACING;
     let width = (room / count - SPACING).clamp(NARROWEST_TAB, WIDEST_TAB);
-    egui::ScrollArea::horizontal()
-        .id_salt("tab-strip")
-        .max_width(room)
-        .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| tab_list(app, ui, p, vec2(width, TAB_HEIGHT)));
-        });
+    // One scroll position wherever the header puts the strip: in a row shared with the tools,
+    // or, in a narrow window, in a row of its own.
+    let strip = egui::UiBuilder::new().scope_id(Id::unique("tab-strip"));
+    ui.scope_builder(strip, |ui| {
+        egui::ScrollArea::horizontal()
+            .max_width(room)
+            .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| tab_list(app, ui, p, vec2(width, TAB_HEIGHT)));
+            });
+    });
     open_buttons(app, ui, p);
 }
 
