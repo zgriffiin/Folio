@@ -1,6 +1,6 @@
 //! The page viewer: a continuous, zoomable column of pages.
 
-use crate::app::{Action, App, Pin, Zoom};
+use crate::app::{Action, App, LastView, Pin, Zoom};
 use crate::textures::{Priority, widest_render};
 use crate::theme::{self, Palette};
 use crate::widgets;
@@ -81,8 +81,11 @@ fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {
     };
     let (rects, content) = layout(app, scale, view_width);
     let mut area = egui::ScrollArea::both().id_salt(("viewer", tab_id)).auto_shrink(false);
+    let kept = kept_offset(app, &rects, scale, view);
     if let Some(index) = jumped {
         area = area.vertical_scroll_offset(rects[index].top() - MARGIN);
+    } else if let Some(offset) = kept {
+        area = area.scroll_offset(offset);
     }
     let ppp = ui.ctx().pixels_per_point();
     let output = area.show_viewport(ui, |ui, viewport| {
@@ -92,15 +95,40 @@ fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {
         crate::ui_text::text_layer(app, ui, &rects, origin, viewport, p);
         crate::ui_form::form_layer(app, ui, &rects, origin, viewport, p);
         crate::ui_sign::sign_layer(app, ui, &rects, origin, viewport, p);
-        current_page(&rects, viewport, content.y)
+        (current_page(&rects, viewport, content.y), viewport.min.to_vec2())
     });
+    let (found, offset) = output.inner;
     if let Some(tab) = app.tab_mut() {
         tab.scroll_to = None;
         let now = (output.state.clamped_offset().y, scale, content.y);
-        tab.current = shown_page(&mut tab.pinned, jumped, now, output.inner);
+        tab.current = shown_page(&mut tab.pinned, jumped, now, found);
         tab.shown_scale = scale / POINTS_PER_PDF_POINT;
+        tab.last_view = Some(LastView {
+            offset,
+            scale,
+            width: view_width,
+        });
     }
     zoom_with_wheel(app, ui, output.inner_rect);
+}
+
+/// When the scale changed since last frame (a zoom, or a resize at a fit zoom), the scroll
+/// offset that keeps the same spot of the same page at the same place in the view (#47). The
+/// spot is the one under the pointer for a zoom with the mouse wheel; otherwise the one a third
+/// of the way down the middle of the view, where `current_page` looks, so the page stays current.
+fn kept_offset(app: &mut App, rects: &[Rect], scale: f32, view: egui::Vec2) -> Option<egui::Vec2> {
+    let tab = app.tab_mut()?;
+    let focus = tab.zoom_focus.take().unwrap_or(vec2(view.x / 2.0, view.y / 3.0));
+    let last = tab.last_view.filter(|last| (last.scale - scale).abs() > 1e-4)?;
+    let (before, _) = layout(app, last.scale, last.width);
+    let spot = last.offset + focus;
+    let index = before
+        .iter()
+        .position(|r| r.bottom() + GAP >= spot.y)
+        .or(before.len().checked_sub(1))?;
+    let (from, to) = (before[index], *rects.get(index)?);
+    let fraction = (spot - from.min.to_vec2()) / from.size();
+    Some(to.min.to_vec2() + fraction * to.size() - focus)
 }
 
 fn draw_pages(app: &mut App, ui: &Ui, rects: &[Rect], viewport: Rect, origin: egui::Vec2, ppp: f32) {
@@ -191,5 +219,8 @@ fn zoom_with_wheel(app: &mut App, ui: &Ui, area: Rect) {
     let factor = ui.input(|i| i.zoom_delta());
     if hovered && (factor - 1.0).abs() > f32::EPSILON {
         app.actions.push(Action::ZoomBy(factor));
+        if let (Some(tab), Some(pointer)) = (app.tab_mut(), ui.ctx().pointer_hover_pos()) {
+            tab.zoom_focus = Some(pointer - area.min);
+        }
     }
 }

@@ -234,23 +234,44 @@ fn scrolling_to_the_very_end_shows_the_last_page() {
     wait_for(&mut harness, "Page 3 of 3");
 }
 
+/// Issue #47: a zoom keeps the view on the page it showed. The keys keep the current page; the
+/// mouse wheel keeps the spot under the pointer where it is.
 #[test]
-fn the_current_page_follows_the_view_after_a_zoom_that_keeps_the_scroll_position() {
-    let mut harness = start(make_pdfs("pin-zoom", &[("z.pdf", &[100.0; 12])]));
+fn zooming_keeps_the_view_on_the_same_page() {
+    let mut harness = start(make_pdfs("zoom-place", &[("z.pdf", &[612.0; 12])]));
     wait_for(&mut harness, "Page 1 of 12");
     harness.key_press_modifiers(Modifiers::COMMAND, Key::G);
     wait_for(&mut harness, "Page number");
-    type_page_number(&mut harness, "3");
+    type_page_number(&mut harness, "5");
     harness.key_press(Key::Enter);
-    wait_for(&mut harness, "Page 3 of 12");
+    wait_for(&mut harness, "Page 5 of 12");
 
-    // Zooming out changes every page's place; the view stays at its offset, which is now
-    // over another page, so the indicator must not keep naming page 3.
-    for _ in 0..3 {
-        harness.key_press_modifiers(Modifiers::COMMAND, Key::Minus);
+    let keys = [
+        Key::Minus,
+        Key::Minus,
+        Key::Minus,
+        Key::Plus,
+        Key::Plus,
+        Key::Plus,
+        Key::Plus,
+    ];
+    for (n, key) in keys.into_iter().enumerate() {
+        harness.key_press_modifiers(Modifiers::COMMAND, key);
         harness.run_steps(3);
+        assert!(
+            harness.query_by_label("Page 5 of 12").is_some(),
+            "zoom {n} ({key:?}) left page 5"
+        );
     }
-    wait_until(&mut harness, "the indicator to follow the zoom", |h| {
-        h.query_by_label("Page 3 of 12").is_none()
-    });
+
+    let spot = at(&harness, 5, 300.0, 200.0);
+    harness.hover_at(spot);
+    harness.step();
+    harness.event(egui::Event::Zoom(0.5));
+    harness.run_steps(3);
+    let after = at(&harness, 5, 300.0, 200.0);
+    assert!(
+        (after - spot).length() < 2.0,
+        "the spot under the pointer moved: {spot:?} to {after:?}"
+    );
 }

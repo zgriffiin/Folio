@@ -44,7 +44,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
-pub use tabs::{PageDrag, Pin, Tab, Zoom};
+pub use tabs::{LastView, PageDrag, Pin, Tab, Zoom};
 pub use updates::Notice;
 
 pub enum Action {
