@@ -12,6 +12,8 @@ mod recent;
 mod replies;
 mod search;
 mod settings_writer;
+pub(crate) mod signers;
+mod signers_io;
 mod tabs;
 mod text;
 mod text_cache;
@@ -84,6 +86,8 @@ pub enum Action {
     OpenReleasePage,
     /// Go to the next (`true`) or the previous form field.
     NextField(bool),
+    /// Open the Signatures window, to manage the signers kept on this PC.
+    OpenSigners,
 }
 
 pub enum Closing {
@@ -161,6 +165,10 @@ pub struct App {
     pub(crate) updates: updates::Updates,
     /// Asks where to save a tab; `None` when the user cancels. Tests replace the dialog.
     save_dialog: fn(&Tab) -> Option<PathBuf>,
+    /// The signers and the Signatures window.
+    pub(crate) signers: signers::SignerBook,
+    /// Asks for a picture of a signature; `None` when the user cancels. Tests replace the dialog.
+    picture_dialog: fn() -> Option<PathBuf>,
 }
 
 const LETTER: PageSize = PageSize {
@@ -219,7 +227,7 @@ impl App {
             goto: None,
             recent: recent::Recent::default(),
             settings: settings_path.as_deref().map(Settings::load).unwrap_or_default(),
-            settings_path,
+            settings_path: settings_path.clone(),
             settings_writer: None,
             egui_ctx: cc.egui_ctx.clone(),
             settings_window: prefs::SettingsWindow::default(),
@@ -233,6 +241,8 @@ impl App {
             printing: None,
             updates: updates::Updates::new(updater),
             save_dialog: files::save_dialog,
+            signers: signers::SignerBook::start(settings_path.as_deref(), &cc.egui_ctx),
+            picture_dialog: signers::picture_dialog,
         };
         // The only network use, and only when the user turned it on.
         if app.settings.update_check {
@@ -259,7 +269,12 @@ impl App {
 
     /// True while a dialog is open: no key may change a document behind it.
     pub fn dialog_open(&self) -> bool {
-        self.closing.is_some() || self.waiting_to_quit() || self.goto.is_some()
+        self.closing.is_some() || self.waiting_to_quit() || self.goto.is_some() || self.signers.open
+    }
+
+    /// Asks for `action` as a button would; it is done in the next frame.
+    pub fn push_action(&mut self, action: Action) {
+        self.actions.push(action);
     }
 
     pub fn is_busy(&self) -> bool {
@@ -331,6 +346,7 @@ impl App {
             Action::DismissUpdate => self.updates.notice = None,
             Action::OpenReleasePage => self.open_release_page(),
             Action::NextField(forward) => self.next_field(forward),
+            Action::OpenSigners => self.open_signers(),
             Action::ClearTextSelection => {
                 if let Some(tab) = self.tab_mut() {
                     tab.text_selection = None;

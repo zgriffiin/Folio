@@ -17,6 +17,9 @@ pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdf
 # The type of eframe's window handle, to limit the window size (src/window_limit.rs) and to give
 # the print dialog Folio's window as its owner. The version eframe already uses.
 raw-window-handle = { version = "=0.6.2", default-features = false }
+# Reads signature pictures (PNG and JPEG) and stores them as PNG (src/signers/picture.rs). The
+# version eframe already uses.
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
 # Edits PDF objects that PDFium's API cannot reach (src/engine/objects.rs).
 lopdf = { version = "=0.48.0", default-features = false }
 rfd = { version = "0.18", default-features = false }

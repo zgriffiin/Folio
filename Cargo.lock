@@ -1160,6 +1160,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "image",
  "lopdf",
  "pdfium-render",
  "proptest",
@@ -1452,6 +1453,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

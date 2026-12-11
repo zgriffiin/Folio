@@ -11,6 +11,7 @@ impl App {
     pub(crate) fn poll(&mut self, ctx: &egui::Context) {
         self.poll_recent();
         self.poll_settings_writer();
+        self.poll_signers();
         self.poll_updates(ctx);
         let replies: Vec<Reply> = self.worker.replies().collect();
         for reply in replies {
