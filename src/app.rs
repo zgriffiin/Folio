@@ -2,6 +2,8 @@
 
 mod blank;
 mod files;
+mod form_edit;
+mod forms;
 mod goto;
 mod opening;
 mod prefs;
@@ -23,6 +25,7 @@ use crate::theme;
 use crate::update::{GitHub, Offline, Updater};
 use crate::worker::Worker;
 use eframe::egui;
+pub use form_edit::Editing;
 pub use goto::GoTo;
 pub use print::Printing;
 pub use search::{PAGES_PER_FRAME, Search};
@@ -79,6 +82,8 @@ pub enum Action {
     DismissUpdate,
     /// Open the page of the newer release in the browser.
     OpenReleasePage,
+    /// Go to the next (`true`) or the previous form field.
+    NextField(bool),
 }
 
 pub enum Closing {
@@ -117,6 +122,14 @@ pub struct App {
     inbox: Option<crate::instance::Inbox>,
     /// Blank pages the worker is still making.
     blanking: usize,
+    /// Form fields of pages, read by the worker.
+    pub(crate) fields: forms::FieldCache,
+    /// Changed copies of source PDFs the worker is making.
+    changes: forms::Changes,
+    /// The open editor and list of choices of a form field, and where Tab goes next.
+    pub(crate) form: form_edit::FormUi,
+    /// Tints the form fields a user can fill in. Not saved.
+    pub(crate) highlight_fields: bool,
     /// The open "Go to page" box.
     pub(crate) goto: Option<GoTo>,
     pub(crate) recent: recent::Recent,
@@ -199,6 +212,10 @@ impl App {
             opening: Vec::new(),
             inbox: None,
             blanking: 0,
+            fields: forms::FieldCache::default(),
+            changes: forms::Changes::default(),
+            form: form_edit::FormUi::default(),
+            highlight_fields: true,
             goto: None,
             recent: recent::Recent::default(),
             settings: settings_path.as_deref().map(Settings::load).unwrap_or_default(),
@@ -248,6 +265,7 @@ impl App {
     pub fn is_busy(&self) -> bool {
         !self.opening.is_empty()
             || self.blanking > 0
+            || !self.changes.is_empty()
             || !self.saving.is_empty()
             || self.pending_copy.is_some()
             || self.tab().and_then(|t| t.search.as_ref()).is_some_and(Search::busy)
@@ -312,6 +330,7 @@ impl App {
             Action::CancelUpdate => self.stop_update(),
             Action::DismissUpdate => self.updates.notice = None,
             Action::OpenReleasePage => self.open_release_page(),
+            Action::NextField(forward) => self.next_field(forward),
             Action::ClearTextSelection => {
                 if let Some(tab) = self.tab_mut() {
                     tab.text_selection = None;

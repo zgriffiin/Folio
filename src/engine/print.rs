@@ -51,13 +51,8 @@ impl Library {
     /// Draws the form fields and annotations of `page` into its content, as they print. A page
     /// flattened already stays as it is.
     fn flatten_for_print(&self, mut page: PdfPage<'_>) -> Result<(), String> {
-        // Drawing the page once, as the screen does, makes PDFium make the looks that the PDF
-        // leaves to the viewer. Flattening draws only looks that exist.
-        let config = PdfRenderConfig::new()
-            .set_target_size(1, 1)
-            .render_form_data(true)
-            .render_annotations(true);
-        page.render_with_config(&config).map_err(|e| describe(&e))?;
+        // Flattening draws only looks that exist.
+        draw_looks(&page)?;
         // Flattening makes the page as big as its crop box, and reads both boxes from the page
         // alone (not from the page list), guessing letter size when they are not there. So the
         // page gets the part that is shown as both boxes first.
@@ -72,6 +67,17 @@ impl Library {
         unsafe { self.bindings().FPDFPage_Flatten(handle, FLAT_PRINT) };
         Ok(())
     }
+}
+
+/// Draws the page once, as the screen does, which makes PDFium make the looks of fields and
+/// annotations that the PDF leaves to the viewer. PDFium keeps them in the PDF.
+pub(super) fn draw_looks(page: &PdfPage<'_>) -> Result<(), String> {
+    let config = PdfRenderConfig::new()
+        .set_target_size(1, 1)
+        .render_form_data(true)
+        .render_annotations(true);
+    page.render_with_config(&config).map_err(|e| describe(&e))?;
+    Ok(())
 }
 
 fn has_form_fields(page: &PdfPage<'_>) -> bool {

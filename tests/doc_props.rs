@@ -36,6 +36,7 @@ fn edit() -> impl Strategy<Value = Edit> {
         positions().prop_map(|pages| Edit::Delete { pages }),
         (positions(), turns()).prop_map(|(pages, turns)| Edit::Rotate { pages, turns }),
         (prop::collection::vec(page(), 0..4), 0..12usize).prop_map(|(pages, at)| Edit::Insert { pages, at }),
+        (1..5u32, 1..5u32).prop_map(|(from, to)| Edit::Swap { from, to }),
     ]
 }
 
@@ -64,6 +65,7 @@ fn invalid(pages: &[PageRef], edit: &Edit) -> bool {
         Edit::Delete { pages } => bad(pages) || unique(pages).len() == len,
         Edit::Rotate { pages, .. } => bad(pages),
         Edit::Insert { pages, at } => pages.is_empty() || *at > len,
+        Edit::Swap { from, .. } => !pages.iter().any(|p| p.source == *from),
     }
 }
 
@@ -90,6 +92,21 @@ fn check_edit(before: &[PageRef], edit: &Edit, after: &[PageRef], affected: &[us
                 .collect();
             assert_eq!(after, expected.as_slice(), "insert");
             assert_eq!(affected, (*at..at + pages.len()).collect::<Vec<_>>().as_slice());
+        }
+        Edit::Swap { from, to } => {
+            let expected: Vec<_> = before
+                .iter()
+                .map(|&p| {
+                    if p.source == *from {
+                        PageRef { source: *to, ..p }
+                    } else {
+                        p
+                    }
+                })
+                .collect();
+            assert_eq!(after, expected.as_slice(), "swap");
+            let swapped: Vec<_> = (0..before.len()).filter(|&i| before[i].source == *from).collect();
+            assert_eq!(affected, swapped.as_slice());
         }
     }
 }

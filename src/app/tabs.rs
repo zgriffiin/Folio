@@ -120,6 +120,7 @@ impl App {
         };
         match tab.doc.apply(edit) {
             Ok(affected) => {
+                self.form.reset();
                 select_after_edit(tab, affected);
                 tab.text_selection = None;
                 true
@@ -132,6 +133,7 @@ impl App {
     }
 
     pub(super) fn history(&mut self, step: fn(&mut Document) -> bool) {
+        self.form.reset();
         if let Some(tab) = self.tab_mut()
             && step(&mut tab.doc)
         {

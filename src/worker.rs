@@ -12,7 +12,7 @@ mod print;
 pub use print::PrintEnd;
 
 use crate::doc::{PageRef, SourceId};
-use crate::engine::{Library, Opened, PageSize};
+use crate::engine::{Change, Field, Library, Opened, PageSize};
 use crate::print::Printer;
 use crate::text::PageText;
 use eframe::egui::ColorImage;
@@ -41,6 +41,17 @@ pub enum Command {
     Text {
         source: SourceId,
         index: u32,
+    },
+    /// Read the form fields of a page.
+    Fields {
+        source: SourceId,
+        index: u32,
+    },
+    /// Make a changed copy of source `source` for tab `tab`, such as one with a field filled in.
+    Change {
+        tab: u64,
+        source: SourceId,
+        change: Change,
     },
     /// Make a one-page blank PDF of `size`, to insert at `place` in tab `tab`.
     Blank {
@@ -103,6 +114,17 @@ pub enum Reply {
     Blank {
         tab: u64,
         place: Placement,
+        result: Result<Opened, String>,
+    },
+    Fields {
+        source: SourceId,
+        index: u32,
+        result: Result<Vec<Field>, String>,
+    },
+    /// The changed copy of source `from` that tab `tab` asked for.
+    Changed {
+        tab: u64,
+        from: SourceId,
         result: Result<Opened, String>,
     },
     /// The print job is about to print page `page` of `of`.
@@ -234,7 +256,7 @@ fn render_next(library: &Library, renders: &Mutex<Renders>, notify: &dyn Fn()) -
     true
 }
 
-/// Work that waits until no page is waiting to be drawn: text reads, then a print job.
+/// Work that waits until no page is waiting to be drawn: text and field reads, then a print job.
 #[derive(Default)]
 struct Background {
     /// One read at a time, the newest first: after a long scroll, the pages in view were
@@ -246,7 +268,7 @@ struct Background {
 impl Background {
     fn take(&mut self, library: &mut Library, command: Command, replies: &Sender<Reply>, notify: &dyn Fn()) {
         match command {
-            Command::Text { .. } => self.texts.push_back(command),
+            Command::Text { .. } | Command::Fields { .. } => self.texts.push_back(command),
             Command::Print { pages, printer, cancel } => self.print = Some(print::Job::new(pages, printer, cancel)),
             _ => handle(library, command, replies, notify),
         }
@@ -291,6 +313,16 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
             source,
             index,
             result: library.text(source, index),
+        },
+        Command::Fields { source, index } => Reply::Fields {
+            source,
+            index,
+            result: library.fields(source, index),
+        },
+        Command::Change { tab, source, change } => Reply::Changed {
+            tab,
+            from: source,
+            result: library.change(source, &change),
         },
         Command::Blank { tab, place, size } => {
             let result = library.blank_pdf(&[size]).and_then(|bytes| library.open_bytes(bytes));

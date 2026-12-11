@@ -87,10 +87,11 @@ fn without_shift(app: &App, ctx: &egui::Context, selected: Vec<usize>) -> [Bindi
         (ctrl(Key::N), Some(Action::CopyToNewTab)),
         (ctrl(Key::A), Some(Action::SelectAllText)),
         (ctrl(Key::F), Some(Action::OpenSearch)),
-        // Escape closes an open menu first; egui's menus need to see the key for that.
+        // Escape closes an open menu first; egui's menus need to see the key for that. The editor
+        // and the list of choices of a form field need it too, to cancel.
         (
             KeyboardShortcut::new(Modifiers::NONE, Key::Escape),
-            (!egui::Popup::is_any_open(ctx)).then_some(escape),
+            (!egui::Popup::is_any_open(ctx) && !app.form_open()).then_some(escape),
         ),
         (
             KeyboardShortcut::new(Modifiers::NONE, Key::Delete),

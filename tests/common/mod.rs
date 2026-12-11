@@ -2,6 +2,7 @@
 #![allow(dead_code)] // Each test file uses some of them.
 
 pub mod fake_print;
+pub mod form;
 pub mod process;
 pub mod raw_pdf;
 

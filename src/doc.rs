@@ -42,6 +42,9 @@ pub enum Edit {
     Rotate { pages: Vec<usize>, turns: i32 },
     /// Inserts the pages so the first one lands at position `at` (0 to `len`).
     Insert { pages: Vec<PageRef>, at: usize },
+    /// Shows every page of source `from` from source `to` instead: a changed copy of `from`,
+    /// such as one with a form field filled in or a signature added. Turns stay.
+    Swap { from: SourceId, to: SourceId },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -235,7 +238,20 @@ fn edited(pages: &[PageRef], edit: &Edit) -> Result<(Vec<PageRef>, Vec<usize>), 
             result.splice(*at..*at, inserted.iter().copied());
             Ok((result, (*at..*at + inserted.len()).collect()))
         }
+        Edit::Swap { from, to } => swap(pages, *from, *to),
     }
+}
+
+fn swap(pages: &[PageRef], from: SourceId, to: SourceId) -> Result<(Vec<PageRef>, Vec<usize>), EditError> {
+    let affected: Vec<usize> = (0..pages.len()).filter(|&i| pages[i].source == from).collect();
+    if affected.is_empty() {
+        return Err(EditError::NoPages);
+    }
+    let mut result = pages.to_vec();
+    for &i in &affected {
+        result[i].source = to;
+    }
+    Ok((result, affected))
 }
 
 fn move_pages(pages: &[PageRef], moved: &[usize], to: usize) -> (Vec<PageRef>, Vec<usize>) {

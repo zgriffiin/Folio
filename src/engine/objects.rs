@@ -1,5 +1,8 @@
 //! Changes to PDF objects that PDFium's API cannot reach, made with lopdf on the bytes of a PDF.
 
+mod fill;
+
+pub(super) use fill::fill;
 use lopdf::{Document, Object, ObjectId};
 
 /// The page entries a page can take from the page list above it.
