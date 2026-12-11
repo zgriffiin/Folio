@@ -268,6 +268,18 @@ fn print_cases() -> Vec<(&'static str, Vec<u8>, Ink)> {
             bottom_right,
         ),
         (
+            "a filled form field with no look of its own",
+            form_pdf(
+                Keys {
+                    page: one_field,
+                    field: "/Rect [306 0 612 396]",
+                    ..Keys::default()
+                },
+                &[],
+            ),
+            bottom_right,
+        ),
+        (
             "a square with no look of its own beside a small form field",
             form_pdf(
                 Keys {
