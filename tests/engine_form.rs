@@ -175,11 +175,11 @@ fn fill_text(lib: &mut Library, id: SourceId, index: u32, text: &str) -> SourceI
 }
 
 /// A form of two pages, each with a text field. Page 2 prints a line of its own, and its field
-/// has a value.
+/// has a value that is worked out from others.
 fn two_page_form() -> Vec<u8> {
     let text = stream("", b"BT /F1 12 Tf 72 720 Td (PAGE-TWO-TEXT) Tj ET");
     raw_pdf(&[
-        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] /DA (/Helv 12 Tf 0 g)           /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >> >>",
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] /CO [6 0 R] /DA (/Helv 12 Tf 0 g)           /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >> >>",
         b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
         b"<< /Type /Page /Parent 2 0 R /Annots [5 0 R] >>",
         b"<< /Type /Page /Parent 2 0 R /Annots [6 0 R] /Contents 7 0 R           /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>",

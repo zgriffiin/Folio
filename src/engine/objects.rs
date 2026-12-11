@@ -13,9 +13,9 @@ const INHERITED: [&[u8]; 4] = [b"Resources", b"MediaBox", b"CropBox", b"Rotate"]
 /// How deep a page list may nest. A damaged PDF can make its page list a loop.
 const MAX_DEPTH: usize = 64;
 
-/// How many objects the pages' own copies may hold in all. Pages that share one long list would
-/// each get a copy, so a small crafted PDF could otherwise ask for billions of objects.
-const MAX_COPIED: usize = 1_000_000;
+/// About how many bytes the pages' own copies may take in all. Pages that share one long entry
+/// would each get a copy, so a small crafted PDF could otherwise ask for more memory than there is.
+const MAX_COPIED: usize = 128 << 20;
 
 fn failed(error: impl std::fmt::Display) -> String {
     format!("Could not read the PDF's objects: {error}")
@@ -59,13 +59,15 @@ fn save(doc: &mut Document) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// The number of objects in `object`, counting those inside it.
+/// About how many bytes `object` takes in memory, counting what is inside it.
 fn size(object: &Object) -> usize {
-    1 + match object {
-        Object::Array(list) => list.iter().map(size).sum(),
-        Object::Dictionary(dict) => dict.iter().map(|(_, value)| size(value)).sum(),
-        _ => 0,
-    }
+    size_of::<Object>()
+        + match object {
+            Object::Array(list) => list.iter().map(size).sum(),
+            Object::Dictionary(dict) => dict.iter().map(|(key, value)| key.len() + size(value)).sum(),
+            Object::Name(text) | Object::String(text, _) => text.len(),
+            _ => 0,
+        }
 }
 
 /// Follows a reference, or takes a direct object as it is.
@@ -122,8 +124,9 @@ mod tests {
     use super::*;
     use lopdf::{Stream, dictionary};
 
-    /// A PDF of `pages` pages that all refer to one list of `parts` contents.
-    fn shared_list(pages: usize, parts: usize) -> Vec<u8> {
+    /// A PDF of `pages` pages that all refer to one list of `parts` contents, and take resources
+    /// with a text of `text` bytes from the page list.
+    fn shared(pages: usize, parts: usize, text: usize) -> Vec<u8> {
         let mut doc = Document::with_version("1.7");
         let part = doc.add_object(Stream::new(dictionary! {}, Vec::new()));
         let list = doc.add_object(vec![Object::Reference(part); parts]);
@@ -136,6 +139,7 @@ mod tests {
             .collect();
         let tree_dict = dictionary! {
             "Type" => "Pages", "Kids" => kids, "Count" => pages as i64, "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Resources" => dictionary! { "Text" => Object::string_literal(vec![b'x'; text]) },
         };
         doc.objects.insert(tree, tree_dict.into());
         let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
@@ -147,11 +151,11 @@ mod tests {
 
     #[test]
     fn pages_get_their_own_entries_unless_the_copies_would_be_too_many() {
-        // (pages, parts in the shared list, copies made)
-        let cases = [(3, 2, true), (2, 1000, true), (1100, 1000, false)];
-        for (pages, parts, made) in cases {
-            let result = own_page_entries(&shared_list(pages, parts));
-            assert_eq!(result.is_ok(), made, "{pages} pages, {parts} parts");
+        // (pages, parts in the shared list, bytes of shared text, copies made)
+        let cases = [(3, 2, 10, true), (2, 1000, 10, true), (200, 1, 1 << 20, false)];
+        for (pages, parts, text, made) in cases {
+            let result = own_page_entries(&shared(pages, parts, text));
+            assert_eq!(result.is_ok(), made, "{pages} pages, {parts} parts, {text} bytes");
             if let Ok(bytes) = result {
                 let doc = Document::load_mem(&bytes).unwrap();
                 for page in doc.page_iter() {

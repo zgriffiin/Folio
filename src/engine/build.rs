@@ -26,7 +26,7 @@ impl Library {
         let bytes = out.save_to_bytes().map_err(|e| describe(&e))?;
         Ok(match base {
             // The removed pages' content would still be in the file; lopdf takes it out.
-            Some(_) => objects::without_removed_pages(&bytes).unwrap_or(bytes),
+            Some(_) => objects::without_removed_pages(&bytes, pages.len()).unwrap_or(bytes),
             None => bytes,
         })
     }
@@ -116,7 +116,8 @@ impl Library {
             // SAFETY: as above; `index` is a page of `out`.
             unsafe { bindings.FPDFPage_Delete(handle, index as c_int) };
         }
-        true
+        // A damaged page list can lose pages in the move.
+        out.pages().len() as usize == order.len()
     }
 }
 
