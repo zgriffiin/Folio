@@ -78,6 +78,7 @@ impl Library {
             Change::Stamp(stamp) => self.stamp(source, stamp),
         }?;
         self.pass_mark(source, opened.id);
+        self.copies.insert(opened.id);
         Ok(opened)
     }
 

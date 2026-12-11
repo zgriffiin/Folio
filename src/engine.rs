@@ -141,6 +141,8 @@ pub struct Library {
     marks: HashMap<SourceId, Vec<u8>>,
     /// Sources that only undo can reach, kept in temporary files (`park.rs`).
     parked: HashMap<SourceId, std::fs::File>,
+    /// Sources made by a change, the only ones that are parked.
+    copies: std::collections::HashSet<SourceId>,
 }
 
 impl Library {
@@ -152,6 +154,7 @@ impl Library {
             print_copies: RefCell::default(),
             marks: HashMap::new(),
             parked: HashMap::new(),
+            copies: std::collections::HashSet::new(),
         })
     }
 
@@ -205,6 +208,7 @@ impl Library {
         self.print_copies.get_mut().remove(&id);
         self.marks.remove(&id);
         self.parked.remove(&id);
+        self.copies.remove(&id);
     }
 
     fn source(&self, id: SourceId) -> Result<&PdfDocument<'static>, String> {

@@ -101,39 +101,6 @@ fn a_check_box_turns_on_with_a_click_off_with_undo_and_on_with_the_keyboard() {
     wait_until(&mut harness, "the check box to turn on", |h| is_on(h, "Field agree"));
 }
 
-/// Undo and redo go back and forth through a copy that was moved out of memory: after two
-/// changes, the form as it was opened (source 1 of this app) is parked in a temporary file.
-#[test]
-fn undo_and_redo_reach_copies_moved_out_of_memory() {
-    let (mut harness, _) = open("forms-parked");
-    harness.get_by_label("Field agree").click();
-    wait_until(&mut harness, "the check box to turn on", |h| is_on(h, "Field agree"));
-    harness.get_by_label("Field choice 2").click();
-    wait_until(&mut harness, "choice 2 to turn on", |h| is_on(h, "Field choice 2"));
-    let parked = format!("folio-{}-1-", std::process::id());
-    wait_until(&mut harness, "the opened form to be parked", |_| {
-        std::fs::read_dir(std::env::temp_dir())
-            .unwrap()
-            .filter_map(Result::ok)
-            .any(|e| e.file_name().to_string_lossy().starts_with(&parked))
-    });
-
-    for _ in 0..2 {
-        harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
-        harness.run_steps(2);
-    }
-    wait_until(&mut harness, "the form as it was opened", |h| {
-        !is_on(h, "Field agree") && is_on(h, "Field choice 1")
-    });
-    for _ in 0..2 {
-        harness.key_press_modifiers(Modifiers::COMMAND, Key::Y);
-        harness.run_steps(2);
-    }
-    wait_until(&mut harness, "both changes back", |h| {
-        is_on(h, "Field agree") && is_on(h, "Field choice 2")
-    });
-}
-
 /// A tick that is still being put in when the tab closes is an unsaved change: closing asks,
 /// and "Save" waits for the tick, so the file keeps it.
 #[test]

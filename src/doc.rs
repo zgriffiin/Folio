@@ -146,8 +146,8 @@ impl Document {
             .map(|p| p.source)
     }
 
-    /// The sources of the pages shown now and of those one undo or one redo away, which are
-    /// kept ready, so a step back or forward is quick.
+    /// The sources of the pages shown now and of those one undo or one redo away. The app does
+    /// not park these, so an undo or redo just made can be taken back without a file read.
     pub fn sources_at_hand(&self) -> impl Iterator<Item = SourceId> + '_ {
         std::iter::once(&self.pages)
             .chain(self.undo.last())

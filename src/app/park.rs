@@ -2,7 +2,8 @@
 //!
 //! Every filled-in field or added signature makes a copy of the whole PDF, and undo keeps each
 //! one. Copies more than one step back or forward are parked in temporary files (see
-//! `engine/park.rs`); the worker loads a copy again when anything needs it.
+//! `engine/park.rs`); the worker loads a copy again when anything needs it. The worker parks
+//! only such copies, so asking it to park a PDF as the user opened it does nothing.
 
 use super::App;
 use crate::doc::SourceId;

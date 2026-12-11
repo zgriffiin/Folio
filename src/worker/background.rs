@@ -1,0 +1,79 @@
+//! Work that waits until no page is waiting to be drawn.
+
+use super::{Command, Reply, handle, print};
+use crate::doc::SourceId;
+use crate::engine::Library;
+use std::collections::VecDeque;
+use std::sync::mpsc::Sender;
+
+/// Work that waits until no page is waiting to be drawn: text, field and place-to-sign reads,
+/// then a print job.
+#[derive(Default)]
+pub(super) struct Background {
+    /// One read at a time, the newest first: after a long scroll, the pages in view were
+    /// asked for last.
+    texts: VecDeque<Command>,
+    print: Option<print::Job>,
+    /// Sources to park, one per turn.
+    parks: Vec<SourceId>,
+}
+
+impl Background {
+    pub(super) fn take(&mut self, library: &mut Library, command: Command, replies: &Sender<Reply>, notify: &dyn Fn()) {
+        match command {
+            Command::Text { .. } | Command::Fields { .. } | Command::Spots { .. } => self.texts.push_back(command),
+            Command::Print { pages, printer, cancel } => self.print = Some(print::Job::new(pages, printer, cancel)),
+            Command::Park(ids) => self.parks.extend(ids),
+            _ => handle(library, command, replies, notify),
+        }
+    }
+
+    /// Reads the text of one page, prints one page, or parks one source. Returns false when
+    /// there is nothing to do.
+    pub(super) fn step(&mut self, library: &mut Library, replies: &Sender<Reply>, notify: &dyn Fn()) -> bool {
+        if let Some(reply) = self.texts.pop_back().and_then(|command| read_page(library, command)) {
+            let _ = replies.send(reply);
+            notify();
+            return true;
+        }
+        let Some(job) = &mut self.print else {
+            return self.parks.pop().map(|id| library.park(id)).is_some();
+        };
+        library.wake(job.next_page().map(|page| page.source));
+        let send = |reply| {
+            let _ = replies.send(reply);
+            notify();
+        };
+        if let Some(end) = job.step(library, |page, of| send(Reply::Printing { page, of })) {
+            self.print = None;
+            send(Reply::Printed(end));
+        }
+        true
+    }
+}
+
+/// Reads the text, the form fields or the places to sign of a page.
+fn read_page(library: &mut Library, command: Command) -> Option<Reply> {
+    if let Command::Text { source, .. } | Command::Fields { source, .. } | Command::Spots { source, .. } = command {
+        library.wake([source]);
+    }
+    let library = &*library;
+    Some(match command {
+        Command::Text { source, index } => Reply::Text {
+            source,
+            index,
+            result: library.text(source, index),
+        },
+        Command::Fields { source, index } => Reply::Fields {
+            source,
+            index,
+            result: library.fields(source, index),
+        },
+        Command::Spots { source, index } => Reply::Spots {
+            source,
+            index,
+            result: library.spots(source, index),
+        },
+        _ => return None,
+    })
+}

@@ -3,21 +3,33 @@
 //! Each filled-in field or added signature makes a whole copy of the PDF, and undo keeps every
 //! copy, so a large form could take gigabytes. A parked copy is written to a temporary file and
 //! unloaded; it is loaded again when anything needs it. Windows deletes the file when it is
-//! closed, also when Folio ends unexpectedly, so what the user typed is not left behind.
+//! closed, also when Folio ends unexpectedly, so what the user typed is not left behind. Only
+//! such copies are parked: a PDF the user opened stays loaded, so it never waits to be read.
 
 use super::{Library, describe};
 use crate::doc::SourceId;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::Path;
 
 impl Library {
-    /// Writes source `id` to a temporary file and unloads it. A source that cannot be written
-    /// stays loaded.
+    /// Writes source `id`, a copy made by a change, to a temporary file and unloads it. A
+    /// source that cannot be written, or read back, stays loaded.
     pub fn park(&mut self, id: SourceId) {
-        let Some(doc) = self.docs.get(&id) else { return };
+        static SWEPT: std::sync::Once = std::sync::Once::new();
+        // On a thread of its own: a temporary folder with many files must not delay drawing.
+        SWEPT.call_once(|| {
+            std::thread::spawn(|| sweep_left_behind(&std::env::temp_dir()));
+        });
+        let Some(doc) = self.docs.get(&id).filter(|_| self.copies.contains(&id)) else {
+            return;
+        };
         // The copy as PDFium has it now, with the looks of filled-in fields it made.
         let Ok(bytes) = doc.save_to_bytes() else { return };
         let Ok(file) = parked_file(id, &bytes) else { return };
+        if self.pdfium.load_pdf_from_byte_vec(bytes, None).is_err() {
+            return;
+        }
         self.docs.remove(&id);
         self.print_copies.get_mut().remove(&id);
         self.parked.insert(id, file);
@@ -57,6 +69,33 @@ impl Library {
     }
 }
 
+/// Deletes the files of parked copies that Folios left behind when Windows itself stopped, as in
+/// a power cut. The files of running Folios are open, and only for them, so they stay.
+fn sweep_left_behind(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        if entry.file_name().to_str().is_some_and(is_parked_name) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Whether `name` is the name `parked_file` gives: `folio-undo-<pid>-<source>-<n>.tmp`.
+fn is_parked_name(name: &str) -> bool {
+    let Some(numbers) = name.strip_prefix(PREFIX).and_then(|n| n.strip_suffix(".tmp")) else {
+        return false;
+    };
+    let numbers: Vec<&str> = numbers.split('-').collect();
+    numbers.len() == 3
+        && numbers
+            .iter()
+            .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+const PREFIX: &str = "folio-undo-";
+
 /// A new temporary file holding `bytes`, which only this process can open, and which Windows
 /// deletes when it is closed. Windows keeps it in memory while memory is free.
 fn parked_file(id: SourceId, bytes: &[u8]) -> io::Result<File> {
@@ -72,7 +111,7 @@ fn parked_file(id: SourceId, bytes: &[u8]) -> io::Result<File> {
             .share_mode(0)
             .attributes(FILE_ATTRIBUTE_TEMPORARY)
             .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
-            .open(dir.join(format!("folio-{pid}-{id}-{n}.tmp")));
+            .open(dir.join(format!("{PREFIX}{pid}-{id}-{n}.tmp")));
         match file {
             Ok(mut file) => {
                 file.write_all(bytes)?;
@@ -86,4 +125,41 @@ fn parked_file(id: SourceId, bytes: &[u8]) -> io::Result<File> {
         io::ErrorKind::AlreadyExists,
         "no free temporary file name",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    /// Files a Folio left behind go; the file of a running Folio and other files stay.
+    #[test]
+    fn only_left_behind_parked_files_are_swept() {
+        let dir = std::env::temp_dir().join(format!("folio-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let names = [
+            "folio-undo-7-2-0.tmp",
+            "folio-undo-8-2-0.tmp",
+            "folio-undo-7-2.tmp",
+            "folio-undo-a-2-0.tmp",
+            "folio-7-2-0.tmp",
+            "notes.tmp",
+        ];
+        for name in names {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let open = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(dir.join(names[1]))
+            .unwrap();
+
+        sweep_left_behind(&dir);
+        let kept = |name: &str| dir.join(name).exists();
+        assert!(!kept(names[0]), "left behind");
+        assert!(names[1..].iter().all(|name| kept(name)), "open, or not a parked file");
+        drop(open);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

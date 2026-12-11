@@ -7,16 +7,18 @@
 //! Work runs in this order: commands, then wanted renders, then text reads, then one page of a
 //! print job.
 
+mod background;
 mod print;
 
 pub use print::PrintEnd;
+
+use background::Background;
 
 use crate::doc::{PageRef, SourceId};
 use crate::engine::{Change, Field, Library, Opened, PageSize, Spot};
 use crate::print::Printer;
 use crate::text::PageText;
 use eframe::egui::ColorImage;
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -270,52 +272,6 @@ fn render_next(library: &mut Library, renders: &Mutex<Renders>, notify: &dyn Fn(
     true
 }
 
-/// Work that waits until no page is waiting to be drawn: text, field and place-to-sign reads,
-/// then a print job.
-#[derive(Default)]
-struct Background {
-    /// One read at a time, the newest first: after a long scroll, the pages in view were
-    /// asked for last.
-    texts: VecDeque<Command>,
-    print: Option<print::Job>,
-    /// Sources to park, one per turn.
-    parks: Vec<SourceId>,
-}
-
-impl Background {
-    fn take(&mut self, library: &mut Library, command: Command, replies: &Sender<Reply>, notify: &dyn Fn()) {
-        match command {
-            Command::Text { .. } | Command::Fields { .. } | Command::Spots { .. } => self.texts.push_back(command),
-            Command::Print { pages, printer, cancel } => self.print = Some(print::Job::new(pages, printer, cancel)),
-            Command::Park(ids) => self.parks.extend(ids),
-            _ => handle(library, command, replies, notify),
-        }
-    }
-
-    /// Reads the text of one page, prints one page, or parks one source. Returns false when
-    /// there is nothing to do.
-    fn step(&mut self, library: &mut Library, replies: &Sender<Reply>, notify: &dyn Fn()) -> bool {
-        if let Some(reply) = self.texts.pop_back().and_then(|command| read_page(library, command)) {
-            let _ = replies.send(reply);
-            notify();
-            return true;
-        }
-        let Some(job) = &mut self.print else {
-            return self.parks.pop().map(|id| library.park(id)).is_some();
-        };
-        library.wake(job.next_page().map(|page| page.source));
-        let send = |reply| {
-            let _ = replies.send(reply);
-            notify();
-        };
-        if let Some(end) = job.step(library, |page, of| send(Reply::Printing { page, of })) {
-            self.print = None;
-            send(Reply::Printed(end));
-        }
-        true
-    }
-}
-
 fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, notify: &dyn Fn()) {
     let reply = match command {
         Command::Open(path) => {
@@ -361,32 +317,6 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
     };
     let _ = replies.send(reply);
     notify();
-}
-
-/// Reads the text, the form fields or the places to sign of a page.
-fn read_page(library: &mut Library, command: Command) -> Option<Reply> {
-    if let Command::Text { source, .. } | Command::Fields { source, .. } | Command::Spots { source, .. } = command {
-        library.wake([source]);
-    }
-    let library = &*library;
-    Some(match command {
-        Command::Text { source, index } => Reply::Text {
-            source,
-            index,
-            result: library.text(source, index),
-        },
-        Command::Fields { source, index } => Reply::Fields {
-            source,
-            index,
-            result: library.fields(source, index),
-        },
-        Command::Spots { source, index } => Reply::Spots {
-            source,
-            index,
-            result: library.spots(source, index),
-        },
-        _ => return None,
-    })
 }
 
 /// Reads and loads a file, and finds its canonical path. File system calls live here, on the
