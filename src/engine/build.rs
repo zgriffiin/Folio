@@ -14,9 +14,9 @@ impl Library {
     /// Builds a new PDF from the page list and returns its bytes.
     pub fn build(&self, pages: &[PageRef]) -> Result<Vec<u8>, String> {
         let base = self.form_source(pages);
-        let out = match base {
+        let (out, removed) = match base {
             Some(base) => self.arranged_copy(base, pages)?,
-            None => self.imported(pages)?,
+            None => (self.imported(pages)?, false),
         };
         for (i, page) in pages.iter().enumerate().filter(|(_, p)| p.turns != 0) {
             let mut pdf_page = out.pages().get(i as PdfPageIndex).map_err(|e| describe(&e))?;
@@ -24,11 +24,17 @@ impl Library {
             pdf_page.set_rotation(rotation(quarter_turns(own) + page.turns));
         }
         let bytes = out.save_to_bytes().map_err(|e| describe(&e))?;
-        Ok(match base {
-            // The removed pages' content would still be in the file; lopdf takes it out.
-            Some(_) => objects::without_removed_pages(&bytes, pages.len()).unwrap_or(bytes),
-            None => bytes,
-        })
+        if base.is_none() {
+            return Ok(bytes);
+        }
+        // The removed pages' content would still be in the file; lopdf takes it out.
+        match objects::without_removed_pages(&bytes, pages.len()) {
+            Ok(clean) => Ok(clean),
+            Err(_) if !removed => Ok(bytes),
+            Err(error) => Err(format!(
+                "Could not take the removed pages' form fields out of the PDF, so it was not saved. {error}"
+            )),
+        }
     }
 
     /// The source with a form that gives the most pages, if any source has a form.
@@ -69,9 +75,9 @@ impl Library {
     }
 
     /// A copy of the whole source `base`, with the pages of the list in order and its other
-    /// pages removed. A page of `base` that shows twice, and pages of other sources, are copied
-    /// in.
-    fn arranged_copy(&self, base: SourceId, pages: &[PageRef]) -> Result<PdfDocument<'static>, String> {
+    /// pages removed, and whether any was. A page of `base` that shows twice, and pages of other
+    /// sources, are copied in.
+    fn arranged_copy(&self, base: SourceId, pages: &[PageRef]) -> Result<(PdfDocument<'static>, bool), String> {
         let bytes = self.source(base)?.save_to_bytes().map_err(|e| describe(&e))?;
         // Moving a page puts it straight under the top of the page list, so it would lose what
         // it takes from the page list.
@@ -97,8 +103,9 @@ impl Library {
                 order.extend(at..at + run.len() as c_int);
             }
         }
+        let removed = used.contains(&false);
         self.keep_in_order(&mut out, &order)
-            .then_some(out)
+            .then_some((out, removed))
             .ok_or_else(|| "Could not put the pages in order.".to_string())
     }
 

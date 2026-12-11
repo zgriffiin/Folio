@@ -54,7 +54,8 @@ enum Kids {
     Shared(ObjectId),
 }
 
-/// Takes the widgets that go out of the form, and the fields left with none.
+/// Takes the widgets that go out of the form, and the fields left with none. When any goes, the
+/// form's XFA copy goes too.
 fn drop_widgets(doc: &mut Document, goes: Goes<'_>) {
     let Ok(form) = form_mut(doc).map(|f| f.clone()) else {
         return;
@@ -78,6 +79,7 @@ fn drop_widgets(doc: &mut Document, goes: Goes<'_>) {
         let stays = |f: &&Object| f.as_reference().is_ok_and(|id| !cut.dropped.contains(&id));
         list.iter().filter(stays).cloned().collect::<Vec<_>>()
     });
+    let any_dropped = !cut.dropped.is_empty();
     let kids = std::mem::take(&mut cut.kids);
     for (place, left) in kids {
         match place {
@@ -95,6 +97,10 @@ fn drop_widgets(doc: &mut Document, goes: Goes<'_>) {
         form.set("Fields", fields);
         if let Some(worked_out) = worked_out {
             form.set("CO", worked_out);
+        }
+        // An XFA copy of the form holds the values of every field, those taken out too.
+        if any_dropped {
+            form.remove(b"XFA");
         }
     }
 }

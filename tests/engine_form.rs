@@ -175,17 +175,25 @@ fn fill_text(lib: &mut Library, id: SourceId, index: u32, text: &str) -> SourceI
 }
 
 /// A form of two pages, each with a text field. Page 2 prints a line of its own, and its field
-/// has a value that is worked out from others.
+/// has a value that is worked out from others. The form's XFA copy holds the values too.
 fn two_page_form() -> Vec<u8> {
+    form_listing("3 0 R 4 0 R", 2)
+}
+
+/// The form of `two_page_form`, with `kids` and `count` in its list of pages.
+fn form_listing(kids: &str, count: usize) -> Vec<u8> {
     let text = stream("", b"BT /F1 12 Tf 72 720 Td (PAGE-TWO-TEXT) Tj ET");
+    let xfa = stream("", b"<xfa:datasets><data><id>ID-NUMBER-1234</id></data></xfa:datasets>");
+    let list = format!("<< /Type /Pages /Kids [{kids}] /Count {count} /MediaBox [0 0 612 792] >>");
     raw_pdf(&[
-        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] /CO [6 0 R] /DA (/Helv 12 Tf 0 g)           /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >> >>",
-        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] /CO [6 0 R] /XFA 8 0 R           /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >> >>",
+        list.as_bytes(),
         b"<< /Type /Page /Parent 2 0 R /Annots [5 0 R] >>",
         b"<< /Type /Page /Parent 2 0 R /Annots [6 0 R] /Contents 7 0 R           /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>",
         b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /F 4 /P 3 0 R /Rect [72 700 300 724] >>",
         b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (id) /V (ID-NUMBER-1234) /F 4 /P 4 0 R           /Rect [72 650 300 674] >>",
         &text,
+        &xfa,
     ])
 }
 
@@ -194,6 +202,9 @@ fn two_page_form() -> Vec<u8> {
 fn a_saved_form_keeps_nothing_of_removed_pages_or_replaced_values() {
     let mut lib = Library::new().unwrap();
     let id = lib.open_bytes(two_page_form()).unwrap().id;
+    // Nothing filled in, so only the removed page takes out the XFA copy, which PDFium compresses.
+    let unfilled = lib.build(&[PageRef::new(id, 0)]).unwrap();
+    assert!(!contains(&unfilled, b"/XFA"), "the XFA copy is not in the file");
     let first = fill_text(&mut lib, id, 0, "FIRST-ANSWER");
     let second = fill_text(&mut lib, first, 0, "SECOND-ANSWER");
     let saved = lib.build(&[PageRef::new(second, 0)]).unwrap();
@@ -208,6 +219,28 @@ fn a_saved_form_keeps_nothing_of_removed_pages_or_replaced_values() {
         fields.iter().map(|f| (f.0.as_str(), f.2.as_str())).collect::<Vec<_>>(),
         [("name", "SECOND-ANSWER")]
     );
+}
+
+/// A form whose list of pages is damaged, so the removed page's fields cannot be taken out, is not
+/// saved without that page; it is saved as it is when no page is removed.
+#[test]
+fn a_damaged_form_is_not_saved_with_what_is_left_of_a_removed_page() {
+    // The list names a page that is not in the file; PDFium reads two pages, lopdf another number.
+    let mut lib = Library::new().unwrap();
+    let id = lib.open_bytes(form_listing("3 0 R 4 0 R 9 0 R", 2)).unwrap().id;
+    let first = PageRef::new(id, 0);
+    let error = lib.build(&[first]).unwrap_err();
+    assert!(error.contains("removed"), "{error}");
+    assert!(lib.build(&[first, PageRef::new(id, 1)]).is_ok());
+}
+
+/// A form saved with all its pages keeps its XFA copy, which some viewers need.
+#[test]
+fn a_form_saved_with_all_its_pages_keeps_the_xfa_form() {
+    let mut lib = Library::new().unwrap();
+    let id = lib.open_bytes(two_page_form()).unwrap().id;
+    let saved = lib.build(&[PageRef::new(id, 1), PageRef::new(id, 0)]).unwrap();
+    assert!(contains(&saved, b"/XFA"));
 }
 
 /// A form whose page takes its size and turn from a page list below the top one keeps them when
