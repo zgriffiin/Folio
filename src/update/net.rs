@@ -11,6 +11,7 @@ use windows_sys::Win32::Networking::WinHttp::{
 };
 use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
+use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -24,6 +25,20 @@ fn wide(text: &str) -> Vec<u16> {
 
 fn last_error(what: &str) -> String {
     format!("{what} failed ({}).", std::io::Error::last_os_error())
+}
+
+/// Loads winhttp.dll from System32. folio.exe loads it only at its first call (`build.rs`), and
+/// Windows would look for it in the usual places, the program's folder first; once this copy is
+/// loaded, that first call uses it.
+fn load_winhttp() -> Result<(), String> {
+    let name = wide("winhttp.dll");
+    // SAFETY: `name` is a NUL-terminated wide string; the library is looked up in System32 only.
+    // The handle is not freed, so the library stays loaded for the calls that follow.
+    let module = unsafe { LoadLibraryExW(name.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    if module.is_null() {
+        return Err(last_error("Loading WinHTTP"));
+    }
+    Ok(())
 }
 
 /// A WinHTTP handle, closed when dropped, so every path closes it.
@@ -63,6 +78,7 @@ pub fn get(url: &str, limit: usize, deadline: Instant) -> Result<Vec<u8>, String
     let (host, path) = split_https(url).ok_or_else(|| format!("Not an HTTPS address: {url}"))?;
     let agent = wide(concat!("Folio/", env!("CARGO_PKG_VERSION")));
     let (host, path, verb) = (wide(host), wide(path), wide("GET"));
+    load_winhttp()?;
     // SAFETY: every string is NUL-terminated and outlives the call that reads it; each handle
     // is checked before use and closed by `Handle` (the request first, the session last).
     unsafe {
