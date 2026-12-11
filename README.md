@@ -9,7 +9,7 @@
 Open a PDF, read it, find what you need, and put its pages in order.<br>
 No account, no cloud, no ads, no waiting.
 
-[![Download for Windows](https://img.shields.io/badge/Download-Folio%201.1-015bf4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/zgriffiin/Folio/releases/latest)
+[![Download for Windows](https://img.shields.io/badge/Download-Folio%201.2-015bf4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/zgriffiin/Folio/releases/latest)
 
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![Written in Rust](https://img.shields.io/badge/Rust-1.95-b7410e?logo=rust&logoColor=white)
@@ -122,7 +122,7 @@ How Folio stays fast:
 
 ## Install
 
-1. Download **`Folio-setup-1.1.0.exe`** from the [latest release](https://github.com/zgriffiin/Folio/releases/latest).
+1. Download **`Folio-setup-1.2.0.exe`** from the [latest release](https://github.com/zgriffiin/Folio/releases/latest).
 2. Run it and choose to install for all users (needs admin rights) or for your Windows account only (no admin rights).
 3. On the last page, choose to open Windows Settings and click **Set default** to make Folio your PDF viewer. Windows does not let an app make itself the default.
 
