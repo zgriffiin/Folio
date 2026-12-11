@@ -381,5 +381,6 @@ fn open_file(library: &mut Library, path: &Path) -> Result<(PathBuf, Opened), Op
         message,
         missing: false,
     })?;
+    library.keep_mark(opened.id, path);
     Ok((canonical, opened))
 }

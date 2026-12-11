@@ -135,6 +135,9 @@ pub struct Library {
     next_id: SourceId,
     /// Copies of source PDFs that a print job prints form pages from (`print.rs`).
     print_copies: RefCell<HashMap<SourceId, PdfDocument<'static>>>,
+    /// Windows' "downloaded from the internet" mark of the file each source came from, which a
+    /// file saved from its pages gets too.
+    marks: HashMap<SourceId, Vec<u8>>,
 }
 
 impl Library {
@@ -144,6 +147,7 @@ impl Library {
             docs: HashMap::new(),
             next_id: 1,
             print_copies: RefCell::default(),
+            marks: HashMap::new(),
         })
     }
 
@@ -151,7 +155,23 @@ impl Library {
     /// saved over.
     pub fn open(&mut self, path: &Path) -> Result<Opened, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("Could not read the file: {e}"))?;
-        self.open_bytes(bytes)
+        let opened = self.open_bytes(bytes)?;
+        self.keep_mark(opened.id, path);
+        Ok(opened)
+    }
+
+    /// Keeps the "downloaded from the internet" mark of `path`, the file source `id` came from.
+    pub fn keep_mark(&mut self, id: SourceId, path: &Path) {
+        if let Some(mark) = crate::fsutil::internet_mark(path) {
+            self.marks.insert(id, mark);
+        }
+    }
+
+    /// Gives source `to`, made from source `from`, the mark of `from`.
+    fn pass_mark(&mut self, from: SourceId, to: SourceId) {
+        if let Some(mark) = self.marks.get(&from).cloned() {
+            self.marks.insert(to, mark);
+        }
     }
 
     pub fn open_bytes(&mut self, bytes: Vec<u8>) -> Result<Opened, String> {
@@ -179,6 +199,7 @@ impl Library {
     pub fn close(&mut self, id: SourceId) {
         self.docs.remove(&id);
         self.print_copies.get_mut().remove(&id);
+        self.marks.remove(&id);
     }
 
     fn source(&self, id: SourceId) -> Result<&PdfDocument<'static>, String> {
@@ -244,8 +265,13 @@ impl Library {
     }
 
     /// Builds the PDF and writes it to `path` without ever leaving a half-written file there.
+    /// When a page comes from a file downloaded from the internet, the new file gets that mark.
     pub fn save(&self, pages: &[PageRef], path: &Path) -> Result<(), String> {
         let bytes = self.build(pages)?;
-        write_atomically(path, &bytes).map_err(|e| format!("Could not save {}: {e}", path.display()))
+        write_atomically(path, &bytes).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
+        if let Some(mark) = pages.iter().find_map(|p| self.marks.get(&p.source)) {
+            crate::fsutil::set_internet_mark(path, mark);
+        }
+        Ok(())
     }
 }

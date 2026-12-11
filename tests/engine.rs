@@ -143,6 +143,39 @@ fn saving_over_an_open_source_file_works() {
     assert_eq!(files, ["overwrite.pdf"], "no temporary or backup file is left");
 }
 
+/// A signed copy of a page from a downloaded file, saved under a new name, keeps the file's
+/// "downloaded from the internet" mark.
+#[test]
+fn a_signed_page_saved_as_a_new_file_keeps_the_internet_mark() {
+    use folio::engine::{Change, Stamp};
+    use folio::signers::{Mark, Strokes};
+    let mut lib = Library::new().unwrap();
+    let dir = scratch("mark");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (path, copy) = (dir.join("downloaded.pdf"), dir.join("signed.pdf"));
+    std::fs::write(&path, lib.blank_pdf(&[size(300.0, 200.0)]).unwrap()).unwrap();
+    let mark = "[ZoneTransfer]\r\nZoneId=3\r\n";
+    std::fs::write(with_suffix(&path, ":Zone.Identifier"), mark).unwrap();
+    let opened = lib.open(&path).unwrap();
+    let strokes = Strokes {
+        aspect: 4.0,
+        width: 0.2,
+        lines: vec![vec![[0.0, 0.5], [1.0, 0.5]]],
+    };
+    let stamp = Stamp {
+        index: 0,
+        rect: egui::Rect::from_min_max(egui::pos2(20.0, 20.0), egui::pos2(220.0, 70.0)),
+        turns: 0,
+        mark: std::sync::Arc::new(Mark::Strokes(strokes)),
+    };
+    let signed = lib.change(opened.id, &Change::Stamp(stamp)).unwrap();
+
+    lib.save(&[PageRef::new(signed.id, 0)], &copy).unwrap();
+
+    let kept = std::fs::read_to_string(with_suffix(&copy, ":Zone.Identifier"));
+    assert_eq!(kept.ok().as_deref(), Some(mark));
+}
+
 /// A path longer than Windows' old 260-character limit, with a file name near the 255-character
 /// limit for one name, saves like any other, both as a new file and over an existing one.
 #[test]

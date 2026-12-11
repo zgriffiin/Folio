@@ -10,6 +10,29 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
     text(a) == text(b)
 }
 
+/// The largest "downloaded from the internet" mark that is carried over; a real one is a few lines.
+const MAX_MARK: u64 = 64 * 1024;
+
+/// The stream that holds Windows' "downloaded from the internet" mark of `path`.
+fn mark_stream(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(":Zone.Identifier");
+    name.into()
+}
+
+/// The "downloaded from the internet" mark of the file at `path`, if it has one.
+pub fn internet_mark(path: &Path) -> Option<Vec<u8>> {
+    let stream = mark_stream(path);
+    let size = std::fs::metadata(&stream).ok()?.len();
+    (size <= MAX_MARK).then(|| std::fs::read(&stream).ok()).flatten()
+}
+
+/// Gives the file at `path` the "downloaded from the internet" mark `mark`. A drive that holds no
+/// such marks, as some USB and network drives do not, keeps the file without it.
+pub fn set_internet_mark(path: &Path, mark: &[u8]) {
+    let _ = std::fs::write(mark_stream(path), mark);
+}
+
 /// Writes to a new temporary file in the same folder, flushes it to disk, then replaces the
 /// target with it.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {

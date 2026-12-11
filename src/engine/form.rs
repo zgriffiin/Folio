@@ -73,10 +73,12 @@ pub enum Change {
 impl Library {
     /// A changed copy of source `source`, loaded as a new source.
     pub fn change(&mut self, source: SourceId, change: &Change) -> Result<Opened, String> {
-        match change {
+        let opened = match change {
             Change::Fill(fill) => self.fill(source, fill),
             Change::Stamp(stamp) => self.stamp(source, stamp),
-        }
+        }?;
+        self.pass_mark(source, opened.id);
+        Ok(opened)
     }
 
     /// The form fields on a page, in the order of the page's annotations. Hidden widgets and
