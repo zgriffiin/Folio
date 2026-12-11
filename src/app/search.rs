@@ -69,6 +69,8 @@ pub struct Search {
     full: bool,
     /// The page whose matches were cut short when the search became full.
     cut: Option<Key>,
+    /// The pages in the document since it last changed; `None` before that.
+    present: Option<HashSet<Key>>,
 }
 
 impl Search {
@@ -155,7 +157,8 @@ impl Search {
             // go with it, and then its text never comes.
             let present: HashSet<Key> = pages.iter().map(|&p| key(p)).collect();
             self.reading.retain(|&p| present.contains(&key(p)));
-            self.recount(&present);
+            self.present = Some(present);
+            self.recount();
             self.queue(pages, view);
             self.dirty = true;
         }

@@ -3,11 +3,13 @@
 //! [`Library`] is synchronous and owns every loaded PDF. The app runs it on one worker
 //! thread (see `worker.rs`), so the UI never waits for PDFium.
 
+mod print;
 mod text;
 
 use crate::doc::{PageRef, SourceId};
 use crate::fsutil::write_atomically;
 use pdfium_render::prelude::*;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -120,6 +122,8 @@ pub struct Library {
     pdfium: &'static Pdfium,
     docs: HashMap<SourceId, PdfDocument<'static>>,
     next_id: SourceId,
+    /// Copies of source PDFs that a print job prints form pages from (`print.rs`).
+    print_copies: RefCell<HashMap<SourceId, PdfDocument<'static>>>,
 }
 
 impl Library {
@@ -128,6 +132,7 @@ impl Library {
             pdfium: pdfium()?,
             docs: HashMap::new(),
             next_id: 1,
+            print_copies: RefCell::default(),
         })
     }
 
@@ -161,6 +166,7 @@ impl Library {
 
     pub fn close(&mut self, id: SourceId) {
         self.docs.remove(&id);
+        self.print_copies.get_mut().remove(&id);
     }
 
     fn source(&self, id: SourceId) -> Result<&PdfDocument<'static>, String> {
@@ -176,29 +182,6 @@ impl Library {
             .pages()
             .get(page_index)
             .map_err(|e| describe(&e))
-    }
-
-    /// Calls `print` with the page to print. PDFium's printing leaves out form fields, which
-    /// the screen shows, so a page with form fields is printed from a copy in a new PDF, with
-    /// the fields drawn into the page as they print. The source PDF is not changed.
-    pub(crate) fn with_print_page<R>(&self, page: PageRef, print: impl FnOnce(&PdfPage<'_>) -> R) -> Result<R, String> {
-        let pdf_page = self.pdf_page(page)?;
-        let has_fields = pdf_page
-            .annotations()
-            .iter()
-            .any(|a| a.annotation_type() == PdfPageAnnotationType::Widget);
-        if !has_fields {
-            return Ok(print(&pdf_page));
-        }
-        drop(pdf_page);
-        let index = PdfPageIndex::try_from(page.index).map_err(|_| "Page index is too large.")?;
-        let mut copy = self.pdfium.create_new_pdf().map_err(|e| describe(&e))?;
-        copy.pages_mut()
-            .copy_page_from_document(self.source(page.source)?, index, 0)
-            .map_err(|e| describe(&e))?;
-        let mut copied = copy.pages().get(0).map_err(|e| describe(&e))?;
-        copied.flatten().map_err(|e| describe(&e))?;
-        Ok(print(&copied))
     }
 
     /// PDFium's own functions, for printing (`print/win.rs`).

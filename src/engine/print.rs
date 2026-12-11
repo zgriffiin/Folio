@@ -1,0 +1,76 @@
+//! The pages that printing draws. PDFium's printing leaves out form fields, which the screen
+//! shows. So a page with form fields prints from a copy of its whole PDF, which keeps the PDF's
+//! form and layer settings, with its fields and annotations drawn into the page as they print.
+//! The source PDF is not changed.
+
+use super::{Library, describe};
+use crate::doc::PageRef;
+use pdfium_render::prelude::*;
+use std::collections::hash_map::Entry;
+
+/// PDFium's value from fpdf_flatten.h: flatten for printing.
+const FLAT_PRINT: i32 = 1;
+
+impl Library {
+    /// Calls `print` with the page to print: the page itself, or, when it has form fields, the
+    /// same page of the print copy of its PDF, flattened.
+    pub(crate) fn with_print_page<R>(&self, page: PageRef, print: impl FnOnce(&PdfPage<'_>) -> R) -> Result<R, String> {
+        let pdf_page = self.pdf_page(page)?;
+        if !has_form_fields(&pdf_page) {
+            return Ok(print(&pdf_page));
+        }
+        drop(pdf_page);
+        let mut copies = self.print_copies.borrow_mut();
+        let copy = match copies.entry(page.source) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(self.print_copy(page)?),
+        };
+        let index = PdfPageIndex::try_from(page.index).map_err(|_| "Page index is too large.")?;
+        let shown = self.flatten_for_print(copy.pages().get(index).map_err(|e| describe(&e))?)?;
+        // The page is loaded again to see its new content.
+        let mut flat = copy.pages().get(index).map_err(|e| describe(&e))?;
+        let boxes = flat.boundaries_mut();
+        boxes.set_media(shown).map_err(|e| describe(&e))?;
+        boxes.set_crop(shown).map_err(|e| describe(&e))?;
+        Ok(print(&flat))
+    }
+
+    /// Lets go of the print copies, when a print job ends.
+    pub(crate) fn end_print(&self) {
+        self.print_copies.borrow_mut().clear();
+    }
+
+    /// A copy of the whole source PDF of `page`, kept until the print job ends.
+    fn print_copy(&self, page: PageRef) -> Result<PdfDocument<'static>, String> {
+        let bytes = self.source(page.source)?.save_to_bytes().map_err(|e| describe(&e))?;
+        self.pdfium
+            .load_pdf_from_byte_vec(bytes, None)
+            .map_err(|e| describe(&e))
+    }
+
+    /// Draws the form fields and annotations of `page` into its content, as they print, and
+    /// returns the part of the page that is shown. A page flattened already stays as it is.
+    fn flatten_for_print(&self, page: PdfPage<'_>) -> Result<PdfRect, String> {
+        // Drawing the page once, as the screen does, makes PDFium make the looks that the PDF
+        // leaves to the viewer. Flattening draws only looks that exist.
+        let config = PdfRenderConfig::new()
+            .set_target_size(1, 1)
+            .render_form_data(true)
+            .render_annotations(true);
+        page.render_with_config(&config).map_err(|e| describe(&e))?;
+        // Flattening makes the crop box the whole page, so the caller sets the shown part back.
+        let shown = page.boundaries().bounding().map_err(|e| describe(&e))?.bounds;
+        let handle = self.bindings().get_handle_from_page(&page);
+        // SAFETY: `handle` is the page `page` holds, alive through the call. PDFium runs on this
+        // (the worker) thread only. pdfium-render's own `flatten` reloads the page in place,
+        // which crashes PDFium once the form fields were drawn; the caller loads it again.
+        unsafe { self.bindings().FPDFPage_Flatten(handle, FLAT_PRINT) };
+        Ok(shown)
+    }
+}
+
+fn has_form_fields(page: &PdfPage<'_>) -> bool {
+    page.annotations()
+        .iter()
+        .any(|a| a.annotation_type() == PdfPageAnnotationType::Widget)
+}

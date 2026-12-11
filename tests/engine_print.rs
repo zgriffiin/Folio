@@ -189,27 +189,130 @@ fn image_mask_pdf() -> Vec<u8> {
     ])
 }
 
-/// A page whose only ink is a filled form field in its bottom right quarter, which prints.
-fn form_field_pdf() -> Vec<u8> {
-    let look = stream(
-        "/Type /XObject /Subtype /Form /BBox [0 0 306 396]",
-        b"0 g 0 0 306 396 re f",
-    );
-    raw_pdf(&[
-        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
-        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (filled) /F 4 /P 3 0 R \
-          /Rect [306 0 612 396] /AP << /N 5 0 R >> >>",
-        &look,
-    ])
+/// A field's own look: a black box.
+const LOOK: &[u8] =
+    b"<< /Type /XObject /Subtype /Form /BBox [0 0 306 396] /Length 20 >>\nstream\n0 g 0 0 306 396 re f\nendstream";
+/// A form field with its own look, filling the page's bottom right quarter.
+const WITH_LOOK: &str = "/Rect [306 0 612 396] /AP << /N 5 0 R >>";
+
+/// Keys for the form, the catalog, the page and the field of `form_pdf`.
+#[derive(Default)]
+struct Keys<'a> {
+    form: &'a str,
+    catalog: &'a str,
+    page: &'a str,
+    field: &'a str,
 }
 
-/// Issue #15 review: a page that PDFium prints through a picture lost the part that centring
-/// moved off that picture, and form fields shown on screen were left out of the print. Both
-/// pages here have ink only in their bottom right corner, and it must print there.
+/// A letter page with a text form field (object 4, its look object 5), with `keys` added, and
+/// `more` objects from number 6 on.
+fn form_pdf(keys: Keys<'_>, more: &[&[u8]]) -> Vec<u8> {
+    let Keys {
+        form,
+        catalog,
+        page,
+        field,
+    } = keys;
+    let catalog = format!(
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DA (/Helv 0 Tf 0 g) {form} \
+         /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >> {catalog} >>"
+    );
+    let page = format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] {page} >>");
+    let field = format!("<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (WWWW) /F 4 /P 3 0 R {field} >>");
+    let mut objects: Vec<&[u8]> = vec![
+        catalog.as_bytes(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        page.as_bytes(),
+        field.as_bytes(),
+        LOOK,
+    ];
+    objects.extend(more);
+    raw_pdf(&objects)
+}
+
+/// Where the ink is on a page, and whether it is landscape, as `pages_of` gives it.
+type Ink = (Option<(bool, bool)>, bool);
+
+/// The test PDFs, each one page, and where its ink is.
+fn print_cases() -> Vec<(&'static str, Vec<u8>, Ink)> {
+    let (bottom_right, top_left) = ((Some((true, true)), false), (Some((false, false)), false));
+    let square = b"<< /Type /Annot /Subtype /Square /Rect [0 396 306 792] /C [0 0 0] /IC [0 0 0] /F 4 >>";
+    let layer_ink = stream("", b"/OC /L BDC 0 g 0 396 306 396 re f EMC");
+    let outside_ink = stream("", b"0 g 612 0 612 792 re f");
+    let one_field = "/Annots [4 0 R]";
+    vec![
+        ("an image mask on a centred page", image_mask_pdf(), bottom_right),
+        (
+            "a form field",
+            form_pdf(
+                Keys {
+                    page: one_field,
+                    field: WITH_LOOK,
+                    ..Keys::default()
+                },
+                &[],
+            ),
+            bottom_right,
+        ),
+        (
+            "a filled form field that asks the viewer to make its look",
+            form_pdf(
+                Keys {
+                    form: "/NeedAppearances true",
+                    page: one_field,
+                    field: "/Rect [306 0 612 396]",
+                    ..Keys::default()
+                },
+                &[],
+            ),
+            bottom_right,
+        ),
+        (
+            "a square with no look of its own beside a small form field",
+            form_pdf(
+                Keys {
+                    page: "/Annots [4 0 R 6 0 R]",
+                    field: "/Rect [600 0 612 12] /AP << /N 5 0 R >>",
+                    ..Keys::default()
+                },
+                &[square],
+            ),
+            top_left,
+        ),
+        (
+            "a hidden layer beside a form field",
+            form_pdf(
+                Keys {
+                    catalog: "/OCProperties << /OCGs [6 0 R] /D << /OFF [6 0 R] >> >>",
+                    page: "/Annots [4 0 R] /Resources << /Properties << /L 6 0 R >> >> /Contents 7 0 R",
+                    field: WITH_LOOK,
+                    ..Keys::default()
+                },
+                &[b"<< /Type /OCG /Name (Hidden) >>", &layer_ink],
+            ),
+            bottom_right,
+        ),
+        (
+            "a crop box wider than the page, beside a form field",
+            form_pdf(
+                Keys {
+                    page: "/Annots [4 0 R] /CropBox [0 0 1224 792] /Contents 6 0 R",
+                    field: WITH_LOOK,
+                    ..Keys::default()
+                },
+                &[&outside_ink],
+            ),
+            bottom_right,
+        ),
+    ]
+}
+
+/// Issue #15 review: pages must print as the screen shows them. A page that PDFium prints
+/// through a picture lost the part that centring moved off that picture. Form fields were left
+/// out; and printing a page with form fields must keep the looks PDFium makes for fields and
+/// annotations, hidden layers, and the visible part of the page.
 #[test]
-fn image_masks_and_form_fields_print_where_the_screen_shows_them() {
+fn pages_print_as_the_screen_shows_them() {
     use folio::print::Printer;
     let dir = common::test_folder("folio-test", "print-extras");
     let output = dir.join("printed.pdf");
@@ -218,31 +321,24 @@ fn image_masks_and_form_fields_print_where_the_screen_shows_them() {
     };
     let mut lib = Library::new().unwrap();
     let worker = Worker::start(|| {}).unwrap();
-    let (mask, form) = (dir.join("mask.pdf"), dir.join("form.pdf"));
-    std::fs::write(&mask, image_mask_pdf()).unwrap();
-    std::fs::write(&form, form_field_pdf()).unwrap();
-    let bottom_right = (Some((true, true)), false);
-    for file in [&mask, &form] {
-        assert_eq!(
-            pages_of(&mut lib, file),
-            [bottom_right],
-            "on screen: {}",
-            file.display()
-        );
+    let cases = print_cases();
+    let mut pages = Vec::new();
+    for (i, (name, pdf, expected)) in cases.iter().enumerate() {
+        let file = dir.join(format!("case{i}.pdf"));
+        std::fs::write(&file, pdf).unwrap();
+        assert_eq!(pages_of(&mut lib, &file), [*expected], "on screen: {name}");
+        pages.push(PageRef::new(open_in(&worker, file), 0));
     }
-    let pages = vec![
-        PageRef::new(open_in(&worker, mask), 0),
-        PageRef::new(open_in(&worker, form), 0),
-    ];
+    // A second copy of a form page prints the page that the first copy flattened.
+    pages.push(pages[2]);
     printer.begin("Folio print test").unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(30);
     let (end, _) = print_on_worker(&worker, pages, printer, deadline);
     assert_eq!(end, PrintEnd::Done);
     let printed = printed_pages(&mut lib, &output, deadline);
-    assert_eq!(
-        printed,
-        [bottom_right, bottom_right],
-        "where the ink is, for the image mask page and the form page"
-    );
+    for ((name, _, expected), got) in cases.iter().chain([&cases[2]]).zip(&printed) {
+        assert_eq!(got, expected, "printed: {name}");
+    }
+    assert_eq!(printed.len(), cases.len() + 1);
 }

@@ -38,6 +38,14 @@ impl Job {
     /// Prints the next page, or ends the job. `progress` gets the number of the page about to
     /// print and the page count. Returns how the job ended once it is over.
     pub(super) fn step(&mut self, library: &Library, progress: impl Fn(usize, usize)) -> Option<PrintEnd> {
+        let end = self.advance(library, progress);
+        if end.is_some() {
+            library.end_print();
+        }
+        end
+    }
+
+    fn advance(&mut self, library: &Library, progress: impl Fn(usize, usize)) -> Option<PrintEnd> {
         if self.cancel.load(Ordering::Relaxed) {
             self.printer.abort();
             return Some(PrintEnd::Cancelled);

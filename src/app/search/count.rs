@@ -2,8 +2,6 @@
 //! keeps.
 
 use super::Search;
-use crate::app::text_cache::Key;
-use std::collections::HashSet;
 use std::fmt::Write;
 use std::ops::Range;
 
@@ -55,13 +53,13 @@ impl Search {
     }
 
     /// Counts the matches kept, which never pass the limit. Matches of pages that left the
-    /// document count too: they are kept so that an undo finds them at once. A full search lets
-    /// go of them, and goes on when that leaves room: the page that was cut short is read
-    /// again, and the pages not read yet, including pages that come back, are queued by the
-    /// caller.
-    pub(super) fn recount(&mut self, present: &HashSet<Key>) {
+    /// document count too: they are kept so that an undo finds them at once, until the search
+    /// needs their room. A full search lets go of them, and goes on when that leaves room: the
+    /// page that was cut short is read again, and the pages not read yet, including pages that
+    /// come back, are queued by the caller.
+    pub(super) fn recount(&mut self) {
         if self.full {
-            self.results.retain(|k, _| present.contains(k));
+            self.let_go_of_gone_pages();
         }
         self.kept = self.results.values().map(Vec::len).sum();
         if self.full && self.kept < MAX_MATCHES {
@@ -75,6 +73,9 @@ impl Search {
     /// The matches of a page to keep: all of them, unless that would keep more than
     /// [`MAX_MATCHES`]. Then it keeps the first ones up to the limit and stops the search.
     pub(super) fn keep(&mut self, mut found: Vec<Range<usize>>) -> Vec<Range<usize>> {
+        if found.len() > MAX_MATCHES.saturating_sub(self.kept) {
+            self.let_go_of_gone_pages();
+        }
         let room = MAX_MATCHES.saturating_sub(self.kept);
         if found.len() > room {
             found.truncate(room);
@@ -85,6 +86,16 @@ impl Search {
         }
         self.kept += found.len();
         found
+    }
+}
+
+impl Search {
+    /// Lets go of the matches of pages that left the document, to make room.
+    fn let_go_of_gone_pages(&mut self) {
+        if let Some(present) = &self.present {
+            self.results.retain(|k, _| present.contains(k));
+        }
+        self.kept = self.results.values().map(Vec::len).sum();
     }
 }
 

@@ -121,38 +121,56 @@ fn stored(search: &Search) -> usize {
     search.results.values().map(Vec::len).sum()
 }
 
-/// Four pages: the first page, with 6,000 matches, is deleted after the first two were read,
-/// and the third page fills the search. Returns the pages and the full search.
-fn full_after_a_delete() -> (Vec<PageRef>, Search) {
+/// A search over four pages whose first two pages, with 6,000 and 3,000 matches, were read.
+fn two_pages_read() -> (Vec<PageRef>, Search) {
     let pages = pages(4);
     let mut search = Search::new();
     search.query = Query::new("x");
     for (&page, count) in pages.iter().zip([6_000, 3_000]) {
-        search.results.insert(key(page), vec![0..1; count]);
+        let kept = search.keep(vec![0..1; count]);
+        search.results.insert(key(page), kept);
     }
-    search.refresh(&pages[1..], 1, 0);
-    let kept = search.keep(vec![0..1; 4_000]);
-    search.results.insert(key(pages[2]), kept);
     (pages, search)
 }
 
 #[test]
 fn matches_of_deleted_pages_count_toward_the_limit_and_come_back_with_an_undo() {
-    let (pages, mut search) = full_after_a_delete();
-    // The deleted page's 6,000 matches still took room: the third page kept only 1,000.
-    assert_eq!(search.results.get(&key(pages[2])).map(Vec::len), Some(1_000));
-    assert_eq!(stored(&search), super::count::MAX_MATCHES);
-    // Undo: the page's matches are back at once, and nothing is read again.
+    let (pages, mut search) = two_pages_read();
+    search.refresh(&pages[1..], 1, 0);
+    // The deleted page's 6,000 matches still take room while there is room for them.
+    let kept = search.keep(vec![0..1; 500]);
+    search.results.insert(key(pages[2]), kept);
+    assert_eq!(stored(&search), 9_500);
+    // Undo: the page's matches are back at once, and nothing is read again but the last page.
     search.refresh(&pages, 2, 0);
-    assert!(search.full && search.pending.is_empty());
+    assert_eq!(search.pending, [pages[3]]);
+    search.pending.clear();
     search.rebuild(&pages);
-    assert_eq!(search.summary().as_deref(), Some("10,000+ matches"));
+    assert_eq!(search.summary().as_deref(), Some("9,500 matches"));
+}
+
+#[test]
+fn a_running_search_lets_go_of_deleted_pages_before_it_stops_at_the_limit() {
+    let pages = pages(3);
+    let mut search = Search::new();
+    search.query = Query::new("x");
+    search.results.insert(key(pages[0]), vec![0..1; 6_000]);
+    // The first page is deleted while the other two are still to read.
+    search.refresh(&pages[1..], 1, 0);
+    let kept = search.keep(vec![0..1; 3_000]);
+    search.results.insert(key(pages[1]), kept);
+    let kept = search.keep(vec![0..1; 4_000]);
+    assert_eq!(kept.len(), 4_000, "the deleted page's matches made room");
+    assert!(!search.full);
 }
 
 #[test]
 fn a_full_search_lets_go_of_deleted_pages_and_goes_on() {
-    let (pages, mut search) = full_after_a_delete();
-    search.refresh(&pages[1..], 2, 0);
+    let (pages, mut search) = two_pages_read();
+    let kept = search.keep(vec![0..1; 4_000]);
+    search.results.insert(key(pages[2]), kept);
+    assert!(search.full, "the third page filled the search");
+    search.refresh(&pages[1..], 1, 0);
     assert!(!search.full);
     assert_eq!(stored(&search), 4_000);
     assert_eq!(search.pending, [pages[3]]);

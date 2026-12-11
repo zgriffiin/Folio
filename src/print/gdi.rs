@@ -10,10 +10,9 @@ use std::path::Path;
 use windows_sys::Win32::Foundation::{ERROR_CANCELLED, GetLastError};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateDCW, DeleteDC, GetDeviceCaps, HDC, HORZRES, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALOFFSETX,
-    PHYSICALOFFSETY, PHYSICALWIDTH, POSTSCRIPT_PASSTHROUGH, QUERYESCSUPPORT, ResetDCW, SP_USERABORT, SetViewportOrgEx,
-    VERTRES,
+    PHYSICALOFFSETY, PHYSICALWIDTH, ResetDCW, SP_USERABORT, SetViewportOrgEx, VERTRES,
 };
-use windows_sys::Win32::Storage::Xps::{AbortDoc, DOCINFOW, EndDoc, EndPage, ExtEscape, StartDocW, StartPage};
+use windows_sys::Win32::Storage::Xps::{AbortDoc, DOCINFOW, EndDoc, EndPage, StartDocW, StartPage};
 
 // PDFium's values from fpdfview.h; pdfium-render does not export them.
 /// Draw annotations, as on screen.
@@ -21,7 +20,6 @@ const FPDF_ANNOT: i32 = 0x01;
 /// Draw for printing: PDFium uses the print appearance of annotations and form fields.
 const FPDF_PRINTING: i32 = 0x800;
 const FPDF_PRINTMODE_EMF: i32 = 0;
-const FPDF_PRINTMODE_POSTSCRIPT3: i32 = 3;
 
 /// A print job on a Windows printer through GDI. PDFium draws each page onto the printer as
 /// vectors. The device context, and the job when it did not finish, end when it is dropped.
@@ -144,23 +142,6 @@ impl GdiPrinter {
         }
         Ok(())
     }
-
-    /// True when the driver takes PostScript, as Chromium checks it.
-    fn is_postscript(&self) -> bool {
-        let escape = POSTSCRIPT_PASSTHROUGH as i32;
-        // SAFETY: QUERYESCSUPPORT reads one i32, the escape asked about, and writes nothing.
-        let supported = unsafe {
-            ExtEscape(
-                self.dc,
-                QUERYESCSUPPORT as i32,
-                size_of::<i32>() as i32,
-                (&raw const escape).cast(),
-                0,
-                std::ptr::null_mut(),
-            )
-        };
-        supported > 0
-    }
 }
 
 impl Printer for GdiPrinter {
@@ -190,14 +171,12 @@ impl Printer for GdiPrinter {
         Ok(())
     }
 
+    /// Every printer gets GDI drawing (EMF), which its driver turns into its own language,
+    /// PostScript included. PDFium's own PostScript output would ignore the moved origin that
+    /// places the page (`print_page`).
     fn prepare(&mut self, library: &Library) {
-        let mode = if self.is_postscript() {
-            FPDF_PRINTMODE_POSTSCRIPT3
-        } else {
-            FPDF_PRINTMODE_EMF
-        };
         // SAFETY: sets a PDFium option; PDFium is used on this (the worker) thread only.
-        unsafe { library.bindings().FPDF_SetPrintMode(mode) };
+        unsafe { library.bindings().FPDF_SetPrintMode(FPDF_PRINTMODE_EMF) };
     }
 
     fn page(&mut self, library: &Library, page: PageRef) -> Result<(), String> {
