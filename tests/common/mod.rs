@@ -132,6 +132,14 @@ pub fn request_window_close(harness: &mut Harness<'_, App>) {
         .push(egui::ViewportEvent::Close);
 }
 
+/// True when the last frame told the window to close.
+pub fn close_sent(harness: &Harness<'_, App>) -> bool {
+    harness.output().viewport_output[&egui::ViewportId::ROOT]
+        .commands
+        .iter()
+        .any(|command| matches!(command, egui::ViewportCommand::Close))
+}
+
 /// Stands in for GitHub in the update check: it never connects, finds `found`, and records
 /// what Folio asked of it.
 #[derive(Default)]

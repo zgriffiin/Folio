@@ -67,3 +67,32 @@ pub fn write_form(test: &str) -> PathBuf {
     std::fs::write(&path, form_pdf()).unwrap();
     path
 }
+
+/// Writes broken.pdf: a form of many pages with a check box "agree", so the worker is still at a
+/// tick when the next key is handled. When `broken`, its list of pages names a page that is not
+/// in the file, so a tick cannot be put in.
+pub fn slow_form(test: &str, broken: bool) -> PathBuf {
+    let path = test_folder("folio-e2e-forms", test).join("broken.pdf");
+    let pages = 6000;
+    let kids: Vec<String> = (0..pages).map(|i| format!("{} 0 R", i + 5)).collect();
+    let missing = if broken { "99999 0 R" } else { "" };
+    let list = format!(
+        "<< /Type /Pages /Kids [{} {missing}] /Count {pages} /MediaBox [0 0 612 792] >>",
+        kids.join(" ")
+    );
+    let look = stream("/Type /XObject /Subtype /Form /BBox [0 0 20 20]", b"0 g 0 0 20 20 re f");
+    let mut objects: Vec<&[u8]> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [3 0 R] >> >>",
+        list.as_bytes(),
+        b"<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /F 4 /P 5 0 R /Rect [72 700 92 720] \
+          /AP << /N << /Yes 4 0 R /Off 4 0 R >> >> >>",
+        &look,
+        b"<< /Type /Page /Parent 2 0 R /Annots [3 0 R] >>",
+    ];
+    objects.extend(std::iter::repeat_n(
+        b"<< /Type /Page /Parent 2 0 R >>".as_slice(),
+        pages - 1,
+    ));
+    std::fs::write(&path, raw_pdf(&objects)).unwrap();
+    path
+}

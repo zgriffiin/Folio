@@ -193,37 +193,57 @@ fn text_still_in_the_editor_is_kept_when_the_window_closes_or_another_file_opens
     });
 }
 
+/// What a test does to the app.
+type Act = dyn Fn(&mut Harness<'static, App>);
+
 /// A tick that cannot be put in, here in a PDF whose list of pages is damaged, is reported, and
-/// the close, save or print that waited for it does not happen: the tab stays open, without the
-/// question whether to save it, the file and the printer get nothing, and the report stays on
-/// screen, so the user sees what is not in the file.
+/// the close, save or print that waited for it does not happen: the tab and the window stay
+/// open, without the question whether to save, the file and the printer get nothing, and the
+/// report stays on screen, so the user sees what is not in the file.
 #[test]
 fn a_tick_that_fails_stops_the_close_save_or_print_that_waited_for_it() {
-    for key in [Key::W, Key::S, Key::P] {
-        let path = slow_form(&format!("tick-fails-{key:?}"), true);
+    let key = |key| move |h: &mut Harness<'static, App>| h.key_press_modifiers(Modifiers::COMMAND, key);
+    let cases: [(&str, &Act); 4] = [
+        ("close", &key(Key::W)),
+        ("save", &key(Key::S)),
+        ("print", &key(Key::P)),
+        // The window then closes without saving, so the failed save leaves the edits nowhere.
+        ("save, then close the window", &|h| {
+            h.key_press_modifiers(Modifiers::COMMAND, Key::S);
+            h.step();
+            request_window_close(h);
+            while h.query_by_label("Don't save").is_none() {
+                h.step();
+            }
+            h.get_by_label("Don't save").click();
+        }),
+    ];
+    for (i, (name, act)) in cases.into_iter().enumerate() {
+        let path = common::form::slow_form(&format!("tick-fails-{i}"), true);
         let before = std::fs::read(&path).unwrap();
         let mut harness = start(vec![path.clone()]);
         let fake = common::fake_print::fake(&mut harness, true);
         fake.permits.send(()).unwrap();
         wait_for(&mut harness, "Field agree");
-        // Both in one frame: the tick is still being put in when the key is handled.
+        // In one frame: the tick is still being put in when the key is handled.
         harness.get_by_label("Field agree").click();
-        harness.key_press_modifiers(Modifiers::COMMAND, key);
+        act(&mut harness);
+        // Each frame's commands are read, as the one that fails the tick may close the window.
+        let closed = std::cell::Cell::new(false);
         wait_until(&mut harness, "the tick to fail", |h| {
+            closed.set(closed.get() || close_sent(h));
             h.query_by_label_contains("Could not change the page").is_some()
         });
         wait_until(&mut harness, "the work to end", |h| !h.state().is_busy());
         harness.run_steps(5);
         let stays = |label: &str| harness.query_by_label_contains(label).is_some();
-        assert!(stays("Close broken.pdf"), "{key:?}: the tab stays open");
-        assert!(stays("Could not change the page"), "{key:?}: the report stays");
-        assert!(!stays("Save changes to broken.pdf?"), "{key:?}: no question");
-        assert_eq!(std::fs::read(&path).unwrap(), before, "{key:?}: nothing is saved");
-        assert_eq!(
-            fake.asked.load(std::sync::atomic::Ordering::Relaxed),
-            0,
-            "{key:?}: no print"
-        );
+        assert!(!closed.get(), "{name}: the window stays open");
+        assert!(stays("Close broken.pdf"), "{name}: the tab stays open");
+        assert!(stays("Could not change the page"), "{name}: the report stays");
+        assert!(!stays("Save changes"), "{name}: no question");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "{name}: nothing is saved");
+        let asked = fake.asked.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(asked, 0, "{name}: no print");
     }
 }
 
@@ -231,7 +251,7 @@ fn a_tick_that_fails_stops_the_close_save_or_print_that_waited_for_it() {
 /// for it does not run, and the report stays on screen.
 #[test]
 fn a_change_that_undo_overtook_stops_the_save_that_waited_for_it() {
-    let path = slow_form("tick-undone", false);
+    let path = common::form::slow_form("tick-undone", false);
     let mut harness = start(vec![path.clone()]);
     wait_for(&mut harness, "Field agree");
     harness.get_by_label("Field agree").click();
@@ -249,34 +269,6 @@ fn a_change_that_undo_overtook_stops_the_save_that_waited_for_it() {
     harness.run_steps(5);
     assert!(harness.query_by_label_contains("so the file was not saved").is_some());
     assert!(harness.query_by_label_contains("Saved").is_none());
-}
-
-/// A form of many pages, so the worker is still at a tick when the next key is handled. When
-/// `broken`, its list of pages names a page that is not in the file, so a tick cannot be put in.
-fn slow_form(test: &str, broken: bool) -> std::path::PathBuf {
-    let dir = test_folder("folio-e2e-forms", test);
-    let path = dir.join("broken.pdf");
-    let pages = 2000;
-    let kids: Vec<String> = (0..pages).map(|i| format!("{} 0 R", i + 5)).collect();
-    let missing = if broken { "99999 0 R" } else { "" };
-    let list = format!(
-        "<< /Type /Pages /Kids [{} {missing}] /Count {pages} /MediaBox [0 0 612 792] >>",
-        kids.join(" ")
-    );
-    let look = common::raw_pdf::stream("/Type /XObject /Subtype /Form /BBox [0 0 20 20]", b"0 g 0 0 20 20 re f");
-    let mut objects: Vec<&[u8]> = vec![
-        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [3 0 R] >> >>",
-        list.as_bytes(),
-        b"<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /F 4 /P 5 0 R /Rect [72 700 92 720] /AP << /N << /Yes 4 0 R /Off 4 0 R >> >> >>",
-        &look,
-        b"<< /Type /Page /Parent 2 0 R /Annots [3 0 R] >>",
-    ];
-    objects.extend(std::iter::repeat_n(
-        b"<< /Type /Page /Parent 2 0 R >>".as_slice(),
-        pages - 1,
-    ));
-    std::fs::write(&path, common::raw_pdf::raw_pdf(&objects)).unwrap();
-    path
 }
 
 /// Printing right after a tick prints the page with the tick: the print waits for it.

@@ -145,14 +145,6 @@ fn request_close(harness: &mut Harness<'_, App>) {
         .push(egui::ViewportEvent::Close);
 }
 
-/// True when the last frame told the window to close.
-fn close_sent(harness: &Harness<'_, App>) -> bool {
-    harness.output().viewport_output[&egui::ViewportId::ROOT]
-        .commands
-        .iter()
-        .any(|command| matches!(command, egui::ViewportCommand::Close))
-}
-
 #[test]
 fn closing_the_window_waits_for_a_running_print() {
     let files = make_pdfs("print-close", &[("c.pdf", &[100.0, 110.0])]);
