@@ -12,7 +12,7 @@ mod print;
 pub use print::PrintEnd;
 
 use crate::doc::{PageRef, SourceId};
-use crate::engine::{Change, Field, Library, Opened, PageSize};
+use crate::engine::{Change, Field, Library, Opened, PageSize, Spot};
 use crate::print::Printer;
 use crate::text::PageText;
 use eframe::egui::ColorImage;
@@ -44,6 +44,11 @@ pub enum Command {
     },
     /// Read the form fields of a page.
     Fields {
+        source: SourceId,
+        index: u32,
+    },
+    /// Find the places to sign on a page.
+    Spots {
         source: SourceId,
         index: u32,
     },
@@ -120,6 +125,11 @@ pub enum Reply {
         source: SourceId,
         index: u32,
         result: Result<Vec<Field>, String>,
+    },
+    Spots {
+        source: SourceId,
+        index: u32,
+        result: Result<Vec<Spot>, String>,
     },
     /// The changed copy of source `from` that tab `tab` asked for.
     Changed {
@@ -256,7 +266,8 @@ fn render_next(library: &Library, renders: &Mutex<Renders>, notify: &dyn Fn()) -
     true
 }
 
-/// Work that waits until no page is waiting to be drawn: text and field reads, then a print job.
+/// Work that waits until no page is waiting to be drawn: text, field and place-to-sign reads,
+/// then a print job.
 #[derive(Default)]
 struct Background {
     /// One read at a time, the newest first: after a long scroll, the pages in view were
@@ -268,7 +279,7 @@ struct Background {
 impl Background {
     fn take(&mut self, library: &mut Library, command: Command, replies: &Sender<Reply>, notify: &dyn Fn()) {
         match command {
-            Command::Text { .. } | Command::Fields { .. } => self.texts.push_back(command),
+            Command::Text { .. } | Command::Fields { .. } | Command::Spots { .. } => self.texts.push_back(command),
             Command::Print { pages, printer, cancel } => self.print = Some(print::Job::new(pages, printer, cancel)),
             _ => handle(library, command, replies, notify),
         }
@@ -276,8 +287,9 @@ impl Background {
 
     /// Reads the text of one page, or prints one page. Returns false when there is nothing to do.
     fn step(&mut self, library: &mut Library, replies: &Sender<Reply>, notify: &dyn Fn()) -> bool {
-        if let Some(command) = self.texts.pop_back() {
-            handle(library, command, replies, notify);
+        if let Some(reply) = self.texts.pop_back().and_then(|command| read_page(library, command)) {
+            let _ = replies.send(reply);
+            notify();
             return true;
         }
         let Some(job) = &mut self.print else { return false };
@@ -309,16 +321,6 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
                 result,
             }
         }
-        Command::Text { source, index } => Reply::Text {
-            source,
-            index,
-            result: library.text(source, index),
-        },
-        Command::Fields { source, index } => Reply::Fields {
-            source,
-            index,
-            result: library.fields(source, index),
-        },
         Command::Change { tab, source, change } => Reply::Changed {
             tab,
             from: source,
@@ -334,11 +336,37 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
             }
             return;
         }
-        // Print jobs go to `Background`.
-        Command::Print { .. } | Command::Wake => return,
+        // Page reads and print jobs go to `Background`.
+        Command::Text { .. }
+        | Command::Fields { .. }
+        | Command::Spots { .. }
+        | Command::Print { .. }
+        | Command::Wake => return,
     };
     let _ = replies.send(reply);
     notify();
+}
+
+/// Reads the text, the form fields or the places to sign of a page.
+fn read_page(library: &Library, command: Command) -> Option<Reply> {
+    Some(match command {
+        Command::Text { source, index } => Reply::Text {
+            source,
+            index,
+            result: library.text(source, index),
+        },
+        Command::Fields { source, index } => Reply::Fields {
+            source,
+            index,
+            result: library.fields(source, index),
+        },
+        Command::Spots { source, index } => Reply::Spots {
+            source,
+            index,
+            result: library.spots(source, index),
+        },
+        _ => return None,
+    })
 }
 
 /// Reads and loads a file, and finds its canonical path. File system calls live here, on the

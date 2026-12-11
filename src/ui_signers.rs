@@ -159,7 +159,8 @@ fn picture_texture(
     Some(texture.clone())
 }
 
-fn load(ctx: &egui::Context, picture: &Picture) -> egui::TextureHandle {
+/// A texture of a picture mark, to draw it on screen.
+pub(crate) fn load(ctx: &egui::Context, picture: &Picture) -> egui::TextureHandle {
     let size = [picture.width as usize, picture.height as usize];
     let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
     ctx.load_texture("signer-picture", image, egui::TextureOptions::LINEAR)
@@ -227,7 +228,7 @@ fn preview(
             let spinner = Rect::from_center_size(rect.center(), vec2(16.0, 16.0));
             ui.put(spinner, egui::Spinner::new().size(16.0).color(INK));
         }
-        (Some(Mark::Strokes(strokes)), _) => paint_strokes(&painter, fit(inner, strokes.aspect), strokes),
+        (Some(Mark::Strokes(strokes)), _) => paint_strokes(&painter, fit(inner, strokes.aspect), strokes, INK),
         (Some(mark @ Mark::Picture(_)), Some(texture)) => {
             let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
             painter.image(texture.id(), fit(inner, mark.aspect()), uv, Color32::WHITE);
@@ -255,24 +256,25 @@ fn fit(space: Rect, aspect: f32) -> Rect {
     Rect::from_center_size(space.center(), size)
 }
 
-fn paint_strokes(painter: &Painter, rect: Rect, strokes: &Strokes) {
+/// The lines of a drawn mark, fitted to `rect`, in the color `ink`.
+pub(crate) fn paint_strokes(painter: &Painter, rect: Rect, strokes: &Strokes, ink: Color32) {
     let width = (strokes.width * rect.height()).max(1.0);
     for line in &strokes.lines {
         let points: Vec<Pos2> = line
             .iter()
             .map(|p| rect.min + vec2(p[0] * rect.width(), p[1] * rect.height()))
             .collect();
-        paint_line(painter, &points, width);
+        paint_line(painter, &points, width, ink);
     }
 }
 
 /// A line with a round pen: round ends and joins come from a dot at every point.
-fn paint_line(painter: &Painter, points: &[Pos2], width: f32) {
+fn paint_line(painter: &Painter, points: &[Pos2], width: f32, ink: Color32) {
     if points.len() > 1 {
-        painter.add(Shape::line(points.to_vec(), Stroke::new(width, INK)));
+        painter.add(Shape::line(points.to_vec(), Stroke::new(width, ink)));
     }
     for &point in points {
-        painter.circle_filled(point, width / 2.0, INK);
+        painter.circle_filled(point, width / 2.0, ink);
     }
 }
 
@@ -301,7 +303,7 @@ fn pad_view(ui: &mut Ui, p: &Palette, pad: &mut Pad, todo: &mut Vec<Do>) {
     painter.hline(rect.left() + 24.0..=rect.right() - 24.0, baseline, faint);
     for line in &pad.lines {
         let points: Vec<Pos2> = line.iter().map(|q| rect.min + vec2(q[0], q[1])).collect();
-        paint_line(&painter, &points, PEN);
+        paint_line(&painter, &points, PEN, INK);
     }
     ui.add_space(12.0);
     ui.horizontal(|ui| {

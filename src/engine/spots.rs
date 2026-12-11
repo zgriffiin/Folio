@@ -4,7 +4,7 @@
 use super::text::ToShown;
 use super::{FieldKind, Library, describe};
 use crate::doc::SourceId;
-use crate::text::PageText;
+use crate::text::{PageText, TextChar};
 use eframe::egui::{Rect, pos2};
 use pdfium_render::prelude::*;
 
@@ -133,13 +133,24 @@ fn labelled_lines(text: &PageText, lines: &[Rect]) -> Vec<Spot> {
         let chars = &text.chars[line.chars.clone()];
         let words: String = chars.iter().map(|c| c.ch).collect();
         let Some(kind) = label_kind(&words) else { continue };
-        let Some(best) = nearest_line(line.rect, lines, &used) else {
+        let label = label_rect(chars).unwrap_or(line.rect);
+        let Some(best) = nearest_line(label, lines, &used) else {
             continue;
         };
         used[best] = true;
-        spots.push(spot_above(lines[best], line.rect, kind, words.replace('_', " ")));
+        spots.push(spot_above(lines[best], label, kind, words.replace('_', " ")));
     }
     spots
+}
+
+/// The box around the words of a line of text, without the underscores that may be typed in it
+/// as the line to sign on.
+fn label_rect(chars: &[TextChar]) -> Option<Rect> {
+    chars
+        .iter()
+        .filter(|c| c.ch != '_' && c.has_box())
+        .map(|c| c.rect)
+        .reduce(Rect::union)
 }
 
 /// Whether a line of text labels a signature or initials.

@@ -21,6 +21,8 @@ mod ui_keys;
 mod ui_recent;
 mod ui_search;
 mod ui_settings;
+mod ui_sign;
+mod ui_sign_bar;
 mod ui_signers;
 mod ui_tabs;
 mod ui_text;

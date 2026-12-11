@@ -125,6 +125,7 @@ impl App {
         used.extend(self.printing.iter().flat_map(|p| p.sources.iter().copied()));
         self.texts.retain_sources(&used);
         self.retain_field_sources(&used);
+        self.retain_spot_sources(&used);
         let unused: Vec<SourceId> = self.sizes.keys().filter(|id| !used.contains(id)).copied().collect();
         if unused.is_empty() {
             return;

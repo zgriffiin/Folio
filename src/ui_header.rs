@@ -5,7 +5,7 @@ use crate::doc::Edit;
 use crate::settings::TabsAt;
 use crate::theme::{Palette, icon};
 use crate::ui_tabs;
-use crate::widgets::{icon_button, separator};
+use crate::widgets::{icon_button, separator, toggle_button};
 use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Ui};
 
 enum Item {
@@ -21,6 +21,10 @@ enum Item {
     BlankPage {
         enabled: bool,
     },
+    /// The button that shows the Fill & Sign bar; `open` while it is shown.
+    FillSign {
+        open: bool,
+    },
 }
 
 fn tool(icon: &'static str, label: impl Into<String>, enabled: bool, action: Action) -> Item {
@@ -32,9 +36,9 @@ fn tool(icon: &'static str, label: impl Into<String>, enabled: bool, action: Act
     }
 }
 
-/// Save, print, undo, redo, and the tools that act on selected pages. `can_print` is false
-/// while a print job runs.
-fn edit_tools(tab: &Tab, can_print: bool) -> Vec<Item> {
+/// Save, print, undo, redo, the tools that act on selected pages, and the Fill & Sign button.
+/// `can_print` is false while a print job runs; `fill_sign` is true while the bar is open.
+fn edit_tools(tab: &Tab, can_print: bool, fill_sign: bool) -> Vec<Item> {
     let selected = tab.selected();
     let has_selection = !selected.is_empty();
     // Buttons that act on selected pages say why they are unavailable.
@@ -72,6 +76,8 @@ fn edit_tools(tab: &Tab, can_print: bool) -> Vec<Item> {
             Action::CopyToNewTab,
         ),
         Item::BlankPage { enabled: has_selection },
+        Item::Separator,
+        Item::FillSign { open: fill_sign },
     ]
 }
 
@@ -117,6 +123,11 @@ fn draw(ui: &mut Ui, p: &Palette, items: impl Iterator<Item = Item>, actions: &m
             }
             Item::Separator => separator(ui, p),
             Item::BlankPage { enabled } => blank_page_menu(ui, enabled, actions),
+            Item::FillSign { open } => {
+                if toggle_button(ui, "Fill & Sign", open).clicked() {
+                    actions.push(Action::ToggleFillSign);
+                }
+            }
         }
     }
 }
@@ -144,7 +155,7 @@ fn blank_page_menu(ui: &mut Ui, enabled: bool, actions: &mut Vec<Action>) {
 pub fn header(app: &mut App, ui: &mut Ui, p: &Palette) {
     let Some(tab) = app.tab() else { return };
     let tabs_at = app.settings.tabs_at;
-    let (edit, view) = (edit_tools(tab, app.can_print()), view_tools(tab));
+    let (edit, view) = (edit_tools(tab, app.can_print(), app.signing.open), view_tools(tab));
     let mut actions = Vec::new();
     egui::Panel::top("header")
         .frame(

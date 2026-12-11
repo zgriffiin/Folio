@@ -152,8 +152,8 @@ fn places_to_sign_are_found_by_field_and_by_label() {
     );
     let spot = &lib.spots(typed, 0).unwrap()[0];
     assert!(
-        spot.rect.min.x > 150.0,
-        "the place starts after the label: {:?}",
+        spot.rect.min.x > 150.0 && spot.rect.width() > 80.0,
+        "the place starts after the label and spans the typed line: {:?}",
         spot.rect
     );
     assert!(

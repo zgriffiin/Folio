@@ -144,6 +144,7 @@ impl App {
         self.textures.carry(from, to);
         self.texts.carry(from, to);
         self.fields.carry(from, to);
+        self.signing.spots.carry(from, to);
         for (source, _) in self.changes.0.get_mut(&tab).into_iter().flatten() {
             if *source == from {
                 *source = to;

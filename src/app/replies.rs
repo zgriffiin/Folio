@@ -26,6 +26,7 @@ impl App {
                 Reply::Text { source, index, result } => self.text_read(ctx, source, index, result),
                 Reply::Blank { tab, place, result } => self.blank_ready(tab, place, result),
                 Reply::Fields { source, index, result } => self.fields_read(source, index, result),
+                Reply::Spots { source, index, result } => self.spots_read(source, index, result),
                 Reply::Changed { tab, from, result } => self.changed(tab, from, result),
                 Reply::Printing { page, of } => self.print_progress(page, of),
                 Reply::Printed(end) => self.printed(end),

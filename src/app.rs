@@ -5,6 +5,7 @@ mod files;
 mod form_edit;
 mod forms;
 mod goto;
+pub(crate) mod mark_box;
 mod opening;
 mod prefs;
 mod print;
@@ -14,6 +15,8 @@ mod search;
 mod settings_writer;
 pub(crate) mod signers;
 mod signers_io;
+mod signing;
+mod spots;
 mod tabs;
 mod text;
 mod text_cache;
@@ -31,6 +34,8 @@ pub use form_edit::Editing;
 pub use goto::GoTo;
 pub use print::Printing;
 pub use search::{PAGES_PER_FRAME, Search};
+pub use signing::Placing;
+pub use spots::Place;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -88,6 +93,11 @@ pub enum Action {
     NextField(bool),
     /// Open the Signatures window, to manage the signers kept on this PC.
     OpenSigners,
+    /// Show or hide the Fill & Sign bar.
+    ToggleFillSign,
+    /// Put the signature or initials being placed on its page.
+    PlaceMark,
+    CancelPlacing,
 }
 
 pub enum Closing {
@@ -130,6 +140,8 @@ pub struct App {
     pub(crate) fields: forms::FieldCache,
     /// Changed copies of source PDFs the worker is making.
     changes: forms::Changes,
+    /// The Fill & Sign bar, the signer chosen, and the mark being placed.
+    pub(crate) signing: signing::Signing,
     /// The open editor and list of choices of a form field, and where Tab goes next.
     pub(crate) form: form_edit::FormUi,
     /// Tints the form fields a user can fill in. Not saved.
@@ -222,6 +234,7 @@ impl App {
             blanking: 0,
             fields: forms::FieldCache::default(),
             changes: forms::Changes::default(),
+            signing: signing::Signing::default(),
             form: form_edit::FormUi::default(),
             highlight_fields: true,
             goto: None,
@@ -347,6 +360,9 @@ impl App {
             Action::OpenReleasePage => self.open_release_page(),
             Action::NextField(forward) => self.next_field(forward),
             Action::OpenSigners => self.open_signers(),
+            Action::ToggleFillSign => self.toggle_fill_sign(),
+            Action::PlaceMark => self.place_mark(),
+            Action::CancelPlacing => self.cancel_placing(),
             Action::ClearTextSelection => {
                 if let Some(tab) = self.tab_mut() {
                     tab.text_selection = None;

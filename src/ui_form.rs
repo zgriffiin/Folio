@@ -6,7 +6,7 @@
 
 use crate::app::App;
 use crate::doc::PageRef;
-use crate::engine::{Field, FieldKind, FillValue};
+use crate::engine::{Field, FieldKind, FillValue, SpotKind};
 use crate::text::turn::{turn_rect, turned_size};
 use crate::theme::Palette;
 use crate::ui_form_edit;
@@ -212,6 +212,10 @@ fn click(app: &mut App, slot: &Slot, resp: &Response) {
         FieldKind::Check => app.fill_field(position, field.annot, FillValue::On(!field.on)),
         FieldKind::Radio if !field.on => app.fill_field(position, field.annot, FillValue::On(true)),
         FieldKind::Choice { .. } => app.toggle_choices(position, field.annot, resp.has_focus()),
-        FieldKind::Radio | FieldKind::Signature => {}
+        FieldKind::Signature => {
+            let rect = turn_rect(field.rect, slot.on.size, slot.on.page.turns);
+            app.start_placing_at(position, SpotKind::Signature, rect, false);
+        }
+        FieldKind::Radio => {}
     }
 }
