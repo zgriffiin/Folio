@@ -16,7 +16,7 @@ pub use spots::{Spot, SpotKind, fit};
 pub use stamp::Stamp;
 
 use crate::doc::{PageRef, SourceId};
-use crate::fsutil::write_atomically;
+use crate::fsutil::write_marked;
 use pdfium_render::prelude::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -265,13 +265,13 @@ impl Library {
     }
 
     /// Builds the PDF and writes it to `path` without ever leaving a half-written file there.
-    /// When a page comes from a file downloaded from the internet, the new file gets that mark.
+    /// When a page comes from a file downloaded from the internet, the new file gets that mark;
+    /// of several, the strictest, the mark of a file saved over included.
     pub fn save(&self, pages: &[PageRef], path: &Path) -> Result<(), String> {
         let bytes = self.build(pages)?;
-        write_atomically(path, &bytes).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
-        if let Some(mark) = pages.iter().find_map(|p| self.marks.get(&p.source)) {
-            crate::fsutil::set_internet_mark(path, mark);
-        }
-        Ok(())
+        let target = crate::fsutil::internet_mark(path);
+        let marks = pages.iter().filter_map(|p| self.marks.get(&p.source));
+        let mark = crate::fsutil::strictest(marks.chain(&target).map(Vec::as_slice));
+        write_marked(path, &bytes, mark).map_err(|e| format!("Could not save {}: {e}", path.display()))
     }
 }

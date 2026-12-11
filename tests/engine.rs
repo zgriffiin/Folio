@@ -172,8 +172,25 @@ fn a_signed_page_saved_as_a_new_file_keeps_the_internet_mark() {
 
     lib.save(&[PageRef::new(signed.id, 0)], &copy).unwrap();
 
-    let kept = std::fs::read_to_string(with_suffix(&copy, ":Zone.Identifier"));
-    assert_eq!(kept.ok().as_deref(), Some(mark));
+    let kept = || std::fs::read_to_string(with_suffix(&copy, ":Zone.Identifier")).ok();
+    assert_eq!(kept().as_deref(), Some(mark));
+    // A page from the local network, first in the list or alone, does not make the file any less
+    // marked: the internet page's mark, or the mark of the file saved over, is the stricter.
+    let local = dir.join("local.pdf");
+    std::fs::write(&local, lib.blank_pdf(&[size(100.0, 100.0)]).unwrap()).unwrap();
+    std::fs::write(
+        with_suffix(&local, ":Zone.Identifier"),
+        "[ZoneTransfer]\r\nZoneId=1\r\n",
+    )
+    .unwrap();
+    let local = lib.open(&local).unwrap();
+    for pages in [
+        vec![PageRef::new(local.id, 0), PageRef::new(signed.id, 0)],
+        vec![PageRef::new(local.id, 0)],
+    ] {
+        lib.save(&pages, &copy).unwrap();
+        assert_eq!(kept().as_deref(), Some(mark), "{} pages", pages.len());
+    }
 }
 
 /// A path longer than Windows' old 260-character limit, with a file name near the 255-character

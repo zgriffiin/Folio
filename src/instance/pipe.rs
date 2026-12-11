@@ -6,7 +6,6 @@ mod overlapped;
 #[cfg(test)]
 mod tests;
 
-pub use integrity::elevated;
 pub use overlapped::Pipe;
 
 use super::win::{millis, ok, owned, session_id, wide};
@@ -121,14 +120,16 @@ impl PipeServer {
         // Built with the basic calls, not from a security descriptor string: parsing one the
         // first time costs several milliseconds of start-up.
         let (mut user, mut acl, mut descriptor): (Buffer, Buffer, Buffer) = ([0; 16], [0; 16], [0; 16]);
+        let mut label: Buffer = [0; 16];
         only(token_sid(TokenUser, &mut user)?, &mut acl)?;
         let descriptor: PSECURITY_DESCRIPTOR = descriptor.as_mut_ptr().cast();
-        // SAFETY: the buffer is larger than a SECURITY_DESCRIPTOR; the access list stays alive
-        // in `acl` until the pipe is created.
+        // SAFETY: the buffer is larger than a SECURITY_DESCRIPTOR; the access lists stay alive
+        // in `acl` and `label` until the pipe is created.
         unsafe {
             ok(InitializeSecurityDescriptor(descriptor, SECURITY_DESCRIPTOR_REVISION))?;
             ok(SetSecurityDescriptorDacl(descriptor, 1, acl.as_ptr().cast(), 0))?;
         }
+        integrity::label_with_own_level(descriptor, &mut label)?;
         let attributes = SECURITY_ATTRIBUTES {
             nLength: u32::try_from(size_of::<SECURITY_ATTRIBUTES>()).unwrap_or(0),
             lpSecurityDescriptor: descriptor,

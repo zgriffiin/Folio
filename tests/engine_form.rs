@@ -175,7 +175,8 @@ fn fill_text(lib: &mut Library, id: SourceId, index: u32, text: &str) -> SourceI
 }
 
 /// A form of two pages, each with a text field. Page 2 prints a line of its own, and its field
-/// has a value that is worked out from others. The form's XFA copy holds the values too.
+/// has a value that is worked out from others. The form's XFA copy holds the values too, and its
+/// tags, as a tagged PDF has, refer to that field.
 fn two_page_form() -> Vec<u8> {
     form_listing("3 0 R 4 0 R", 2)
 }
@@ -186,7 +187,7 @@ fn form_listing(kids: &str, count: usize) -> Vec<u8> {
     let xfa = stream("", b"<xfa:datasets><data><id>ID-NUMBER-1234</id></data></xfa:datasets>");
     let list = format!("<< /Type /Pages /Kids [{kids}] /Count {count} /MediaBox [0 0 612 792] >>");
     raw_pdf(&[
-        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] /CO [6 0 R] /XFA 8 0 R           /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >> >>",
+        b"<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 9 0 R /MarkInfo << /Marked true >>           /AcroForm << /Fields [5 0 R 6 0 R] /CO [6 0 R] /XFA 8 0 R           /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >> >>",
         list.as_bytes(),
         b"<< /Type /Page /Parent 2 0 R /Annots [5 0 R] >>",
         b"<< /Type /Page /Parent 2 0 R /Annots [6 0 R] /Contents 7 0 R           /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>",
@@ -194,6 +195,8 @@ fn form_listing(kids: &str, count: usize) -> Vec<u8> {
         b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (id) /V (ID-NUMBER-1234) /F 4 /P 4 0 R           /Rect [72 650 300 674] >>",
         &text,
         &xfa,
+        b"<< /Type /StructTreeRoot /K 10 0 R >>",
+        b"<< /Type /StructElem /S /Form /P 9 0 R /Pg 4 0 R /K << /Type /OBJR /Obj 6 0 R /Pg 4 0 R >> >>",
     ])
 }
 
@@ -227,7 +230,7 @@ fn a_saved_form_keeps_nothing_of_removed_pages_or_replaced_values() {
 fn a_damaged_form_is_not_saved_with_what_is_left_of_a_removed_page() {
     // The list names a page that is not in the file; PDFium reads two pages, lopdf another number.
     let mut lib = Library::new().unwrap();
-    let id = lib.open_bytes(form_listing("3 0 R 4 0 R 9 0 R", 2)).unwrap().id;
+    let id = lib.open_bytes(form_listing("3 0 R 4 0 R 99 0 R", 2)).unwrap().id;
     let first = PageRef::new(id, 0);
     let error = lib.build(&[first]).unwrap_err();
     assert!(error.contains("removed"), "{error}");

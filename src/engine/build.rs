@@ -24,17 +24,13 @@ impl Library {
             pdf_page.set_rotation(rotation(quarter_turns(own) + page.turns));
         }
         let bytes = out.save_to_bytes().map_err(|e| describe(&e))?;
-        if base.is_none() {
+        if !removed {
             return Ok(bytes);
         }
-        // The removed pages' content would still be in the file; lopdf takes it out.
-        match objects::without_removed_pages(&bytes, pages.len()) {
-            Ok(clean) => Ok(clean),
-            Err(_) if !removed => Ok(bytes),
-            Err(error) => Err(format!(
-                "Could not take the removed pages' form fields out of the PDF, so it was not saved. {error}"
-            )),
-        }
+        // The removed pages' form fields would still be in the file; lopdf takes them out.
+        objects::without_removed_pages(&bytes, pages.len()).map_err(|error| {
+            format!("Could not take the removed pages' form fields out of the PDF, so it was not saved. {error}")
+        })
     }
 
     /// The source with a form that gives the most pages, if any source has a form.

@@ -7,9 +7,10 @@ use super::{MAX_DEPTH, failed, form_mut, resolve, save};
 use lopdf::{Document, Object, ObjectId};
 use std::collections::{HashMap, HashSet};
 
-/// Takes the widgets of pages that are not in the page list out of the form, and leaves out every
-/// object nothing refers to now. `count` is the number of pages PDFium reads in the PDF; when lopdf
-/// reads another number, the two disagree on which pages are kept, so nothing is taken out.
+/// Takes the widgets of pages that are not in the page list out of the form, and the form's XFA
+/// copy, which holds the values of every field, and leaves out every object nothing refers to now.
+/// `count` is the number of pages PDFium reads in the PDF; when lopdf reads another number, the
+/// two disagree on which pages are kept, so nothing is taken out.
 pub(in crate::engine) fn without_removed_pages(bytes: &[u8], count: usize) -> Result<Vec<u8>, String> {
     let mut doc = Document::load_mem(bytes).map_err(failed)?;
     let kept: HashSet<ObjectId> = doc.page_iter().collect();
@@ -22,6 +23,9 @@ pub(in crate::engine) fn without_removed_pages(bytes: &[u8], count: usize) -> Re
     drop_widgets(&mut doc, &|widget, page| {
         !shown.contains(&widget) && !kept.contains(&page)
     });
+    if let Ok(form) = form_mut(&mut doc) {
+        form.remove(b"XFA");
+    }
     save(&mut doc)
 }
 
@@ -54,8 +58,7 @@ enum Kids {
     Shared(ObjectId),
 }
 
-/// Takes the widgets that go out of the form, and the fields left with none. When any goes, the
-/// form's XFA copy goes too.
+/// Takes the widgets that go out of the form, and the fields left with none.
 fn drop_widgets(doc: &mut Document, goes: Goes<'_>) {
     let Ok(form) = form_mut(doc).map(|f| f.clone()) else {
         return;
@@ -79,8 +82,7 @@ fn drop_widgets(doc: &mut Document, goes: Goes<'_>) {
         let stays = |f: &&Object| f.as_reference().is_ok_and(|id| !cut.dropped.contains(&id));
         list.iter().filter(stays).cloned().collect::<Vec<_>>()
     });
-    let any_dropped = !cut.dropped.is_empty();
-    let kids = std::mem::take(&mut cut.kids);
+    let (kids, dropped) = (std::mem::take(&mut cut.kids), std::mem::take(&mut cut.dropped));
     for (place, left) in kids {
         match place {
             Kids::In(id) => {
@@ -98,10 +100,10 @@ fn drop_widgets(doc: &mut Document, goes: Goes<'_>) {
         if let Some(worked_out) = worked_out {
             form.set("CO", worked_out);
         }
-        // An XFA copy of the form holds the values of every field, those taken out too.
-        if any_dropped {
-            form.remove(b"XFA");
-        }
+    }
+    // Emptied, as PDFium empties a removed page: the tags of a tagged PDF still refer to them.
+    for id in dropped {
+        doc.objects.insert(id, Object::Null);
     }
 }
 
