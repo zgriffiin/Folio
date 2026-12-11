@@ -37,6 +37,9 @@ pub enum Command {
         path: PathBuf,
     },
     Close(Vec<SourceId>),
+    /// Move sources that only undo or redo can reach out of memory, when nothing else waits.
+    /// Anything that needs one later loads it again.
+    Park(Vec<SourceId>),
     /// Read the text of a page.
     Text {
         source: SourceId,
@@ -235,7 +238,7 @@ fn run(
                 Err(TryRecvError::Disconnected) => return,
             }
         }
-        if render_next(&library, renders, notify) || background.step(&mut library, replies, notify) {
+        if render_next(&mut library, renders, notify) || background.step(&mut library, replies, notify) {
             continue;
         }
         match commands.recv() {
@@ -246,7 +249,7 @@ fn run(
 }
 
 /// Renders the first wanted page, if any. Returns false when no page is wanted.
-fn render_next(library: &Library, renders: &Mutex<Renders>, notify: &dyn Fn()) -> bool {
+fn render_next(library: &mut Library, renders: &Mutex<Renders>, notify: &dyn Fn()) -> bool {
     let next = {
         let mut r = renders.lock().unwrap_or_else(|e| e.into_inner());
         let next = (!r.wanted.is_empty()).then(|| r.wanted.remove(0));
@@ -254,6 +257,7 @@ fn render_next(library: &Library, renders: &Mutex<Renders>, notify: &dyn Fn()) -
         next
     };
     let Some(key) = next else { return false };
+    library.wake([key.page.source]);
     // The pixel conversion runs here, not on the UI thread: it is slow for large pages.
     let result = library
         .render(key.page, key.width)
@@ -274,6 +278,8 @@ struct Background {
     /// asked for last.
     texts: VecDeque<Command>,
     print: Option<print::Job>,
+    /// Sources to park, one per turn.
+    parks: Vec<SourceId>,
 }
 
 impl Background {
@@ -281,18 +287,23 @@ impl Background {
         match command {
             Command::Text { .. } | Command::Fields { .. } | Command::Spots { .. } => self.texts.push_back(command),
             Command::Print { pages, printer, cancel } => self.print = Some(print::Job::new(pages, printer, cancel)),
+            Command::Park(ids) => self.parks.extend(ids),
             _ => handle(library, command, replies, notify),
         }
     }
 
-    /// Reads the text of one page, or prints one page. Returns false when there is nothing to do.
+    /// Reads the text of one page, prints one page, or parks one source. Returns false when
+    /// there is nothing to do.
     fn step(&mut self, library: &mut Library, replies: &Sender<Reply>, notify: &dyn Fn()) -> bool {
         if let Some(reply) = self.texts.pop_back().and_then(|command| read_page(library, command)) {
             let _ = replies.send(reply);
             notify();
             return true;
         }
-        let Some(job) = &mut self.print else { return false };
+        let Some(job) = &mut self.print else {
+            return self.parks.pop().map(|id| library.park(id)).is_some();
+        };
+        library.wake(job.next_page().map(|page| page.source));
         let send = |reply| {
             let _ = replies.send(reply);
             notify();
@@ -312,6 +323,7 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
             Reply::Opened { path, result }
         }
         Command::Save { tab, pages, path } => {
+            library.wake(pages.iter().map(|page| page.source));
             let result = library.save(&pages, &path);
             let canonical = result.as_ref().ok().and_then(|()| std::fs::canonicalize(&path).ok());
             Reply::Saved {
@@ -321,11 +333,14 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
                 result,
             }
         }
-        Command::Change { tab, source, change } => Reply::Changed {
-            tab,
-            from: source,
-            result: library.change(source, &change),
-        },
+        Command::Change { tab, source, change } => {
+            library.wake([source]);
+            Reply::Changed {
+                tab,
+                from: source,
+                result: library.change(source, &change),
+            }
+        }
         Command::Blank { tab, place, size } => {
             let result = library.blank_pdf(&[size]).and_then(|bytes| library.open_bytes(bytes));
             Reply::Blank { tab, place, result }
@@ -341,6 +356,7 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
         | Command::Fields { .. }
         | Command::Spots { .. }
         | Command::Print { .. }
+        | Command::Park(_)
         | Command::Wake => return,
     };
     let _ = replies.send(reply);
@@ -348,7 +364,11 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
 }
 
 /// Reads the text, the form fields or the places to sign of a page.
-fn read_page(library: &Library, command: Command) -> Option<Reply> {
+fn read_page(library: &mut Library, command: Command) -> Option<Reply> {
+    if let Command::Text { source, .. } | Command::Fields { source, .. } | Command::Spots { source, .. } = command {
+        library.wake([source]);
+    }
+    let library = &*library;
     Some(match command {
         Command::Text { source, index } => Reply::Text {
             source,

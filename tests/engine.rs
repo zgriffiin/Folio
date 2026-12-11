@@ -220,6 +220,72 @@ fn opening_a_non_pdf_reports_a_clear_error() {
     assert!(error.contains("not a valid PDF"), "{error}");
 }
 
+/// The temporary files that hold parked source `id` of this test process.
+fn parked_files(id: folio::doc::SourceId) -> Vec<std::path::PathBuf> {
+    let prefix = format!("folio-{}-{id}-", std::process::id());
+    std::fs::read_dir(std::env::temp_dir())
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(&prefix))
+        })
+        .collect()
+}
+
+/// A filled-in copy that only undo can reach leaves memory for a temporary file, comes back as
+/// it was, filled-in value and all, and its file is gone once the copy is closed.
+#[test]
+fn a_parked_copy_comes_back_as_it_was_and_leaves_no_file() {
+    use folio::engine::{Fill, FillValue};
+    let mut lib = Library::new().unwrap();
+    let form = lib.open_bytes(common::form::form_pdf()).unwrap().id;
+    let fill = Fill {
+        index: 0,
+        annot: 0,
+        value: FillValue::Text("Ann".into()),
+    };
+    let copy = lib.fill(form, &fill).unwrap().id;
+    let page = PageRef::new(copy, 0);
+    let before = lib.render(page, 300).unwrap().rgba;
+
+    lib.park(copy);
+    assert!(lib.is_parked(copy) && lib.render(page, 300).is_err(), "unloaded");
+    assert_eq!(parked_files(copy).len(), 1, "kept in a temporary file");
+
+    lib.wake([copy]);
+    assert_eq!(lib.render(page, 300).unwrap().rgba, before, "drawn as before");
+    let name = lib.fields(copy, 0).unwrap().into_iter().find(|f| f.name == "name");
+    assert_eq!(name.unwrap().value, "Ann");
+    lib.park(copy);
+    lib.close(copy);
+    assert!(parked_files(copy).is_empty(), "the file is gone");
+}
+
+/// A parked source is loaded again when a page of it is wanted, as after an undo.
+#[test]
+fn a_parked_source_is_drawn_when_it_is_wanted_again() {
+    let (mut worker, id, deadline) = worker_with_pdf("worker-park.pdf");
+    worker.send(Command::Park(vec![id]));
+    while parked_files(id).is_empty() {
+        assert!(Instant::now() < deadline, "the source was not parked");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let page = RenderKey {
+        page: PageRef::new(id, 0),
+        width: 300,
+    };
+    let drawn = loop {
+        if let Some((_, result)) = worker.exchange(vec![page]).pop() {
+            break result;
+        }
+        assert!(Instant::now() < deadline, "the page was not drawn");
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert!(drawn.is_ok(), "{:?}", drawn.err());
+}
+
 /// A worker with a 30-page PDF open, and the time a test must finish by.
 fn worker_with_pdf(name: &str) -> (Worker, folio::doc::SourceId, Instant) {
     let lib = Library::new().unwrap();
