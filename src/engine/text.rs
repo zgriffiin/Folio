@@ -8,7 +8,7 @@ use pdfium_render::prelude::*;
 
 /// Maps PDF page space (points, origin at the bottom left, before the page's own rotation)
 /// to points from the top-left corner of the page as shown.
-struct ToShown {
+pub(super) struct ToShown {
     origin: Pos2,
     x: Vec2,
     y: Vec2,
@@ -17,7 +17,7 @@ struct ToShown {
 impl ToShown {
     /// PDFium converts page points to the pixels of a render. Three points of a large render
     /// give the exact mapping, with the page's crop box and rotation applied.
-    fn of(page: &PdfPage) -> Result<Self, String> {
+    pub(super) fn of(page: &PdfPage) -> Result<Self, String> {
         const SCALE: f32 = 16.0;
         let (w, h) = (page.width().value, page.height().value);
         let (pw, ph) = ((w * SCALE).round().max(1.0), (h * SCALE).round().max(1.0));
@@ -39,7 +39,20 @@ impl ToShown {
         self.origin + self.x * x.value + self.y * y.value
     }
 
-    fn rect(&self, r: PdfRect) -> Rect {
+    /// The opposite of [`Self::point`]: page space from points from the top-left as shown.
+    pub(super) fn to_page(&self, p: Pos2) -> (f32, f32) {
+        let d = p - self.origin;
+        let det = self.x.x * self.y.y - self.x.y * self.y.x;
+        if det.abs() < f32::EPSILON {
+            return (0.0, 0.0);
+        }
+        (
+            (d.x * self.y.y - d.y * self.y.x) / det,
+            (self.x.x * d.y - self.x.y * d.x) / det,
+        )
+    }
+
+    pub(super) fn rect(&self, r: PdfRect) -> Rect {
         Rect::from_two_pos(self.point(r.left(), r.bottom()), self.point(r.right(), r.top()))
     }
 }

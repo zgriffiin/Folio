@@ -3,6 +3,7 @@
 
 mod common;
 
+use common::raw_pdf::{raw_pdf, stream};
 use folio::doc::PageRef;
 use folio::engine::{Library, PageSize};
 use folio::worker::{Command, PrintEnd, Reply, Worker};
@@ -147,33 +148,6 @@ fn pdf_printer(output: &std::path::Path) -> Option<folio::print::GdiPrinter> {
     folio::print::GdiPrinter::named("Microsoft Print to PDF", Some(output))
         .inspect_err(|error| eprintln!("SKIPPED: {error} This test needs the Microsoft Print to PDF printer."))
         .ok()
-}
-
-/// A PDF file of the given objects, numbered from 1, with object 1 its catalog.
-fn raw_pdf(objects: &[&[u8]]) -> Vec<u8> {
-    let mut out = b"%PDF-1.7\n".to_vec();
-    let mut offsets = Vec::new();
-    for (i, body) in objects.iter().enumerate() {
-        offsets.push(out.len());
-        out.extend(format!("{} 0 obj\n", i + 1).bytes());
-        out.extend(*body);
-        out.extend(b"\nendobj\n");
-    }
-    let (xref, size) = (out.len(), objects.len() + 1);
-    out.extend(format!("xref\n0 {size}\n0000000000 65535 f \n").bytes());
-    for offset in offsets {
-        out.extend(format!("{offset:010} 00000 n \n").bytes());
-    }
-    out.extend(format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").bytes());
-    out
-}
-
-/// A stream object with `data`.
-fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
-    let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
-    out.extend(data);
-    out.extend(b"\nendstream");
-    out
 }
 
 /// A square page whose only ink is an image mask in its bottom right corner. PDFium prints a
@@ -341,10 +315,61 @@ fn print_cases() -> Vec<(&'static str, Vec<u8>, Ink)> {
     ]
 }
 
+/// Issue #32: flattening a form page for printing changed entries that the page shares. A page
+/// that took its resources from the page list lost them, and a field drawn into a contents list
+/// that two pages share printed on both pages.
+fn shared_entry_cases() -> Vec<(&'static str, Vec<u8>, Vec<Ink>)> {
+    let (bottom_right, top_left) = ((Some((true, true)), false), (Some((false, false)), false));
+    let drawing = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 612 792]",
+        b"0 g 0 396 306 396 re f",
+    );
+    let draw = stream("", b"/X Do");
+    let inherited = form_pdf(
+        Keys {
+            pages: "/MediaBox [0 0 612 792] /Resources << /XObject << /X 6 0 R >> >>",
+            page: "/Annots [4 0 R] /Contents 7 0 R",
+            field: "/Rect [600 0 612 12] /AP << /N 5 0 R >>",
+            ..Keys::default()
+        },
+        &[&drawing, &draw],
+    );
+    vec![
+        (
+            "a drawing from the page list's resources beside a small form field",
+            inherited,
+            vec![top_left],
+        ),
+        (
+            "two pages that share their contents and resources, each with a form field",
+            shared_contents_pdf(),
+            vec![bottom_right, top_left],
+        ),
+    ]
+}
+
+/// Two pages that share one contents list and one resources dictionary. A form field fills the
+/// bottom right quarter of the first page; a small one sits in the top left corner of the second.
+fn shared_contents_pdf() -> Vec<u8> {
+    let empty = stream("", b"");
+    raw_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] >> >>",
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [5 0 R] /Contents 7 0 R /Resources 9 0 R >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [6 0 R] /Contents 7 0 R /Resources 9 0 R >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (a) /F 4 /P 3 0 R /Rect [306 0 612 396] /AP << /N 10 0 R >> >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (b) /F 4 /P 4 0 R /Rect [0 742 50 792] /AP << /N 10 0 R >> >>",
+        b"[8 0 R]",
+        &empty,
+        b"<< >>",
+        LOOK,
+    ])
+}
+
 /// Issue #15 review: pages must print as the screen shows them. A page that PDFium prints
 /// through a picture lost the part that centring moved off that picture. Form fields were left
 /// out; and printing a page with form fields must keep the looks PDFium makes for fields and
-/// annotations, hidden layers, and the visible part of the page.
+/// annotations, hidden layers, the visible part of the page, and what it shares with other pages.
 #[test]
 fn pages_print_as_the_screen_shows_them() {
     use folio::print::Printer;
@@ -355,24 +380,32 @@ fn pages_print_as_the_screen_shows_them() {
     };
     let mut lib = Library::new().unwrap();
     let worker = Worker::start(|| {}).unwrap();
-    let cases = print_cases();
-    let mut pages = Vec::new();
-    for (i, (name, pdf, expected)) in cases.iter().enumerate() {
+    let cases = print_cases()
+        .into_iter()
+        .map(|(name, pdf, ink)| (name, pdf, vec![ink]))
+        .chain(shared_entry_cases());
+    let (mut pages, mut expected) = (Vec::new(), Vec::new());
+    for (i, (name, pdf, inks)) in cases.enumerate() {
         let file = dir.join(format!("case{i}.pdf"));
         std::fs::write(&file, pdf).unwrap();
-        assert_eq!(pages_of(&mut lib, &file), [*expected], "on screen: {name}");
-        pages.push(PageRef::new(open_in(&worker, file), 0));
+        assert_eq!(pages_of(&mut lib, &file), inks, "on screen: {name}");
+        let id = open_in(&worker, file);
+        for (index, ink) in inks.into_iter().enumerate() {
+            pages.push(PageRef::new(id, index as u32));
+            expected.push((name, ink));
+        }
     }
     // A second copy of a form page prints the page that the first copy flattened.
     pages.push(pages[2]);
+    expected.push(expected[2]);
     printer.begin("Folio print test").unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(30);
     let (end, _) = print_on_worker(&worker, pages, printer, deadline);
     assert_eq!(end, PrintEnd::Done);
     let printed = printed_pages(&mut lib, &output, deadline);
-    for ((name, _, expected), got) in cases.iter().chain([&cases[2]]).zip(&printed) {
-        assert_eq!(got, expected, "printed: {name}");
+    for ((name, ink), got) in expected.iter().zip(&printed) {
+        assert_eq!(got, ink, "printed: {name}");
     }
-    assert_eq!(printed.len(), cases.len() + 1);
+    assert_eq!(printed.len(), expected.len());
 }

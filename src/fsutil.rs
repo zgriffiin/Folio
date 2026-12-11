@@ -10,15 +10,53 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
     text(a) == text(b)
 }
 
+/// The largest "downloaded from the internet" mark that is carried over; a real one is a few lines.
+const MAX_MARK: u64 = 64 * 1024;
+
+/// The stream that holds Windows' "downloaded from the internet" mark of `path`.
+fn mark_stream(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(":Zone.Identifier");
+    name.into()
+}
+
+/// The "downloaded from the internet" mark of the file at `path`, if it has one.
+pub fn internet_mark(path: &Path) -> Option<Vec<u8>> {
+    let stream = mark_stream(path);
+    let size = std::fs::metadata(&stream).ok()?.len();
+    (size <= MAX_MARK).then(|| std::fs::read(&stream).ok()).flatten()
+}
+
+/// Of the "downloaded from the internet" marks `marks`, the one of the least trusted zone: the
+/// internet (3) before a trusted site (2), the local network (1) or this PC (0).
+pub fn strictest<'a>(marks: impl IntoIterator<Item = &'a [u8]>) -> Option<&'a [u8]> {
+    let zone = |mark: &[u8]| {
+        let text = String::from_utf8_lossy(mark);
+        let zone = text.lines().find_map(|line| line.trim().strip_prefix("ZoneId="));
+        zone.and_then(|z| z.trim().parse::<u32>().ok()).unwrap_or(0)
+    };
+    marks.into_iter().max_by_key(|mark| zone(mark))
+}
+
 /// Writes to a new temporary file in the same folder, flushes it to disk, then replaces the
 /// target with it.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_marked(path, bytes, None)
+}
+
+/// Like `write_atomically`, and gives the new file the "downloaded from the internet" mark
+/// `mark` before it takes the target's place, so it is never there without it. A drive that holds
+/// no such marks, as some USB and network drives do not, keeps the file without it.
+pub fn write_marked(path: &Path, bytes: &[u8], mark: Option<&[u8]>) -> io::Result<()> {
     let (temp, mut file) = create_temp(path)?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
     if let Err(error) = written {
         let _ = std::fs::remove_file(&temp);
         return Err(error);
+    }
+    if let Some(mark) = mark {
+        let _ = std::fs::write(mark_stream(&temp), mark);
     }
     let Err(error) = replace(path, &temp) else {
         return Ok(());
@@ -171,6 +209,22 @@ impl Drop for TempDir {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_strictest_mark_is_the_least_trusted_zone() {
+        let mark = |zone: &str| format!("[ZoneTransfer]\r\nZoneId={zone}\r\nHostUrl=about:internet\r\n");
+        let (intranet, internet, restricted) = (mark("1"), mark("3"), mark("4"));
+        let cases: [(&[&str], Option<&str>); 4] = [
+            (&[], None),
+            (&[&intranet, &internet], Some(&internet)),
+            (&[&internet, &intranet], Some(&internet)),
+            (&[&restricted, "[ZoneTransfer]\r\n", &internet], Some(&restricted)),
+        ];
+        for (marks, expected) in cases {
+            let found = strictest(marks.iter().map(|m| m.as_bytes()));
+            assert_eq!(found, expected.map(str::as_bytes), "{marks:?}");
+        }
+    }
 
     #[test]
     fn verbatim_paths_keep_drive_and_network_paths_apart() {

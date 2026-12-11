@@ -2,7 +2,10 @@
 
 mod blank;
 mod files;
+mod form_edit;
+mod forms;
 mod goto;
+pub(crate) mod mark_box;
 mod opening;
 mod prefs;
 mod print;
@@ -10,6 +13,11 @@ mod recent;
 mod replies;
 mod search;
 mod settings_writer;
+mod signed;
+pub(crate) mod signers;
+mod signers_io;
+mod signing;
+mod spots;
 mod tabs;
 mod text;
 mod text_cache;
@@ -23,9 +31,13 @@ use crate::theme;
 use crate::update::{GitHub, Offline, Updater};
 use crate::worker::Worker;
 use eframe::egui;
+pub use form_edit::Editing;
 pub use goto::GoTo;
 pub use print::Printing;
 pub use search::{PAGES_PER_FRAME, Search};
+pub use signed::PlaceKey;
+pub use signing::Placing;
+pub use spots::Place;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -79,6 +91,15 @@ pub enum Action {
     DismissUpdate,
     /// Open the page of the newer release in the browser.
     OpenReleasePage,
+    /// Go to the next (`true`) or the previous form field.
+    NextField(bool),
+    /// Open the Signatures window, to manage the signers kept on this PC.
+    OpenSigners,
+    /// Show or hide the Fill & Sign bar.
+    ToggleFillSign,
+    /// Put the signature or initials being placed on its page.
+    PlaceMark,
+    CancelPlacing,
 }
 
 pub enum Closing {
@@ -108,6 +129,8 @@ pub struct App {
     /// reply belongs to the front of its tab's queue.
     saving: HashMap<u64, VecDeque<Vec<PageRef>>>,
     close_after_save: HashSet<u64>,
+    /// The tab to print once its changes are made.
+    print_after_changes: Option<u64>,
     /// Close the window once all saves finish. `Some(true)` discards unsaved changes.
     quit_after_saves: Option<bool>,
     quit_ready: bool,
@@ -117,6 +140,16 @@ pub struct App {
     inbox: Option<crate::instance::Inbox>,
     /// Blank pages the worker is still making.
     blanking: usize,
+    /// Form fields of pages, read by the worker.
+    pub(crate) fields: forms::FieldCache,
+    /// Changed copies of source PDFs the worker is making.
+    changes: forms::Changes,
+    /// The Fill & Sign bar, the signer chosen, and the mark being placed.
+    pub(crate) signing: signing::Signing,
+    /// The open editor and list of choices of a form field, and where Tab goes next.
+    pub(crate) form: form_edit::FormUi,
+    /// Tints the form fields a user can fill in. Not saved.
+    pub(crate) highlight_fields: bool,
     /// The open "Go to page" box.
     pub(crate) goto: Option<GoTo>,
     pub(crate) recent: recent::Recent,
@@ -148,6 +181,10 @@ pub struct App {
     pub(crate) updates: updates::Updates,
     /// Asks where to save a tab; `None` when the user cancels. Tests replace the dialog.
     save_dialog: fn(&Tab) -> Option<PathBuf>,
+    /// The signers and the Signatures window.
+    pub(crate) signers: signers::SignerBook,
+    /// Asks for a picture of a signature; `None` when the user cancels. Tests replace the dialog.
+    picture_dialog: fn() -> Option<PathBuf>,
 }
 
 const LETTER: PageSize = PageSize {
@@ -194,15 +231,21 @@ impl App {
             next_tab: 1,
             saving: HashMap::new(),
             close_after_save: HashSet::new(),
+            print_after_changes: None,
             quit_after_saves: None,
             quit_ready: false,
             opening: Vec::new(),
             inbox: None,
             blanking: 0,
+            fields: forms::FieldCache::default(),
+            changes: forms::Changes::default(),
+            signing: signing::Signing::default(),
+            form: form_edit::FormUi::default(),
+            highlight_fields: true,
             goto: None,
             recent: recent::Recent::default(),
             settings: settings_path.as_deref().map(Settings::load).unwrap_or_default(),
-            settings_path,
+            settings_path: settings_path.clone(),
             settings_writer: None,
             egui_ctx: cc.egui_ctx.clone(),
             settings_window: prefs::SettingsWindow::default(),
@@ -216,6 +259,8 @@ impl App {
             printing: None,
             updates: updates::Updates::new(updater),
             save_dialog: files::save_dialog,
+            signers: signers::SignerBook::start(settings_path.as_deref(), &cc.egui_ctx),
+            picture_dialog: signers::picture_dialog,
         };
         // The only network use, and only when the user turned it on.
         if app.settings.update_check {
@@ -242,12 +287,18 @@ impl App {
 
     /// True while a dialog is open: no key may change a document behind it.
     pub fn dialog_open(&self) -> bool {
-        self.closing.is_some() || self.waiting_to_quit() || self.goto.is_some()
+        self.closing.is_some() || self.waiting_to_quit() || self.goto.is_some() || self.signers.open
+    }
+
+    /// Asks for `action` as a button would; it is done in the next frame.
+    pub fn push_action(&mut self, action: Action) {
+        self.actions.push(action);
     }
 
     pub fn is_busy(&self) -> bool {
         !self.opening.is_empty()
             || self.blanking > 0
+            || !self.changes.is_empty()
             || !self.saving.is_empty()
             || self.pending_copy.is_some()
             || self.tab().and_then(|t| t.search.as_ref()).is_some_and(Search::busy)
@@ -312,6 +363,11 @@ impl App {
             Action::CancelUpdate => self.stop_update(),
             Action::DismissUpdate => self.updates.notice = None,
             Action::OpenReleasePage => self.open_release_page(),
+            Action::NextField(forward) => self.next_field(forward),
+            Action::OpenSigners => self.open_signers(),
+            Action::ToggleFillSign => self.toggle_fill_sign(),
+            Action::PlaceMark => self.place_mark(),
+            Action::CancelPlacing => self.cancel_placing(),
             Action::ClearTextSelection => {
                 if let Some(tab) = self.tab_mut() {
                     tab.text_selection = None;

@@ -22,6 +22,12 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
     if app.dialog_open() {
         return;
     }
+    // A signature or initials is being placed: Enter places it, Escape drops it, and no other
+    // key acts on the pages meanwhile.
+    if app.placing_open() {
+        placing_keys(app, ctx);
+        return;
+    }
     let selected = app.tab().map(crate::app::Tab::selected).unwrap_or_default();
     // The window reports Ctrl+C and Ctrl+Insert as a copy event, not as keys.
     if ctx.input(|i| i.events.contains(&egui::Event::Copy)) {
@@ -36,6 +42,14 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
         if let Some(action) = action
             && ctx.input_mut(|i| i.consume_shortcut(&shortcut))
         {
+            app.actions.push(action);
+        }
+    }
+}
+
+fn placing_keys(app: &mut App, ctx: &egui::Context) {
+    for (key, action) in [(Key::Enter, Action::PlaceMark), (Key::Escape, Action::CancelPlacing)] {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
             app.actions.push(action);
         }
     }
@@ -87,10 +101,11 @@ fn without_shift(app: &App, ctx: &egui::Context, selected: Vec<usize>) -> [Bindi
         (ctrl(Key::N), Some(Action::CopyToNewTab)),
         (ctrl(Key::A), Some(Action::SelectAllText)),
         (ctrl(Key::F), Some(Action::OpenSearch)),
-        // Escape closes an open menu first; egui's menus need to see the key for that.
+        // Escape closes an open menu first; egui's menus need to see the key for that. The editor
+        // and the list of choices of a form field need it too, to cancel.
         (
             KeyboardShortcut::new(Modifiers::NONE, Key::Escape),
-            (!egui::Popup::is_any_open(ctx)).then_some(escape),
+            (!egui::Popup::is_any_open(ctx) && !app.form_open()).then_some(escape),
         ),
         (
             KeyboardShortcut::new(Modifiers::NONE, Key::Delete),

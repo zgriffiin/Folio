@@ -3,11 +3,20 @@
 //! [`Library`] is synchronous and owns every loaded PDF. The app runs it on one worker
 //! thread (see `worker.rs`), so the UI never waits for PDFium.
 
+mod build;
+pub mod form;
+mod objects;
 mod print;
+pub mod spots;
+mod stamp;
 mod text;
 
+pub use form::{Change, Field, FieldKind, Fill, FillValue};
+pub use spots::{Spot, SpotKind, fit};
+pub use stamp::Stamp;
+
 use crate::doc::{PageRef, SourceId};
-use crate::fsutil::write_atomically;
+use crate::fsutil::write_marked;
 use pdfium_render::prelude::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -51,6 +60,8 @@ pub struct Bitmap {
 pub struct Opened {
     pub id: SourceId,
     pub sizes: Vec<PageSize>,
+    /// The PDF has form fields.
+    pub form: bool,
 }
 
 static PDFIUM: OnceLock<Result<Pdfium, String>> = OnceLock::new();
@@ -124,6 +135,9 @@ pub struct Library {
     next_id: SourceId,
     /// Copies of source PDFs that a print job prints form pages from (`print.rs`).
     print_copies: RefCell<HashMap<SourceId, PdfDocument<'static>>>,
+    /// Windows' "downloaded from the internet" mark of the file each source came from, which a
+    /// file saved from its pages gets too.
+    marks: HashMap<SourceId, Vec<u8>>,
 }
 
 impl Library {
@@ -133,6 +147,7 @@ impl Library {
             docs: HashMap::new(),
             next_id: 1,
             print_copies: RefCell::default(),
+            marks: HashMap::new(),
         })
     }
 
@@ -140,7 +155,23 @@ impl Library {
     /// saved over.
     pub fn open(&mut self, path: &Path) -> Result<Opened, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("Could not read the file: {e}"))?;
-        self.open_bytes(bytes)
+        let opened = self.open_bytes(bytes)?;
+        self.keep_mark(opened.id, path);
+        Ok(opened)
+    }
+
+    /// Keeps the "downloaded from the internet" mark of `path`, the file source `id` came from.
+    pub fn keep_mark(&mut self, id: SourceId, path: &Path) {
+        if let Some(mark) = crate::fsutil::internet_mark(path) {
+            self.marks.insert(id, mark);
+        }
+    }
+
+    /// Gives source `to`, made from source `from`, the mark of `from`.
+    fn pass_mark(&mut self, from: SourceId, to: SourceId) {
+        if let Some(mark) = self.marks.get(&from).cloned() {
+            self.marks.insert(to, mark);
+        }
     }
 
     pub fn open_bytes(&mut self, bytes: Vec<u8>) -> Result<Opened, String> {
@@ -158,15 +189,17 @@ impl Library {
                 height: r.height().value,
             })
             .collect();
+        let form = doc.form().is_some();
         let id = self.next_id;
         self.next_id += 1;
         self.docs.insert(id, doc);
-        Ok(Opened { id, sizes })
+        Ok(Opened { id, sizes, form })
     }
 
     pub fn close(&mut self, id: SourceId) {
         self.docs.remove(&id);
         self.print_copies.get_mut().remove(&id);
+        self.marks.remove(&id);
     }
 
     fn source(&self, id: SourceId) -> Result<&PdfDocument<'static>, String> {
@@ -221,26 +254,6 @@ impl Library {
         })
     }
 
-    /// Builds a new PDF from the page list and returns its bytes.
-    pub fn build(&self, pages: &[PageRef]) -> Result<Vec<u8>, String> {
-        let mut out = self.pdfium.create_new_pdf().map_err(|e| describe(&e))?;
-        for run in runs(pages) {
-            let first = run[0];
-            let start = PdfPageIndex::try_from(first.index).map_err(|_| "Page index is too large.")?;
-            let end = start + (run.len() as PdfPageIndex - 1);
-            let at = out.pages().len();
-            out.pages_mut()
-                .copy_page_range_from_document(self.source(first.source)?, start..=end, at)
-                .map_err(|e| describe(&e))?;
-        }
-        for (i, page) in pages.iter().enumerate().filter(|(_, p)| p.turns != 0) {
-            let mut pdf_page = out.pages().get(i as PdfPageIndex).map_err(|e| describe(&e))?;
-            let own = pdf_page.rotation().map_err(|e| describe(&e))?;
-            pdf_page.set_rotation(rotation(quarter_turns(own) + page.turns));
-        }
-        out.save_to_bytes().map_err(|e| describe(&e))
-    }
-
     /// Makes a PDF of blank pages with the given sizes.
     pub fn blank_pdf(&self, sizes: &[PageSize]) -> Result<Vec<u8>, String> {
         let mut out = self.pdfium.create_new_pdf().map_err(|e| describe(&e))?;
@@ -252,24 +265,13 @@ impl Library {
     }
 
     /// Builds the PDF and writes it to `path` without ever leaving a half-written file there.
+    /// When a page comes from a file downloaded from the internet, the new file gets that mark;
+    /// of several, the strictest, the mark of a file saved over included.
     pub fn save(&self, pages: &[PageRef], path: &Path) -> Result<(), String> {
         let bytes = self.build(pages)?;
-        write_atomically(path, &bytes).map_err(|e| format!("Could not save {}: {e}", path.display()))
+        let target = crate::fsutil::internet_mark(path);
+        let marks = pages.iter().filter_map(|p| self.marks.get(&p.source));
+        let mark = crate::fsutil::strictest(marks.chain(&target).map(Vec::as_slice));
+        write_marked(path, &bytes, mark).map_err(|e| format!("Could not save {}: {e}", path.display()))
     }
-}
-
-/// Splits the page list into runs of consecutive pages from the same source, so each run is
-/// one PDFium import.
-fn runs(pages: &[PageRef]) -> Vec<&[PageRef]> {
-    let mut result = Vec::new();
-    let mut start = 0;
-    for i in 1..=pages.len() {
-        let breaks =
-            i == pages.len() || pages[i].source != pages[i - 1].source || pages[i].index != pages[i - 1].index + 1;
-        if breaks {
-            result.push(&pages[start..i]);
-            start = i;
-        }
-    }
-    result
 }

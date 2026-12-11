@@ -5,7 +5,8 @@ use crate::settings::TabsAt;
 use crate::theme::{self, Palette, icon};
 use crate::widgets::{self, Kind};
 use crate::{
-    ui_dialogs, ui_goto, ui_header, ui_keys, ui_recent, ui_settings, ui_tabs, ui_thumbs, ui_update, ui_viewer,
+    ui_dialogs, ui_goto, ui_header, ui_keys, ui_recent, ui_settings, ui_sign_bar, ui_signers, ui_tabs, ui_thumbs,
+    ui_update, ui_viewer,
 };
 use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Ui, ViewportCommand};
 use std::time::Duration;
@@ -33,7 +34,9 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let p = theme::palette(ui);
         let ctx = ui.ctx().clone();
+        self.sync_signing();
         ui_header::header(self, ui, &p);
+        ui_sign_bar::bar(self, ui, &p);
         status_bar(self, ui, &p);
         if self.tabs.is_empty() {
             welcome(self, ui, &p);
@@ -49,6 +52,7 @@ impl eframe::App for App {
         ui_dialogs::quit_wait_dialog(self, &ctx, &p);
         ui_goto::goto_dialog(self, &ctx, &p);
         ui_settings::settings_window(self, &ctx, &p);
+        ui_signers::signers_window(self, &ctx, &p);
         ui_update::update_notice(self, &ctx, &p);
         ui_dialogs::file_hover_overlay(&ctx, &p);
         self.apply_actions(&ctx);

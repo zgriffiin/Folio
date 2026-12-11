@@ -197,16 +197,6 @@ fn start_with_held_download(test: &str) -> (Harness<'static, App>, Arc<FakeUpdat
     (harness, updater, setup, release)
 }
 
-fn request_window_close(harness: &mut Harness<'_, App>) {
-    harness
-        .input_mut()
-        .viewports
-        .entry(egui::ViewportId::ROOT)
-        .or_default()
-        .events
-        .push(egui::ViewportEvent::Close);
-}
-
 fn run_a_while(harness: &mut Harness<'_, App>) {
     for _ in 0..30 {
         harness.step();

@@ -2,7 +2,9 @@
 #![allow(dead_code)] // Each test file uses some of them.
 
 pub mod fake_print;
+pub mod form;
 pub mod process;
+pub mod raw_pdf;
 
 use egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
@@ -117,6 +119,25 @@ pub fn choose_tabs(harness: &mut Harness<'_, App>, choice: &str) {
 
 pub fn start(files: Vec<PathBuf>) -> Harness<'static, App> {
     start_with(files, None)
+}
+
+/// Asks to close the window, as its close button does.
+pub fn request_window_close(harness: &mut Harness<'_, App>) {
+    harness
+        .input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(egui::ViewportEvent::Close);
+}
+
+/// True when the last frame told the window to close.
+pub fn close_sent(harness: &Harness<'_, App>) -> bool {
+    harness.output().viewport_output[&egui::ViewportId::ROOT]
+        .commands
+        .iter()
+        .any(|command| matches!(command, egui::ViewportCommand::Close))
 }
 
 /// Stands in for GitHub in the update check: it never connects, finds `found`, and records

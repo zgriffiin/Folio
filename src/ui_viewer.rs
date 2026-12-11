@@ -89,6 +89,8 @@ fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {
         let origin = ui.min_rect().min.to_vec2();
         draw_pages(app, ui, &rects, viewport, origin, ppp);
         crate::ui_text::text_layer(app, ui, &rects, origin, viewport, p);
+        crate::ui_form::form_layer(app, ui, &rects, origin, viewport, p);
+        crate::ui_sign::sign_layer(app, ui, &rects, origin, viewport, p);
         current_page(&rects, viewport, content.y)
     });
     if let Some(tab) = app.tab_mut() {

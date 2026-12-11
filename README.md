@@ -78,6 +78,15 @@ How Folio stays fast:
 - **New document from a selection:** Ctrl+N copies the selected pages to a new tab.
 - **Undo and redo** every page change.
 
+### Fill and sign
+
+- **Fill in a form:** click a field to fill it in; Tab moves on to the next one. Undo takes a change back.
+- **Fill & Sign** shows a bar with the tools for signing. It opens by itself for a PDF with a form.
+- **Signers:** keep a signature and initials for each person who signs, drawn with the mouse or made from a picture. They stay on this PC.
+- **Next place to sign** finds the signature fields, and the lines beside words such as "Signature" and "Initials". It shows your signature there. Drag it, resize it, then press Enter to place it. Escape drops it. Or click "Sign" or "Initials" to put one anywhere.
+- A drawn signature stays sharp at any zoom and in print. A save keeps the form fillable.
+- It is not a certificate-based digital signature.
+
 ### Save safely
 
 - Ctrl+S saves and Ctrl+Shift+S saves as. Folio writes a new temporary file first and then swaps it into place, so a failed save never damages the original. The file keeps its permissions and its "downloaded from the internet" mark.
@@ -107,6 +116,8 @@ How Folio stays fast:
 | Blank page after / before | Ctrl+B / Ctrl+Shift+B |
 | Copy selected pages to a new tab | Ctrl+N |
 | Undo / redo | Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z |
+| Next / previous form field | Tab / Shift+Tab |
+| Place the signature, or drop it | Enter / Escape |
 | Clear the selection, close search | Escape |
 
 ## Install
@@ -143,7 +154,7 @@ To build the setup wizard, install Inno Setup 6 (`winget install --id JRSoftware
 ## Roadmap
 
 1. ✅ View, organize and print pages (this version).
-2. Highlights, notes, ink, form filling, and signatures.
+2. ✅ Form filling and signatures. Highlights, notes and ink are still to come.
 
 Not planned: exporting pages as images, an AI assistant, and OCR.
 

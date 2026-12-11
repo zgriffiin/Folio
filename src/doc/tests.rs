@@ -204,3 +204,46 @@ fn an_edit_that_changes_nothing_adds_no_undo_step() {
     assert_eq!(affected, Ok(vec![1]));
     assert!(!d.can_undo());
 }
+
+#[test]
+fn a_swap_shows_every_page_of_a_source_from_its_changed_copy() {
+    let turned = PageRef {
+        turns: 1,
+        ..PageRef::new(1, 2)
+    };
+    let pages = vec![PageRef::new(1, 0), PageRef::new(2, 0), turned, PageRef::new(1, 0)];
+    // (from, to, pages after, affected, or None when the edit is refused)
+    let cases = [
+        (
+            1,
+            3,
+            Some(vec![
+                PageRef::new(3, 0),
+                PageRef::new(2, 0),
+                PageRef { source: 3, ..turned },
+                PageRef::new(3, 0),
+            ]),
+            vec![0, 2, 3],
+        ),
+        (
+            2,
+            3,
+            Some(vec![PageRef::new(1, 0), PageRef::new(3, 0), turned, PageRef::new(1, 0)]),
+            vec![1],
+        ),
+        (5, 3, None, vec![]),
+    ];
+    for (from, to, expected, affected) in cases {
+        let mut doc = Document::from_file(pages.clone());
+        let result = doc.apply(&Edit::Swap { from, to });
+        match expected {
+            Some(after) => {
+                assert_eq!(result, Ok(affected), "{from} -> {to}");
+                assert_eq!(doc.pages(), after.as_slice());
+                assert!(doc.undo());
+                assert_eq!(doc.pages(), pages.as_slice(), "undo brings the old source back");
+            }
+            None => assert_eq!(result, Err(EditError::NoPages)),
+        }
+    }
+}

@@ -92,6 +92,22 @@ impl TextCache {
         }
     }
 
+    /// Gives the pages of source `to`, a changed copy of `from` with the same text, the text
+    /// read for `from`.
+    pub fn carry(&mut self, from: SourceId, to: SourceId) {
+        let carried: Vec<(Key, Arc<PageText>)> = self
+            .entries
+            .iter()
+            .filter_map(|(&(s, i), e)| match e {
+                Entry::Ready { text, .. } if s == from => Some(((to, i), text.clone())),
+                _ => None,
+            })
+            .collect();
+        for (key, text) in carried {
+            self.insert(key, text, 0);
+        }
+    }
+
     /// Forgets the pages of sources that are not in `sources`.
     pub fn retain_sources(&mut self, sources: &HashSet<SourceId>) {
         self.entries.retain(|(source, _), _| sources.contains(source));

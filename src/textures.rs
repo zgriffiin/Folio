@@ -12,6 +12,8 @@ struct Entry {
     texture: TextureHandle,
     bytes: usize,
     last_used: u64,
+    /// A render of the page before a change; it shows until the new render is ready.
+    stale: bool,
 }
 
 #[derive(Default)]
@@ -63,6 +65,7 @@ impl Textures {
             texture,
             bytes,
             last_used: self.frame,
+            stale: false,
         };
         if let Some(old) = self.entries.insert(key, entry) {
             self.bytes -= old.bytes;
@@ -81,6 +84,9 @@ impl Textures {
         let frame = self.frame;
         if let Some(entry) = self.entries.get_mut(&key) {
             entry.last_used = frame;
+            if entry.stale && !self.failed.contains(&key) {
+                self.wanted[priority as usize].push(key);
+            }
             return Some(entry.texture.clone());
         }
         if !self.failed.contains(&key) {
@@ -101,10 +107,39 @@ impl Textures {
     pub fn prefetch(&mut self, page: PageRef, width: u32) {
         let key = RenderKey { page, width };
         match self.entries.get_mut(&key) {
-            Some(entry) => entry.last_used = self.frame,
+            Some(entry) => {
+                entry.last_used = self.frame;
+                if entry.stale && !self.failed.contains(&key) {
+                    self.wanted[Priority::Prefetch as usize].push(key);
+                }
+            }
             None if !self.failed.contains(&key) => self.wanted[Priority::Prefetch as usize].push(key),
             None => {}
         }
+    }
+
+    /// Shows the renders of source `from` for the pages of `to`, a changed copy of it, until
+    /// `to` is rendered. The copies share the textures, so they count no bytes.
+    pub fn carry(&mut self, from: crate::doc::SourceId, to: crate::doc::SourceId) {
+        let carried: Vec<(RenderKey, Entry)> = self
+            .entries
+            .iter()
+            .filter(|(k, _)| k.page.source == from)
+            .map(|(k, e)| {
+                let key = RenderKey {
+                    page: PageRef { source: to, ..k.page },
+                    width: k.width,
+                };
+                let entry = Entry {
+                    texture: e.texture.clone(),
+                    bytes: 0,
+                    last_used: e.last_used,
+                    stale: true,
+                };
+                (key, entry)
+            })
+            .collect();
+        self.entries.extend(carried);
     }
 
     /// Drops the least recently used textures that were not used this frame until the cache
