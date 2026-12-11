@@ -195,21 +195,24 @@ const LOOK: &[u8] =
 /// A form field with its own look, filling the page's bottom right quarter.
 const WITH_LOOK: &str = "/Rect [306 0 612 396] /AP << /N 5 0 R >>";
 
-/// Keys for the form, the catalog, the page and the field of `form_pdf`.
+/// Keys for the form, the catalog, the page list, the page and the field of `form_pdf`.
 #[derive(Default)]
 struct Keys<'a> {
     form: &'a str,
     catalog: &'a str,
+    pages: &'a str,
     page: &'a str,
     field: &'a str,
 }
 
-/// A letter page with a text form field (object 4, its look object 5), with `keys` added, and
-/// `more` objects from number 6 on.
+/// A page with a text form field (object 4, its look object 5), with `keys` added, and `more`
+/// objects from number 6 on. The page is letter size, unless `pages` keys are given: then it
+/// takes its size from the page list.
 fn form_pdf(keys: Keys<'_>, more: &[&[u8]]) -> Vec<u8> {
     let Keys {
         form,
         catalog,
+        pages,
         page,
         field,
     } = keys;
@@ -217,11 +220,17 @@ fn form_pdf(keys: Keys<'_>, more: &[&[u8]]) -> Vec<u8> {
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DA (/Helv 0 Tf 0 g) {form} \
          /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >> {catalog} >>"
     );
-    let page = format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] {page} >>");
+    let media = if pages.is_empty() {
+        "/MediaBox [0 0 612 792]"
+    } else {
+        ""
+    };
+    let pages = format!("<< /Type /Pages /Kids [3 0 R] /Count 1 {pages} >>");
+    let page = format!("<< /Type /Page /Parent 2 0 R {media} {page} >>");
     let field = format!("<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (WWWW) /F 4 /P 3 0 R {field} >>");
     let mut objects: Vec<&[u8]> = vec![
         catalog.as_bytes(),
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        pages.as_bytes(),
         page.as_bytes(),
         field.as_bytes(),
         LOOK,
@@ -315,6 +324,19 @@ fn print_cases() -> Vec<(&'static str, Vec<u8>, Ink)> {
                 &[&outside_ink],
             ),
             bottom_right,
+        ),
+        (
+            "a form field on a page that takes its A3 size from the page list",
+            form_pdf(
+                Keys {
+                    pages: "/MediaBox [0 0 842 1191]",
+                    page: one_field,
+                    field: "/Rect [612 792 842 1191] /AP << /N 5 0 R >>",
+                    ..Keys::default()
+                },
+                &[],
+            ),
+            (Some((true, false)), false),
         ),
     ]
 }

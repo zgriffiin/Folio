@@ -26,12 +26,9 @@ impl Library {
             Entry::Vacant(entry) => entry.insert(self.print_copy(page)?),
         };
         let index = PdfPageIndex::try_from(page.index).map_err(|_| "Page index is too large.")?;
-        let shown = self.flatten_for_print(copy.pages().get(index).map_err(|e| describe(&e))?)?;
+        self.flatten_for_print(copy.pages().get(index).map_err(|e| describe(&e))?)?;
         // The page is loaded again to see its new content.
-        let mut flat = copy.pages().get(index).map_err(|e| describe(&e))?;
-        let boxes = flat.boundaries_mut();
-        boxes.set_media(shown).map_err(|e| describe(&e))?;
-        boxes.set_crop(shown).map_err(|e| describe(&e))?;
+        let flat = copy.pages().get(index).map_err(|e| describe(&e))?;
         Ok(print(&flat))
     }
 
@@ -48,9 +45,9 @@ impl Library {
             .map_err(|e| describe(&e))
     }
 
-    /// Draws the form fields and annotations of `page` into its content, as they print, and
-    /// returns the part of the page that is shown. A page flattened already stays as it is.
-    fn flatten_for_print(&self, page: PdfPage<'_>) -> Result<PdfRect, String> {
+    /// Draws the form fields and annotations of `page` into its content, as they print. A page
+    /// flattened already stays as it is.
+    fn flatten_for_print(&self, mut page: PdfPage<'_>) -> Result<(), String> {
         // Drawing the page once, as the screen does, makes PDFium make the looks that the PDF
         // leaves to the viewer. Flattening draws only looks that exist.
         let config = PdfRenderConfig::new()
@@ -58,14 +55,19 @@ impl Library {
             .render_form_data(true)
             .render_annotations(true);
         page.render_with_config(&config).map_err(|e| describe(&e))?;
-        // Flattening makes the crop box the whole page, so the caller sets the shown part back.
+        // Flattening makes the page as big as its crop box, and reads both boxes from the page
+        // alone (not from the page list), guessing letter size when they are not there. So the
+        // page gets the part that is shown as both boxes first.
         let shown = page.boundaries().bounding().map_err(|e| describe(&e))?.bounds;
+        let boxes = page.boundaries_mut();
+        boxes.set_media(shown).map_err(|e| describe(&e))?;
+        boxes.set_crop(shown).map_err(|e| describe(&e))?;
         let handle = self.bindings().get_handle_from_page(&page);
         // SAFETY: `handle` is the page `page` holds, alive through the call. PDFium runs on this
         // (the worker) thread only. pdfium-render's own `flatten` reloads the page in place,
         // which crashes PDFium once the form fields were drawn; the caller loads it again.
         unsafe { self.bindings().FPDFPage_Flatten(handle, FLAT_PRINT) };
-        Ok(shown)
+        Ok(())
     }
 }
 
