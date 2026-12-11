@@ -135,6 +135,7 @@ fn places_to_sign_are_found_by_field_and_by_label() {
         (72.0, 300.0, 12.0, "Signature ______________ Date Signed __________"),
         (72.0, 400.0, 12.0, "Initials: __________"),
         (72.0, 500.0, 12.0, "Date Signed: __________"),
+        (72.0, 550.0, 12.0, "Signature/Date: ____________________"),
         (72.0, 600.0, 12.0, "Please read carefully"),
     ];
     let typed = lib.text_pdf(LETTER, 0, &[lines]).unwrap();
@@ -145,13 +146,15 @@ fn places_to_sign_are_found_by_field_and_by_label() {
         .into_iter()
         .map(|s| (s.kind, s.line, s.label))
         .collect();
-    // Date lines are not places to sign, even beside a signature on the same row.
+    // Date lines are not places to sign, even beside a signature on the same row; a line to sign
+    // and date is.
     assert_eq!(
         found,
         [
             (SpotKind::Signature, true, "Borrower Signature".to_string()),
             (SpotKind::Signature, true, "Signature".to_string()),
             (SpotKind::Initials, true, "Initials:".to_string()),
+            (SpotKind::Signature, true, "Signature/Date:".to_string()),
         ]
     );
     let beside_date = &lib.spots(typed, 0).unwrap()[1];

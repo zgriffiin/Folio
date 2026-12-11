@@ -221,16 +221,21 @@ fn label_rect(chars: &[TextChar]) -> Option<Rect> {
 
 /// Whether a line of text labels a signature or initials.
 fn label_kind(text: &str) -> Option<SpotKind> {
-    let lower = text.to_lowercase();
-    // A line for the date of signing, such as "Date Signed", is not signed on.
-    if words(&lower).any(is_date_word) {
-        return None;
-    }
-    words(&lower).find_map(|w| match w {
-        "initial" | "initials" => Some(SpotKind::Initials),
-        "sign" | "signature" | "signed" | "signer" => Some(SpotKind::Signature),
-        _ => None,
-    })
+    // A line for the date of signing, such as "Date Signed", is not signed on, but a line to sign
+    // and date, such as "Signature/Date", is. So each part of the label between "/", "&", "+", ","
+    // or "and" is read on its own, and a part about a date is left out.
+    let lower = text.to_lowercase().replace(['/', '&', '+', ','], " and ");
+    let words: Vec<&str> = words(&lower).collect();
+    words
+        .split(|&w| w == "and")
+        .filter(|part| !part.iter().any(|w| is_date_word(w)))
+        .find_map(|part| {
+            part.iter().find_map(|&w| match w {
+                "initial" | "initials" => Some(SpotKind::Initials),
+                "sign" | "signature" | "signed" | "signer" => Some(SpotKind::Signature),
+                _ => None,
+            })
+        })
 }
 
 /// The unused line closest to a label: after it on the same row, or just above it.
@@ -335,9 +340,16 @@ mod tests {
             ("Design notes", None),
             ("Assigned to", None),
             ("Signal strength", None),
+            // Lines for the date alone.
             ("Date Signed", None),
             ("Signature Date:", None),
-            ("Dated and signed", None),
+            ("Date of signature", None),
+            // One line to sign and date.
+            ("Signature/Date:", Some(SpotKind::Signature)),
+            ("Signature & Date", Some(SpotKind::Signature)),
+            ("Sign and date here", Some(SpotKind::Signature)),
+            ("Signed and dated", Some(SpotKind::Signature)),
+            ("Initials / Date", Some(SpotKind::Initials)),
         ];
         for (text, expected) in cases {
             assert_eq!(label_kind(text), expected, "{text}");
