@@ -2,7 +2,9 @@
 
 use super::{App, Search, plural};
 use crate::doc::{Document, Edit, PageRef};
+use crate::settings::OpenZoom;
 use crate::text::{TextSelection, Waiting};
+use eframe::egui::Vec2;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -42,6 +44,10 @@ pub struct Tab {
     /// A page the view was sent to, so that page stays the current one while the view stays
     /// there, even when the view cannot scroll to put it on top.
     pub pinned: Option<Pin>,
+    /// Where the view was last frame, so a change of scale keeps the same spot in view (#47).
+    pub last_view: Option<LastView>,
+    /// Where a zoom with the mouse wheel happened, from the top-left corner of the view.
+    pub zoom_focus: Option<Vec2>,
     /// Selected text in the page view. Page edits clear it.
     pub text_selection: Option<TextSelection>,
     /// The parts of the selection that wait for the text of a page to be read.
@@ -58,6 +64,14 @@ pub struct Pin {
     pub offset: f32,
     pub scale: f32,
     pub content_height: f32,
+}
+
+/// The view's scroll offset, the scale of the pages, and the view's width, in one frame.
+#[derive(Clone, Copy)]
+pub struct LastView {
+    pub offset: Vec2,
+    pub scale: f32,
+    pub width: f32,
 }
 
 impl Tab {
@@ -82,11 +96,16 @@ impl App {
             doc,
             selection: BTreeSet::new(),
             anchor: None,
-            zoom: Zoom::FitWidth,
+            zoom: match self.settings.open_zoom {
+                OpenZoom::FitPage => Zoom::FitPage,
+                OpenZoom::FitWidth => Zoom::FitWidth,
+            },
             shown_scale: 1.0,
             scroll_to: None,
             current: 0,
             pinned: None,
+            last_view: None,
+            zoom_focus: None,
             text_selection: None,
             waiting: Waiting::default(),
             search: None,
@@ -127,7 +146,7 @@ impl App {
                 true
             }
             Err(error) => {
-                self.tell(error.to_string(), true);
+                self.tell(error.to_string(), false);
                 false
             }
         }
@@ -187,7 +206,7 @@ impl App {
             .filter_map(|&i| tab.doc.pages().get(i).copied())
             .collect();
         if pages.is_empty() {
-            self.tell("Select the pages to copy first.", true);
+            self.tell("Select the pages to copy first.", false);
             return;
         }
         let name = format!("Untitled {}", self.next_tab);

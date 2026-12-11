@@ -1,15 +1,14 @@
 //! The window layout and the eframe entry point.
 
-use crate::app::{Action, App, plural};
+use crate::app::{Action, App};
 use crate::settings::TabsAt;
 use crate::theme::{self, Palette, icon};
 use crate::widgets::{self, Kind};
 use crate::{
-    ui_dialogs, ui_goto, ui_header, ui_keys, ui_recent, ui_settings, ui_sign_bar, ui_signers, ui_tabs, ui_thumbs,
-    ui_update, ui_viewer,
+    ui_dialogs, ui_float, ui_goto, ui_header, ui_keys, ui_recent, ui_settings, ui_sign_bar, ui_signers, ui_tabs,
+    ui_thumbs, ui_update, ui_viewer,
 };
-use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Ui, ViewportCommand};
-use std::time::Duration;
+use eframe::egui::{self, Frame, RichText, Ui, ViewportCommand};
 
 impl eframe::App for App {
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -36,8 +35,8 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.sync_signing();
         ui_header::header(self, ui, &p);
+        ui_header::left_strip(self, ui, &p);
         ui_sign_bar::bar(self, ui, &p);
-        status_bar(self, ui, &p);
         if self.tabs.is_empty() {
             welcome(self, ui, &p);
         } else {
@@ -66,82 +65,6 @@ impl eframe::App for App {
     }
 }
 
-/// Shown in the status bar while no pages are selected.
-const HINT: &str = "Click a thumbnail to select a page; Ctrl+click or Shift+click to select more. \
-    Drag thumbnails to reorder pages, or onto another tab to copy them there.";
-
-fn status_bar(app: &mut App, ui: &mut Ui, p: &Palette) {
-    if app
-        .status
-        .as_ref()
-        .is_some_and(|s| !s.error && s.at.elapsed() > Duration::from_secs(6))
-    {
-        app.status = None;
-    }
-    egui::Panel::bottom("status")
-        .frame(
-            Frame::new()
-                .fill(p.surface)
-                .inner_margin(Margin::symmetric(14, 5))
-                .stroke(egui::Stroke::new(1.0, p.border)),
-        )
-        .show(ui, |ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if let Some((page, selected)) = page_text(app) {
-                    // Added first, so it ends up to the right of the page indicator.
-                    if selected > 0 {
-                        let text = format!("·  {selected} page{} selected", plural(selected));
-                        ui.label(RichText::new(text).size(12.0).color(p.text_weak));
-                    }
-                    ui_goto::page_indicator(app, ui, p, &page);
-                }
-                if app.is_busy() {
-                    ui.add(egui::Spinner::new().size(12.0));
-                }
-                let printing = print_status(app, ui);
-                let (text, color) = match (&printing, &app.status, app.tab()) {
-                    (Some(progress), _, _) => (progress.as_str(), p.text),
-                    (None, Some(s), _) => (s.text.as_str(), if s.error { p.danger } else { p.text }),
-                    (None, None, Some(tab)) if tab.selection.is_empty() => (HINT, p.text_weak),
-                    _ => ("", p.text),
-                };
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).truncate());
-                });
-            });
-        });
-    if app.status.is_some() {
-        ui.ctx().request_repaint_after(Duration::from_secs(1));
-    }
-}
-
-/// While a print job runs: adds its Cancel button and returns its progress text.
-fn print_status(app: &mut App, ui: &mut Ui) -> Option<String> {
-    let printing = app.printing.as_ref()?;
-    if printing.cancelling {
-        return Some("Cancelling printing…".into());
-    }
-    let text = format!("Printing page {} of {}", printing.page, printing.of);
-    if app.waiting_to_quit() {
-        // The dialog that waits to close has the Cancel button.
-        return Some(text);
-    }
-    let cancel = ui.add(egui::Button::new(RichText::new("Cancel").size(12.0)).small());
-    // The visible word is short; the accessible name says what it cancels.
-    cancel.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Cancel printing"));
-    if cancel.clicked() {
-        app.actions.push(Action::CancelPrint);
-    }
-    Some(text)
-}
-
-/// "Page N of M" and the number of selected pages, for the active tab.
-fn page_text(app: &App) -> Option<(String, usize)> {
-    let tab = app.tab()?;
-    let n = tab.doc.len();
-    Some((format!("Page {} of {n}", (tab.current + 1).min(n)), tab.selection.len()))
-}
-
 fn welcome(app: &mut App, ui: &mut Ui, p: &Palette) {
     egui::CentralPanel::default()
         .frame(Frame::new().fill(theme::canvas(p)))
@@ -150,6 +73,7 @@ fn welcome(app: &mut App, ui: &mut Ui, p: &Palette) {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.vertical_centered(|ui| welcome_content(app, ui, p));
             });
+            ui_float::overlays(app, ui.ctx(), ui.max_rect(), p);
         });
 }
 

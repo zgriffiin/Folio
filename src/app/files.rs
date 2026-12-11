@@ -98,7 +98,11 @@ impl App {
         // Text typed into a field is a change to ask about.
         self.finish_editing(true);
         let modified = self.tabs.iter().any(|t| t.id == id && self.unsaved(t));
-        if modified {
+        if self.changes.save_waits(id) {
+            // A save the user asked for waits for the tab's changes and will hold them, so the
+            // question waits for it too (#45). It is asked then only if changes are still unsaved.
+            self.close_after_save.insert(id);
+        } else if modified {
             self.closing = Some(Closing::Tab(id));
         } else if self.saving.contains_key(&id) {
             self.close_after_save.insert(id);

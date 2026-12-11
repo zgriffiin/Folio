@@ -1,14 +1,16 @@
-//! The header row: the tabs (when they are on top) and the toolbar, in one row.
+//! The toolbar. On top (the default), it shares one row with the tabs when they are on top. On
+//! the left, the editing tools stack in a narrow strip, the tabs on top get the row to
+//! themselves, and the page number and zoom float over the pages (`ui_float::view_box`).
 
 use crate::app::{Action, App, Tab, Zoom};
 use crate::doc::Edit;
-use crate::settings::TabsAt;
+use crate::settings::{TabsAt, ToolbarAt};
 use crate::theme::{Palette, icon};
-use crate::ui_tabs;
-use crate::widgets::{icon_button, separator, toggle_button};
+use crate::widgets::{icon_button, icon_toggle, separator, toggle_button};
+use crate::{ui_goto, ui_tabs};
 use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Ui};
 
-enum Item {
+pub(crate) enum Item {
     Tool {
         icon: &'static str,
         label: String,
@@ -25,6 +27,12 @@ enum Item {
     FillSign {
         open: bool,
     },
+    /// "Page N of M", which opens the box for typing a page number, and the longest such text
+    /// for the document, which sets its width.
+    Page(String, String),
+    /// A spinner while Folio is opening, saving or changing something. Its place stays when it
+    /// is not shown, so the tabs beside the toolbar never move.
+    Busy(bool),
 }
 
 fn tool(icon: &'static str, label: impl Into<String>, enabled: bool, action: Action) -> Item {
@@ -81,8 +89,20 @@ fn edit_tools(tab: &Tab, can_print: bool, fill_sign: bool) -> Vec<Item> {
     ]
 }
 
-/// Zoom, and the settings.
-fn view_tools(tab: &Tab) -> Vec<Item> {
+/// The spinner while busy, and "Page N of M".
+pub(crate) fn page_items(app: &App, tab: &Tab) -> Vec<Item> {
+    let n = tab.doc.len();
+    vec![
+        Item::Busy(app.is_busy()),
+        Item::Page(
+            format!("Page {} of {n}", (tab.current + 1).min(n)),
+            format!("Page {n} of {n}"),
+        ),
+    ]
+}
+
+/// Zoom out, the zoom, zoom in, fit width and fit page.
+pub(crate) fn zoom_items(tab: &Tab) -> Vec<Item> {
     let scale = tab.zoom.scale(tab.shown_scale);
     vec![
         tool(icon::ZOOM_OUT, "Zoom out (Ctrl+Minus)", true, Action::ZoomBy(0.8)),
@@ -100,12 +120,25 @@ fn view_tools(tab: &Tab) -> Vec<Item> {
             true,
             Action::SetZoom(Zoom::FitPage),
         ),
-        Item::Separator,
-        tool(icon::SETTINGS, "Open settings", true, Action::OpenSettings),
     ]
 }
 
-fn draw(ui: &mut Ui, p: &Palette, items: impl Iterator<Item = Item>, actions: &mut Vec<Action>) {
+fn settings_tool() -> Item {
+    tool(icon::SETTINGS, "Open settings", true, Action::OpenSettings)
+}
+
+/// The tools on the right of the toolbar on top.
+fn view_tools(app: &App, tab: &Tab) -> Vec<Item> {
+    let mut items = page_items(app, tab);
+    items.push(Item::Separator);
+    items.extend(zoom_items(tab));
+    items.extend([Item::Separator, settings_tool()]);
+    items
+}
+
+/// Draws `items` in the direction of `ui`'s layout.
+pub(crate) fn draw(ui: &mut Ui, p: &Palette, items: impl Iterator<Item = Item>, actions: &mut Vec<Action>) {
+    let vertical = !ui.layout().main_dir().is_horizontal();
     for item in items {
         match item {
             Item::Tool {
@@ -124,8 +157,26 @@ fn draw(ui: &mut Ui, p: &Palette, items: impl Iterator<Item = Item>, actions: &m
             Item::Separator => separator(ui, p),
             Item::BlankPage { enabled } => blank_page_menu(ui, enabled, actions),
             Item::FillSign { open } => {
-                if toggle_button(ui, "Fill & Sign", open).clicked() {
+                let clicked = if vertical {
+                    icon_toggle(ui, icon::FILL_SIGN, "Fill & Sign", open).clicked()
+                } else {
+                    toggle_button(ui, "Fill & Sign", open).clicked()
+                };
+                if clicked {
                     actions.push(Action::ToggleFillSign);
+                }
+            }
+            Item::Page(text, widest) => {
+                if ui_goto::page_indicator(ui, p, &text, &widest) {
+                    actions.push(Action::OpenGoTo);
+                }
+            }
+            Item::Busy(busy) => {
+                let size = egui::vec2(16.0, 16.0);
+                if busy {
+                    ui.add_sized(size, egui::Spinner::new().size(12.0));
+                } else {
+                    ui.allocate_space(size);
                 }
             }
         }
@@ -152,42 +203,127 @@ fn blank_page_menu(ui: &mut Ui, enabled: bool, actions: &mut Vec<Action>) {
     });
 }
 
+fn bar_frame(p: &Palette) -> Frame {
+    Frame::new()
+        .fill(p.surface)
+        .inner_margin(Margin::symmetric(8, 4))
+        .stroke(egui::Stroke::new(1.0, p.border))
+}
+
+/// The row at the top of the window: the toolbar on top, the tabs on top, or both. None when
+/// the toolbar is on the left and the tabs on the right.
 pub fn header(app: &mut App, ui: &mut Ui, p: &Palette) {
     let Some(tab) = app.tab() else { return };
-    let tabs_at = app.settings.tabs_at;
-    let (edit, view) = (edit_tools(tab, app.can_print(), app.signing.open), view_tools(tab));
+    let (tabs_at, toolbar_at) = (app.settings.tabs_at, app.settings.toolbar_at);
+    if toolbar_at == ToolbarAt::Left {
+        if tabs_at == TabsAt::Top {
+            egui::Panel::top("header")
+                .frame(bar_frame(p))
+                .show(ui, |ui| ui.horizontal(|ui| ui_tabs::tab_strip(app, ui, p)));
+        }
+        return;
+    }
+    let (edit, view) = (edit_tools(tab, app.can_print(), app.signing.open), view_tools(app, tab));
     let mut actions = Vec::new();
-    egui::Panel::top("header")
-        .frame(
-            Frame::new()
-                .fill(p.surface)
-                .inner_margin(Margin::symmetric(8, 4))
-                .stroke(egui::Stroke::new(1.0, p.border)),
-        )
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            match tabs_at {
-                // Tools on the right; the tabs share what is left.
-                TabsAt::Top => {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        draw(ui, p, view.into_iter().rev(), &mut actions);
-                        separator(ui, p);
-                        draw(ui, p, edit.into_iter().rev(), &mut actions);
-                        separator(ui, p);
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui_tabs::tab_strip(app, ui, p);
-                        });
-                    });
-                }
-                TabsAt::Right => {
-                    ui.horizontal(|ui| {
-                        draw(ui, p, edit.into_iter(), &mut actions);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            draw(ui, p, view.into_iter().rev(), &mut actions);
-                        });
-                    });
-                }
+    egui::Panel::top("header").frame(bar_frame(p)).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        // The width the tools took in one row, measured when they last had one.
+        let id = egui::Id::unique(("header-tools", tabs_at == TabsAt::Top));
+        let tools = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+        let room = if tabs_at == TabsAt::Top { TAB_ROOM } else { 0.0 };
+        let width = if ui.available_width() < tools + room {
+            // Too narrow for one row: the tabs get a row of their own, and the tools wrap.
+            if tabs_at == TabsAt::Top {
+                ui.horizontal(|ui| ui_tabs::tab_strip(app, ui, p));
             }
+            ui.horizontal_wrapped(|ui| {
+                draw(ui, p, edit.into_iter(), &mut actions);
+                separator(ui, p);
+                draw(ui, p, view.into_iter(), &mut actions);
+            });
+            tools
+        } else if tabs_at == TabsAt::Top {
+            tools_and_tabs(app, ui, p, (edit, view), &mut actions)
+        } else {
+            tools_alone(ui, p, (edit, view), &mut actions)
+        };
+        ui.ctx().data_mut(|d| d.insert_temp(id, width));
+    });
+    app.actions.extend(actions);
+}
+
+/// Room for the tabs to share in the row with the tools: one tab, and the buttons that open a
+/// file. Narrower than this, the tabs get a row of their own.
+const TAB_ROOM: f32 = 240.0;
+
+/// One row: the tools on the right, and the tabs sharing what is left. Returns the tools' width.
+fn tools_and_tabs(
+    app: &mut App,
+    ui: &mut Ui,
+    p: &Palette,
+    (edit, view): (Vec<Item>, Vec<Item>),
+    actions: &mut Vec<Action>,
+) -> f32 {
+    // In a row of its own, so it is one row high even right after the window was too narrow
+    // and the toolbar took more rows.
+    let row = ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let right = ui.cursor().max.x;
+            draw(ui, p, view.into_iter().rev(), actions);
+            separator(ui, p);
+            draw(ui, p, edit.into_iter().rev(), actions);
+            separator(ui, p);
+            let width = right - ui.cursor().max.x;
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui_tabs::tab_strip(app, ui, p);
+            });
+            width
+        })
+        .inner
+    });
+    row.inner
+}
+
+/// One row: the editing tools on the left, the view tools on the right. Returns their width.
+fn tools_alone(ui: &mut Ui, p: &Palette, (edit, view): (Vec<Item>, Vec<Item>), actions: &mut Vec<Action>) -> f32 {
+    ui.horizontal(|ui| {
+        let left = ui.cursor().min.x;
+        draw(ui, p, edit.into_iter(), actions);
+        let edit_width = ui.cursor().min.x - left;
+        let view_width = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let right = ui.cursor().max.x;
+            draw(ui, p, view.into_iter().rev(), actions);
+            right - ui.cursor().max.x
+        });
+        // Room for a separator between the two groups.
+        edit_width + view_width.inner + 16.0
+    })
+    .inner
+}
+
+/// The toolbar on the left: the editing tools, then the settings. It scrolls in a window too
+/// short for all of them.
+pub fn left_strip(app: &mut App, ui: &mut Ui, p: &Palette) {
+    let Some(tab) = app.tab() else { return };
+    if app.settings.toolbar_at != ToolbarAt::Left {
+        return;
+    }
+    let mut tools = edit_tools(tab, app.can_print(), app.signing.open);
+    tools.extend([Item::Separator, settings_tool()]);
+    let mut actions = Vec::new();
+    egui::Panel::left("toolbar")
+        .resizable(false)
+        .exact_size(48.0)
+        .frame(bar_frame(p).inner_margin(Margin::symmetric(8, 6)))
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.with_layout(Layout::top_down(Align::Center), |ui| {
+                        draw(ui, p, tools.into_iter(), &mut actions);
+                    });
+                });
         });
     app.actions.extend(actions);
 }

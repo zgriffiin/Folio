@@ -37,7 +37,8 @@ pub struct Signing {
     pub open: bool,
     /// The tab this state belongs to.
     tab: Option<u64>,
-    /// The tabs that have been active, so the bar opens by itself only once for each.
+    /// The tabs in which the bar opened by itself or was opened or closed by the user, so it
+    /// opens by itself at most once for each.
     seen: HashSet<u64>,
     /// The signer chosen in the bar; the default signer until then. Not saved.
     pub chosen: Option<usize>,
@@ -77,19 +78,24 @@ fn part_of(kind: SpotKind) -> Part {
 
 impl App {
     /// Called every frame, before the window is drawn: follows the active tab, opens the bar for
-    /// a PDF with a form, and while the bar is open keeps the places to sign up to date.
+    /// a PDF with form fields, and while the bar is open keeps the places to sign up to date.
     pub(crate) fn sync_signing(&mut self) {
         let tab = self.tab().map(|t| t.id);
-        if tab != self.signing.tab {
+        let switched = tab != self.signing.tab;
+        if switched {
             self.signing.tab = tab;
             self.signing.stop();
             self.signing.view = None;
-            if let Some(id) = tab
-                && self.signing.seen.insert(id)
-                && self.tab_has_form()
-            {
-                self.signing.open = true;
-            }
+        }
+        // A PDF can have a form section with no fields in it (#44), so the bar waits for a page
+        // read for the screen to show a field.
+        if (switched || std::mem::take(&mut self.fields.found))
+            && let Some(id) = tab
+            && !self.signing.seen.contains(&id)
+            && self.tab().is_some_and(|t| self.fields.any_read(t.doc.pages()))
+        {
+            self.signing.seen.insert(id);
+            self.signing.open = true;
         }
         if self.signing.open {
             self.read_spots();
@@ -98,13 +104,12 @@ impl App {
         }
     }
 
-    fn tab_has_form(&self) -> bool {
-        self.tab()
-            .is_some_and(|t| t.doc.pages().iter().any(|p| self.fields.has_form(p.source)))
-    }
-
     pub(crate) fn toggle_fill_sign(&mut self) {
         self.signing.open = !self.signing.open;
+        // The user chose, so the bar no longer opens by itself in this tab.
+        if let Some(id) = self.signing.tab {
+            self.signing.seen.insert(id);
+        }
         if !self.signing.open {
             self.signing.go = false;
             self.signing.view = None;

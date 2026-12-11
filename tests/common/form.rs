@@ -1,8 +1,12 @@
 //! A PDF form for tests that fill in fields.
 
 use super::raw_pdf::{raw_pdf, stream};
-use super::test_folder;
+use super::{start, test_folder, wait_for};
 use egui::Rect;
+use egui::accesskit::Toggled;
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use folio::app::App;
 use folio::doc::{PageRef, SourceId};
 use folio::engine::{FieldKind, Library};
 use std::path::PathBuf;
@@ -66,6 +70,18 @@ pub fn write_form(test: &str) -> PathBuf {
     let path = test_folder("folio-e2e", test).join("form.pdf");
     std::fs::write(&path, form_pdf()).unwrap();
     path
+}
+
+/// Opens the test form and waits until the fields of its first page are shown.
+pub fn open(test: &str) -> (Harness<'static, App>, PathBuf) {
+    let path = write_form(test);
+    let mut harness = start(vec![path.clone()]);
+    wait_for(&mut harness, "Field name");
+    (harness, path)
+}
+
+pub fn is_on(harness: &Harness<'_, App>, label: &str) -> bool {
+    harness.get_by_label(label).accesskit_node().toggled() == Some(Toggled::True)
 }
 
 /// Writes broken.pdf: a form of many pages with a check box "agree", so the worker is still at a

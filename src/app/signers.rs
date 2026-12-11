@@ -228,10 +228,9 @@ impl App {
                 self.signers.asking = None;
                 // A new name or default leaves the pictures where they are.
                 let moved = !matches!(edit, SignerAction::Renamed | SignerAction::SetDefault(_));
-                let deleted = if let SignerAction::Delete(i) = edit {
-                    Some(i)
-                } else {
-                    None
+                let deleted = match edit {
+                    SignerAction::Delete(i) => Some(i),
+                    _ => None,
                 };
                 if self.signers.edit(edit) {
                     if let Some(i) = deleted {
@@ -243,11 +242,12 @@ impl App {
         }
     }
 
-    /// Marks the list for writing and, when pictures may have `moved`, drops the ones shown.
+    /// Marks the list for writing. When pictures may have `moved`, drops those shown and stops placing a mark (#42).
     fn signers_changed(&mut self, moved: bool) {
         self.signers.unsaved_since = Some(Instant::now());
         if moved {
             self.signers.textures.clear();
+            self.cancel_placing();
         }
         self.egui_ctx.request_repaint_after(SAVE_DELAY);
     }
@@ -265,7 +265,7 @@ impl App {
         let Some(pad) = self.signers.pad.take() else { return };
         let strokes = match strokes_from_points(&pad.lines, PEN) {
             Ok(strokes) => strokes,
-            Err(error) => return self.tell(error, true),
+            Err(error) => return self.tell(error, false),
         };
         let signer = self.signers.list.as_mut().and_then(|l| l.list.get_mut(pad.signer));
         if let Some(signer) = signer {

@@ -1,6 +1,6 @@
-//! The "Page N of M" indicator in the status bar, and the box for typing a page number.
+//! The "Page N of M" indicator in the toolbar, and the box for typing a page number.
 
-use crate::app::{Action, App};
+use crate::app::App;
 use crate::theme::{self, Palette};
 use crate::widgets::{Kind, button};
 use eframe::egui::{
@@ -8,12 +8,15 @@ use eframe::egui::{
     TextEdit, Ui, WidgetInfo, vec2,
 };
 
-/// "Page N of M", drawn as a button. Clicking it opens the box for typing a page number.
-pub fn page_indicator(app: &mut App, ui: &mut Ui, p: &Palette, text: &str) {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), FontId::proportional(12.0), p.text);
-    let (rect, resp) = ui.allocate_exact_size(galley.size() + vec2(16.0, 6.0), Sense::click());
+/// "Page N of M", drawn as a button as wide as `widest`, the longest text it can show, so it
+/// keeps its width while the page number changes. True when clicked: that opens the box for
+/// typing a page number.
+pub fn page_indicator(ui: &mut Ui, p: &Palette, text: &str, widest: &str) -> bool {
+    let font = FontId::proportional(12.0);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font.clone(), p.text);
+    let width = ui.painter().layout_no_wrap(widest.to_owned(), font, p.text).size().x;
+    let size = vec2(width.max(galley.size().x), galley.size().y);
+    let (rect, resp) = ui.allocate_exact_size(size + vec2(16.0, 6.0), Sense::click());
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, text));
     let hot = resp.hovered() || resp.is_pointer_button_down_on();
     let fill = if hot { p.surface_hover } else { Color32::TRANSPARENT };
@@ -27,13 +30,9 @@ pub fn page_indicator(app: &mut App, ui: &mut Ui, p: &Palette, text: &str) {
         StrokeKind::Inside,
     );
     painter.galley(rect.center() - galley.size() / 2.0, galley, p.text);
-    if resp
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Go to page (Ctrl+G)")
         .clicked()
-    {
-        app.actions.push(Action::OpenGoTo);
-    }
 }
 
 pub fn goto_dialog(app: &mut App, ctx: &egui::Context, p: &Palette) {

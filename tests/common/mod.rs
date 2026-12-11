@@ -108,7 +108,7 @@ pub fn start_with(files: Vec<PathBuf>, settings: Option<PathBuf>) -> Harness<'st
 
 /// Opens Settings, chooses where the tabs go (`"Tabs on top"` or `"Tabs on the right"`), and
 /// closes Settings again.
-pub fn choose_tabs(harness: &mut Harness<'_, App>, choice: &str) {
+pub fn choose_setting(harness: &mut Harness<'_, App>, choice: &str) {
     harness.get_by_label("Open settings").click();
     wait_for(harness, choice);
     harness.get_by_label(choice).click();

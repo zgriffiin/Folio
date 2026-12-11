@@ -124,6 +124,49 @@ fn only_the_error_exit_for_a_failed_opengl_window_is_told_from_a_crash() {
     }
 }
 
+/// The names of the DLLs loaded in process `pid`, in lower case.
+fn loaded_modules(pid: u32) -> Vec<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE,
+    };
+    let mut names = Vec::new();
+    // SAFETY: the snapshot is checked before use and closed at the end; `entry` has its size set
+    // as the calls ask, and each name is read up to its NUL within the array.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+        assert!(snapshot != INVALID_HANDLE_VALUE, "the modules of Folio can be listed");
+        let mut entry: MODULEENTRY32W = std::mem::zeroed();
+        entry.dwSize = size_of::<MODULEENTRY32W>() as u32;
+        let mut more = Module32FirstW(snapshot, &mut entry) != 0;
+        while more {
+            let length = entry
+                .szModule
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szModule.len());
+            names.push(String::from_utf16_lossy(&entry.szModule[..length]).to_lowercase());
+            more = Module32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+    }
+    names
+}
+
+/// Issue #33: with the update check off (as it is by default), Folio never loads the network
+/// library.
+#[test]
+fn a_folio_without_the_update_check_does_not_load_the_network_library() {
+    let group = Group::new("no-network");
+    let mut folio = Folio::start(&group, &[]);
+    if !a_window_shows(std::slice::from_mut(&mut folio)) {
+        return;
+    }
+    let modules = loaded_modules(folio.pid());
+    assert!(modules.iter().any(|m| m == "kernel32.dll"), "{modules:?}");
+    assert!(!modules.iter().any(|m| m == "winhttp.dll"), "{modules:?}");
+}
+
 #[test]
 fn a_folio_started_with_a_file_hands_it_to_the_open_window() {
     let files = make_pdfs("exe-hand-over", &[("x.pdf", &[100.0])]);

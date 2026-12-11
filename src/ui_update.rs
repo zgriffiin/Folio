@@ -1,6 +1,7 @@
-//! The notice that a newer Folio is available, in the bottom-right corner above the status bar.
+//! The notice that a newer Folio is available, in the bottom-right corner.
 
 use crate::app::{Action, App, Notice};
+use crate::settings::ToolbarAt;
 use crate::theme::{self, Palette};
 use crate::ui_dialogs::dialog_frame;
 use crate::widgets::{Kind, button};
@@ -29,11 +30,17 @@ pub fn update_notice(app: &mut App, ctx: &egui::Context, p: &Palette) {
         Progress::Idle
     };
     let mut action = None;
+    // Above the page number and zoom, which float in that corner when the toolbar is on the left.
+    let lift = if app.settings.toolbar_at == ToolbarAt::Left {
+        76.0
+    } else {
+        16.0
+    };
     egui::Window::new("Update available")
         .title_bar(false)
         .collapsible(false)
         .resizable(false)
-        .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -44.0))
+        .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -lift))
         .frame(dialog_frame(p).inner_margin(Margin::same(16)))
         .show(ctx, |ui| {
             ui.set_width(300.0);

@@ -18,7 +18,7 @@ impl App {
             tab.selection.first()
         };
         let Some(&index) = next_to else {
-            self.tell("Select a page first. The blank page gets the same size.", true);
+            self.tell("Select a page first. The blank page gets the same size.", false);
             return;
         };
         let Some(&page) = tab.doc.pages().get(index) else {

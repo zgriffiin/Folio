@@ -16,5 +16,9 @@ fn main() {
         if let Err(error) = resource.compile() {
             panic!("Could not add the icon and version information to folio.exe: {error}");
         }
+        // Windows loads WinHTTP only at the first update check, not at every start (#33).
+        // `update::net` loads it from System32 before that first call.
+        println!("cargo:rustc-link-arg-bins=/DELAYLOAD:winhttp.dll");
+        println!("cargo:rustc-link-lib=delayimp");
     }
 }

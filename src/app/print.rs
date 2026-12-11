@@ -70,7 +70,7 @@ impl App {
         let Some(tab) = self.tab() else { return };
         let positions = match print::positions(&choice.which, tab.doc.len(), &tab.selected()) {
             Ok(positions) => positions,
-            Err(error) => return self.tell(error, true),
+            Err(error) => return self.tell(error, false),
         };
         let pages = print::job_pages(tab.doc.pages(), &positions, choice.copies, choice.collate);
         let name = tab.name.clone();

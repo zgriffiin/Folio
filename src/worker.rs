@@ -108,6 +108,8 @@ pub enum Reply {
     Opened {
         path: PathBuf,
         result: Result<(PathBuf, Opened), OpenFailure>,
+        /// The fields of the first page, when the file has a form and they could be read.
+        first_fields: Option<Vec<Field>>,
     },
     Saved {
         tab: u64,
@@ -274,10 +276,7 @@ fn render_next(library: &mut Library, renders: &Mutex<Renders>, notify: &dyn Fn(
 
 fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, notify: &dyn Fn()) {
     let reply = match command {
-        Command::Open(path) => {
-            let result = open_file(library, &path);
-            Reply::Opened { path, result }
-        }
+        Command::Open(path) => open_reply(library, path),
         Command::Save { tab, pages, path } => {
             library.wake(pages.iter().map(|page| page.source));
             let result = library.save(&pages, &path);
@@ -317,6 +316,21 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
     };
     let _ = replies.send(reply);
     notify();
+}
+
+/// Opens a file. The form fields of its first page come with it, so a form opens with the
+/// Fill & Sign bar already shown and its first page does not move down when the bar opens.
+fn open_reply(library: &mut Library, path: PathBuf) -> Reply {
+    let result = open_file(library, &path);
+    let first_fields = match &result {
+        Ok((_, opened)) if opened.form => library.fields(opened.id, 0).ok(),
+        _ => None,
+    };
+    Reply::Opened {
+        path,
+        result,
+        first_fields,
+    }
 }
 
 /// Reads and loads a file, and finds its canonical path. File system calls live here, on the

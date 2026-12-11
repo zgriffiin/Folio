@@ -209,7 +209,7 @@ fn a_print_that_fails_while_closing_keeps_the_window_open_with_the_error() {
     assert_eq!(fake.record.lock().unwrap().calls, ["begin", "abort"]);
 }
 
-/// The wait dialog blocks the status bar, so it has its own way to stop the print.
+/// The wait dialog blocks the print progress over the pages, so it has its own way to stop the print.
 #[test]
 fn closing_can_cancel_the_print_it_waits_for() {
     let files = make_pdfs("print-close-cancel", &[("k.pdf", &[100.0, 110.0, 120.0])]);

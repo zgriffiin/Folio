@@ -6,7 +6,7 @@ use common::*;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use folio::app::App;
+use folio::app::{Action, App, Zoom};
 
 fn type_page_number(harness: &mut Harness<'_, App>, text: &str) {
     harness.get_by_label("Page number").type_text(text);
@@ -54,30 +54,137 @@ fn go_to_page_jumps_to_the_typed_number_and_explains_a_bad_one() {
     assert!(harness.query_by_label("Viewer page 7").is_some());
 }
 
+/// Issue #35: a file opens at "Fit page", so its whole first page shows. "Default zoom" in
+/// Settings can make new tabs start at "Fit width" instead; a tab already open keeps its zoom.
 #[test]
-fn fit_page_shows_a_whole_page_where_fit_width_does_not() {
-    let mut harness = start(make_pdfs("fit-page", &[("p.pdf", &[200.0, 200.0])]));
+fn files_open_at_fit_page_or_at_the_default_zoom_chosen_in_settings() {
+    let pages: &[f32] = &[200.0, 200.0];
+    let files = make_pdfs("fit-page", &[("p.pdf", pages), ("q.pdf", pages)]);
+    let mut harness = start(vec![files[0].clone()]);
     wait_for(&mut harness, "p.pdf");
     wait_for(&mut harness, "Viewer page 1");
-    let status_top = harness.get_by_label("Page 1 of 2").rect().top();
-    let by_width = harness.get_by_label("Viewer page 1").rect();
-    assert!(by_width.bottom() > status_top, "fit width cuts the page off");
-
-    harness.get_by_label("Fit page (Ctrl+9)").click();
-    wait_until(&mut harness, "the page to shrink", |h| {
-        h.get_by_label("Viewer page 1").rect().height() < by_width.height()
-    });
-    let page = harness.get_by_label("Viewer page 1").rect();
+    let view_bottom = harness.ctx.content_rect().bottom();
+    let whole = harness.get_by_label("Viewer page 1").rect();
     assert!(
-        page.top() >= 0.0 && page.bottom() < status_top,
+        whole.top() >= 0.0 && whole.bottom() < view_bottom,
         "the whole page is in view"
     );
+    let cut_off = |h: &Harness<'_, App>| h.get_by_label("Viewer page 1").rect().bottom() > view_bottom;
+    let at_fit_page =
+        |h: &Harness<'_, App>| (h.get_by_label("Viewer page 1").rect().height() - whole.height()).abs() < 1.0;
 
-    // Fit width brings the old zoom back.
+    // Fit width makes the page larger, and Fit page brings it back.
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Num0);
+    wait_until(&mut harness, "fit width to cut the page off", cut_off);
+    harness.get_by_label("Fit page (Ctrl+9)").click();
+    wait_until(&mut harness, "the page to shrink", at_fit_page);
+
+    // With "Fit width" chosen, the next file opens at fit width, and p.pdf stays at fit page.
+    choose_setting(&mut harness, "Fit width");
+    harness.state_mut().push_action(Action::Open(vec![files[1].clone()]));
+    wait_for(&mut harness, "q.pdf");
+    wait_until(&mut harness, "q.pdf to open at fit width", cut_off);
+    harness.get_by_label("p.pdf").click();
+    wait_until(&mut harness, "p.pdf to stay at fit page", at_fit_page);
+}
+
+/// Issue #37: no bar runs along the foot of the window, so the pages reach it. With the toolbar
+/// on the left and the tabs on the right, no row runs along the top either: the tools stack
+/// down the left side, and the page number and zoom float in the bottom-right corner.
+#[test]
+fn the_pages_get_the_window_height_and_the_toolbar_can_go_on_the_left() {
+    // Tall pages, so "Fit page" is set by the height of the view.
+    let tall = (200.0, 400.0);
+    let mut harness = start(vec![make_sized_pdf("toolbar-left", "t.pdf", &[tall, tall])]);
+    wait_for(&mut harness, "Viewer page 1");
+    let window = harness.ctx.content_rect();
+    let page = |h: &Harness<'_, App>| h.get_by_label("Viewer page 1").rect();
+    // Fit page leaves the viewer's margin of 24 points under the page, and nothing more.
+    assert!(page(&harness).bottom() > window.bottom() - 30.0, "{:?}", page(&harness));
+    let below_header = harness.get_by_label("Open settings").rect().bottom();
+    assert!(page(&harness).top() > below_header, "the toolbar is on top");
+
+    choose_setting(&mut harness, "Tabs on the right");
+    let with_header = page(&harness).height();
+    // Chosen again, so the view was sent to page 1, as after "Go to page".
+    harness.get_by_label("Fit page (Ctrl+9)").click();
+    harness.run_steps(3);
+    choose_setting(&mut harness, "Toolbar on the left");
     wait_until(&mut harness, "the page to grow", |h| {
-        h.get_by_label("Viewer page 1").rect().height() >= by_width.height() - 1.0
+        page(h).height() > with_header + 20.0
     });
+    // The bigger view keeps showing the whole page, from its top.
+    let top = page(&harness).top();
+    assert!((top - 24.0).abs() < 2.0, "page 1 starts below the view's margin: {top}");
+    let save = harness.get_by_label("Save (Ctrl+S). Save as: Ctrl+Shift+S").rect();
+    assert!(
+        save.left() < 20.0 && save.top() < 30.0,
+        "the tools are on the left: {save:?}"
+    );
+    for corner in ["Page 1 of 2", "Zoom in (Ctrl+Plus)"] {
+        let rect = harness.get_by_label(corner).rect();
+        // The page area ends where the list of tabs on the right begins.
+        let in_corner = rect.left() > window.center().x && rect.bottom() > window.bottom() - 60.0;
+        assert!(
+            in_corner,
+            "{corner} is in the bottom-right corner of the pages: {rect:?}"
+        );
+    }
+
+    // Fill & Sign is an icon in the strip, and still opens its bar.
+    harness.get_by_label("Fill & Sign").click();
+    wait_for(&mut harness, "Close Fill & Sign");
+}
+
+/// A note, such as a hint, lets clicks through to the page under it: only a message with a
+/// button takes them.
+#[test]
+fn a_note_lets_clicks_through_to_the_page() {
+    let mut harness = start(make_pdfs("note-click", &[("n.pdf", &[612.0])]));
+    wait_for(&mut harness, "Viewer page 1");
+    harness.state_mut().push_action(Action::InsertBlank(true));
+    let note = "Select a page first. The blank page gets the same size.";
+    wait_for(&mut harness, note);
+    let at = harness.get_by_label(note).rect().center();
+    let layer = harness.ctx.layer_id_at(at).map(|l| l.order);
+    assert_ne!(layer, Some(egui::Order::Foreground), "the note takes no click");
+}
+
+/// In a short window the tools on the left scroll, so none covers another, and Settings can
+/// still be reached.
+#[test]
+fn in_a_short_window_the_left_toolbar_scrolls_to_settings() {
+    let mut harness = start(make_pdfs("left-short", &[("s.pdf", &[612.0])]));
+    wait_for(&mut harness, "Viewer page 1");
+    choose_setting(&mut harness, "Toolbar on the left");
+    // The smallest window Folio allows.
+    harness.set_size(egui::vec2(WIDTH, 420.0));
+    harness.run_steps(3);
+    let tools: Vec<egui::Rect> = harness
+        .query_all_by(|n| n.label().is_some())
+        .map(|n| n.rect())
+        .filter(|r| r.right() < 48.0 && r.height() < 48.0)
+        .collect();
+    for (i, a) in tools.iter().enumerate() {
+        for b in &tools[i + 1..] {
+            assert!(!a.shrink(1.0).intersects(*b), "{a:?} covers {b:?}");
+        }
+    }
+    let save = harness.get_by_label("Save (Ctrl+S). Save as: Ctrl+Shift+S").rect();
+    harness.hover_at(save.center());
+    harness.step();
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -2000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    harness.run_steps(5);
+    let settings = harness.get_by_label("Open settings").rect();
+    assert!(settings.bottom() <= 420.0, "Settings is in the window: {settings:?}");
+    harness.get_by_label("Open settings").click();
+    wait_for(&mut harness, "Toolbar on top");
 }
 
 /// A very tall page (PDF pages go up to 14,400 points) still shows whole with "Fit page".
@@ -89,7 +196,7 @@ fn fit_page_shows_a_very_tall_page_whole() {
     harness.get_by_label("Fit page (Ctrl+9)").click();
     wait_until(&mut harness, "the whole page to be in view", |h| {
         let page = h.get_by_label("Viewer page 1").rect();
-        page.top() >= 0.0 && page.bottom() < h.get_by_label("Page 1 of 1").rect().top()
+        page.top() >= 0.0 && page.bottom() < h.ctx.content_rect().bottom()
     });
 }
 
@@ -133,23 +240,110 @@ fn scrolling_to_the_very_end_shows_the_last_page() {
     wait_for(&mut harness, "Page 3 of 3");
 }
 
+/// Issue #47: a zoom keeps the view on the page it showed. The keys keep the current page; the
+/// mouse wheel keeps the spot under the pointer where it is.
 #[test]
-fn the_current_page_follows_the_view_after_a_zoom_that_keeps_the_scroll_position() {
-    let mut harness = start(make_pdfs("pin-zoom", &[("z.pdf", &[100.0; 12])]));
+fn zooming_keeps_the_view_on_the_same_page() {
+    let mut harness = start(make_pdfs("zoom-place", &[("z.pdf", &[612.0; 12])]));
     wait_for(&mut harness, "Page 1 of 12");
+    let keys = [
+        Key::Minus,
+        Key::Minus,
+        Key::Minus,
+        Key::Plus,
+        Key::Plus,
+        Key::Plus,
+        Key::Plus,
+    ];
+    // A page in the middle, and the last page, where the view ends below the page that a third
+    // of the way down the view shows.
+    for page in ["12", "5"] {
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::G);
+        wait_for(&mut harness, "Page number");
+        type_page_number(&mut harness, page);
+        harness.key_press(Key::Enter);
+        let indicator = format!("Page {page} of 12");
+        wait_for(&mut harness, &indicator);
+        for (n, key) in keys.into_iter().enumerate() {
+            harness.key_press_modifiers(Modifiers::COMMAND, key);
+            harness.run_steps(3);
+            assert!(
+                harness.query_by_label(&indicator).is_some(),
+                "zoom {n} ({key:?}) left page {page}"
+            );
+        }
+    }
+
+    let spot = at(&harness, 5, 300.0, 200.0);
+    harness.hover_at(spot);
+    harness.step();
+    harness.event(egui::Event::Zoom(0.5));
+    harness.run_steps(3);
+    let after = at(&harness, 5, 300.0, 200.0);
+    // Down the page only: a page narrower than the view stays in its middle.
+    assert!(
+        (after.y - spot.y).abs() < 2.0,
+        "the spot under the pointer moved: {spot:?} to {after:?}"
+    );
+}
+
+/// At "Fit page", a page reached with "Go to page" stays in view when the window widens, even
+/// where the view could not scroll that page up to its top.
+#[test]
+fn a_resize_keeps_a_page_reached_with_go_to_page_in_view() {
+    let sizes = [(1000.0, 500.0), (1000.0, 100.0), (1000.0, 100.0)];
+    let mut harness = start(vec![make_sized_pdf("goto-resize", "g.pdf", &sizes)]);
+    harness.set_size(egui::vec2(820.0, 520.0));
+    wait_for(&mut harness, "Page 1 of 3");
     harness.key_press_modifiers(Modifiers::COMMAND, Key::G);
     wait_for(&mut harness, "Page number");
     type_page_number(&mut harness, "3");
     harness.key_press(Key::Enter);
-    wait_for(&mut harness, "Page 3 of 12");
-
-    // Zooming out changes every page's place; the view stays at its offset, which is now
-    // over another page, so the indicator must not keep naming page 3.
-    for _ in 0..3 {
-        harness.key_press_modifiers(Modifiers::COMMAND, Key::Minus);
-        harness.run_steps(3);
+    wait_for(&mut harness, "Page 3 of 3");
+    wait_for(&mut harness, "Viewer page 3");
+    // Wider, then shorter: the page grows, then shrinks to fit a shorter view.
+    for size in [(1150.0, 520.0), (1150.0, 380.0)] {
+        harness.set_size(egui::vec2(size.0, size.1));
+        harness.run_steps(4);
+        assert!(
+            harness.query_by_label("Viewer page 3").is_some() && harness.query_by_label("Page 3 of 3").is_some(),
+            "at {size:?}, page 3 is still in view and current"
+        );
     }
-    wait_until(&mut harness, "the indicator to follow the zoom", |h| {
-        h.query_by_label("Page 3 of 12").is_none()
+}
+
+/// At "Fit width", a reader halfway down a tall page stays there when the window's width
+/// changes; it does not jump back to the top of the page.
+#[test]
+fn a_resize_at_fit_width_keeps_the_place_in_the_page() {
+    let tall = (612.0, 1584.0);
+    let mut harness = start(vec![make_sized_pdf("fit-width-resize", "w.pdf", &[tall; 3])]);
+    wait_for(&mut harness, "Viewer page 1");
+    harness.state_mut().push_action(Action::SetZoom(Zoom::FitWidth));
+    harness.run_steps(3);
+    harness.hover_at(at(&harness, 1, 300.0, 100.0));
+    harness.step();
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -1500.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
     });
+    // How far down page 1 the top of the view is.
+    let view_top = harness.get_by_label("Open settings").rect().bottom() + 6.0;
+    let down = move |h: &Harness<'_, App>| {
+        let page = h.get_by_label("Viewer page 1").rect();
+        (view_top - page.top()) / page.height()
+    };
+    wait_until(&mut harness, "the view to be partway down page 1", |h| down(h) > 0.2);
+    harness.run_steps(10);
+    let before = down(&harness);
+    harness.set_size(egui::vec2(WIDTH - 80.0, 800.0));
+    harness.run_steps(4);
+    let after = down(&harness);
+    assert!(
+        (after - before).abs() < 0.03,
+        "the place moved from {before} to {after}"
+    );
 }
