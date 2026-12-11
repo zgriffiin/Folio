@@ -34,8 +34,8 @@ fn only_a_pipe_of_this_program_and_this_user_passes_the_checks() {
     let mut everyone: Buffer = [0; 16];
     everyone[0] = 0x0100_0000_0000_0101;
     let mut buffer: Buffer = [0; 16];
-    assert!(owned_by(server.0.raw(), user_sid(&mut buffer).unwrap()).unwrap());
-    assert!(!owned_by(server.0.raw(), everyone.as_mut_ptr().cast()).unwrap());
+    assert!(owned_by(server.0.raw(), &[token_sid(TokenOwner, &mut buffer).unwrap()]).unwrap());
+    assert!(!owned_by(server.0.raw(), &[everyone.as_mut_ptr().cast()]).unwrap());
 }
 
 #[test]

@@ -19,7 +19,7 @@ use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJ
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACL, ACL_REVISION, AddAccessAllowedAce, EqualSid, GetLengthSid, GetTokenInformation,
     InitializeAcl, InitializeSecurityDescriptor, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-    SECURITY_ATTRIBUTES, SetSecurityDescriptorDacl, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    SECURITY_ATTRIBUTES, SetSecurityDescriptorDacl, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TokenOwner, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
@@ -41,8 +41,10 @@ type Buffer = [u64; 16];
 /// The `SECURITY_DESCRIPTOR_REVISION` of the Windows headers.
 const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
 
-/// The security identifier of the user this process runs as. It points into `buffer`.
-fn user_sid(buffer: &mut Buffer) -> io::Result<PSID> {
+/// A security identifier of this process's token, which points into `buffer`: `TokenUser`
+/// gives the user it runs as; `TokenOwner` gives the owner of the objects it makes, which is
+/// the administrators group, not the user, for an administrator with full rights.
+fn token_sid(class: TOKEN_INFORMATION_CLASS, buffer: &mut Buffer) -> io::Result<PSID> {
     let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: `token` is a valid place for the new handle, which `owned` then closes.
     ok(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) })?;
@@ -52,14 +54,15 @@ fn user_sid(buffer: &mut Buffer) -> io::Result<PSID> {
     ok(unsafe {
         GetTokenInformation(
             token.as_raw_handle(),
-            TokenUser,
+            class,
             buffer.as_mut_ptr().cast(),
             u32::try_from(size_of_val(buffer)).unwrap_or(0),
             &raw mut length,
         )
     })?;
-    // SAFETY: the call succeeded, so the buffer starts with a TOKEN_USER.
-    Ok(unsafe { (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid })
+    // SAFETY: the call succeeded, so the buffer starts with a TOKEN_USER or a TOKEN_OWNER,
+    // and both start with the SID.
+    Ok(unsafe { *buffer.as_ptr().cast::<PSID>() })
 }
 
 /// Fills `acl` with an access list that gives `sid` full access and nobody else any.
@@ -79,8 +82,8 @@ fn only(sid: PSID, acl: &mut Buffer) -> io::Result<()> {
     }
 }
 
-/// True when the kernel object `handle` is owned by `sid`.
-fn owned_by(handle: HANDLE, sid: PSID) -> io::Result<bool> {
+/// True when the kernel object `handle` is owned by one of `sids`.
+fn owned_by(handle: HANDLE, sids: &[PSID]) -> io::Result<bool> {
     let mut owner: PSID = std::ptr::null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
     // SAFETY: the handle is valid, and the two places for the answers are valid. On success
@@ -100,8 +103,8 @@ fn owned_by(handle: HANDLE, sid: PSID) -> io::Result<bool> {
     if status != ERROR_SUCCESS {
         return Err(io::Error::from_raw_os_error(i32::try_from(status).unwrap_or(i32::MAX)));
     }
-    // SAFETY: both SIDs are valid, `owner` while `descriptor` lives.
-    let same = !owner.is_null() && unsafe { EqualSid(owner, sid) } != 0;
+    // SAFETY: all SIDs are valid, `owner` while `descriptor` lives.
+    let same = !owner.is_null() && sids.iter().any(|&sid| unsafe { EqualSid(owner, sid) } != 0);
     // SAFETY: `descriptor` was allocated by `GetSecurityInfo` for us, and is freed once.
     unsafe { LocalFree(descriptor) };
     Ok(same)
@@ -117,7 +120,7 @@ impl PipeServer {
         // Built with the basic calls, not from a security descriptor string: parsing one the
         // first time costs several milliseconds of start-up.
         let (mut user, mut acl, mut descriptor): (Buffer, Buffer, Buffer) = ([0; 16], [0; 16], [0; 16]);
-        only(user_sid(&mut user)?, &mut acl)?;
+        only(token_sid(TokenUser, &mut user)?, &mut acl)?;
         let descriptor: PSECURITY_DESCRIPTOR = descriptor.as_mut_ptr().cast();
         // SAFETY: the buffer is larger than a SECURITY_DESCRIPTOR; the access list stays alive
         // in `acl` until the pipe is created.
@@ -199,7 +202,7 @@ impl Drop for Connection<'_> {
 }
 
 /// Opens the pipe `name` and checks that it is Folio's own pipe: served by process `server`,
-/// which runs this same folio.exe, in this session, as this user. Waits once, up to `limit`,
+/// which runs this same folio.exe, in this session, as `served_by_us` says. Waits once, up to `limit`,
 /// while the pipe is busy with another sender.
 pub fn connect(name: &str, server: u32, limit: Duration) -> io::Result<Pipe> {
     let name = wide(name);
@@ -240,8 +243,9 @@ pub fn connect(name: &str, server: u32, limit: Duration) -> io::Result<Pipe> {
 }
 
 /// True when `pipe` is served by process `server`, which runs this same folio.exe in this
-/// session, as this user, at an integrity level not lower than ours. The pipe name alone proves none of that: it is the same on the
-/// whole PC, and other users can make pipes with any name.
+/// session, made as this user (or with this process's own object owner), at an integrity level
+/// not lower than ours. The pipe name alone proves none of that: it is the same on the whole
+/// PC, and other users can make pipes with any name.
 fn served_by_us(pipe: &Pipe, server: u32) -> io::Result<bool> {
     let (mut pid, mut session) = (0, 0);
     // SAFETY: the pipe handle is valid and the two places for the answers are valid.
@@ -252,11 +256,12 @@ fn served_by_us(pipe: &Pipe, server: u32) -> io::Result<bool> {
     if !known || pid != server || session != session_id() || !runs_this_program(pid) {
         return Ok(false);
     }
-    // The pipe is owned by who made it: this user, unless it was made by an elevated Folio. A
-    // program of a lower integrity level, such as a sandboxed one, can make a pipe as this user
-    // too; its label says so.
-    let mut buffer: Buffer = [0; 16];
-    Ok(owned_by(pipe.raw(), user_sid(&mut buffer)?)? && !integrity::below_ours(pipe.raw())?)
+    // The pipe is owned by who made it: this user, or, when an administrator with full rights
+    // made it, the owner this process gives its own objects. A program of a lower integrity
+    // level, such as a sandboxed one, can make a pipe as this user too; its label says so.
+    let (mut user, mut owner): (Buffer, Buffer) = ([0; 16], [0; 16]);
+    let sids = [token_sid(TokenUser, &mut user)?, token_sid(TokenOwner, &mut owner)?];
+    Ok(owned_by(pipe.raw(), &sids)? && !integrity::below_ours(pipe.raw())?)
 }
 
 /// True when process `pid` runs the same folio.exe as this process.

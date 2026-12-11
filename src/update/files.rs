@@ -13,7 +13,8 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateDirectoryW, FILE_NAME_NORMALIZED, FILE_SHARE_READ, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
+    CreateDirectoryW, FILE_NAME_NORMALIZED, FILE_SHARE_READ, GetFinalPathNameByHandleW, GetLongPathNameW,
+    VOLUME_NAME_DOS,
 };
 
 /// Who may use the download folder: its owner and the system, with full control, and the
@@ -77,7 +78,7 @@ pub fn start_if_unchanged(
     }
     // The program is started by path, so the path must still lead to the file that was
     // checked: a folder link (junction) swapped into it would lead somewhere else.
-    if !crate::fsutil::same_path(&final_path(&file)?, &std::path::absolute(path).unwrap_or_default()) {
+    if !crate::fsutil::same_path(&final_path(&file)?, &long_path(path)?) {
         return Err("The downloaded file is not where Folio saved it.".into());
     }
     let result = start();
@@ -94,6 +95,21 @@ pub fn remove_old_downloads(base: &Path) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
+}
+
+/// The full path of `path` with short folder names (such as `RUNNER~1`) written out, as
+/// `final_path` writes them. Folder links stay as they are.
+fn long_path(path: &Path) -> Result<PathBuf, String> {
+    let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
+    let wide: Vec<u16> = absolute.as_os_str().encode_wide().chain([0]).collect();
+    let mut buffer = vec![0u16; 1024];
+    // SAFETY: `wide` ends in NUL; the buffer's length is passed, and Windows writes at most
+    // that many characters.
+    let length = unsafe { GetLongPathNameW(wide.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if length == 0 || length >= buffer.len() {
+        return Err("The downloaded file could not be found again.".into());
+    }
+    Ok(PathBuf::from(String::from_utf16_lossy(&buffer[..length])))
 }
 
 /// The path that an open file really has, with every folder link resolved.
