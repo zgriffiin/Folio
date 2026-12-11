@@ -12,6 +12,15 @@ pub enum TabsAt {
     Right,
 }
 
+/// The zoom a newly opened tab starts at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OpenZoom {
+    /// The whole page shows.
+    #[default]
+    FitPage,
+    FitWidth,
+}
+
 /// How many recently opened files are kept.
 pub const MAX_RECENT: usize = 10;
 
@@ -23,11 +32,13 @@ pub enum Change {
     AddRecent(PathBuf),
     SetTabs(TabsAt),
     SetUpdateCheck(bool),
+    SetOpenZoom(OpenZoom),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     pub tabs_at: TabsAt,
+    pub open_zoom: OpenZoom,
     /// Check for a newer Folio when it starts. Off unless the user turns it on: without it,
     /// Folio makes no network connection.
     pub update_check: bool,
@@ -48,6 +59,11 @@ impl Settings {
                 "tabs" => match value.trim() {
                     "top" => settings.tabs_at = TabsAt::Top,
                     "right" => settings.tabs_at = TabsAt::Right,
+                    _ => {}
+                },
+                "zoom" => match value.trim() {
+                    "page" => settings.open_zoom = OpenZoom::FitPage,
+                    "width" => settings.open_zoom = OpenZoom::FitWidth,
                     _ => {}
                 },
                 // Anything but `on` keeps the check off.
@@ -78,6 +94,7 @@ impl Settings {
             Change::AddRecent(path) => self.add_recent(path),
             Change::SetTabs(tabs_at) => self.tabs_at = *tabs_at,
             Change::SetUpdateCheck(on) => self.update_check = *on,
+            Change::SetOpenZoom(zoom) => self.open_zoom = *zoom,
         }
     }
 
@@ -86,8 +103,12 @@ impl Settings {
             TabsAt::Top => "top",
             TabsAt::Right => "right",
         };
+        let zoom = match self.open_zoom {
+            OpenZoom::FitPage => "page",
+            OpenZoom::FitWidth => "width",
+        };
         let update_check = if self.update_check { "on" } else { "off" };
-        let mut text = format!("tabs={tabs}\nupdate_check={update_check}\n");
+        let mut text = format!("tabs={tabs}\nzoom={zoom}\nupdate_check={update_check}\n");
         for path in &self.recent {
             text += &format!("recent={}\n", path.display());
         }
@@ -144,6 +165,21 @@ mod tests {
         ];
         for (text, tabs_at) in cases {
             assert_eq!(Settings::parse(text).tabs_at, tabs_at, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn parses_the_zoom_new_tabs_start_at() {
+        let cases = [
+            ("", OpenZoom::FitPage),
+            ("zoom=width", OpenZoom::FitWidth),
+            (" zoom = width \r\n", OpenZoom::FitWidth),
+            ("zoom=page", OpenZoom::FitPage),
+            ("zoom=200%", OpenZoom::FitPage),
+            ("tabs=right\nzoom=width\nupdate_check=on", OpenZoom::FitWidth),
+        ];
+        for (text, zoom) in cases {
+            assert_eq!(Settings::parse(text).open_zoom, zoom, "{text:?}");
         }
     }
 
@@ -207,6 +243,7 @@ mod tests {
         let path = dir.path().join("settings.txt");
         let settings = Settings {
             tabs_at: TabsAt::Right,
+            open_zoom: OpenZoom::FitWidth,
             update_check: true,
             recent: paths(&[r"C:\a=b.pdf", r"C:\c.pdf"]),
         };

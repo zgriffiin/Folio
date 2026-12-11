@@ -26,7 +26,7 @@ mod updates;
 
 use crate::doc::{Document, Edit, PageRef, SourceId};
 use crate::engine::PageSize;
-use crate::settings::{self, Settings, TabsAt};
+use crate::settings::{self, OpenZoom, Settings, TabsAt};
 use crate::textures::Textures;
 use crate::theme;
 use crate::update::{GitHub, Offline, Updater};
@@ -71,6 +71,7 @@ pub enum Action {
     SetZoom(Zoom),
     ZoomBy(f32),
     SetTabsAt(TabsAt),
+    SetOpenZoom(OpenZoom),
     OpenSettings,
     CloseSettings,
     /// Copy the selected text; `true` joins lines that wrapped inside a paragraph.
@@ -352,6 +353,7 @@ impl App {
             Action::SetZoom(zoom) => self.set_zoom(zoom),
             Action::ZoomBy(factor) => self.zoom_by(factor),
             Action::SetTabsAt(tabs_at) => self.set_tabs_at(tabs_at),
+            Action::SetOpenZoom(zoom) => self.set_open_zoom(zoom),
             Action::OpenSettings => self.open_settings(),
             Action::CloseSettings => self.close_settings(),
             Action::CopyText(reflow) => self.copy_selection(ctx, reflow),

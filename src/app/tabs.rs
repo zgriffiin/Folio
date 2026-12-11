@@ -2,6 +2,7 @@
 
 use super::{App, Search, plural};
 use crate::doc::{Document, Edit, PageRef};
+use crate::settings::OpenZoom;
 use crate::text::{TextSelection, Waiting};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -82,7 +83,10 @@ impl App {
             doc,
             selection: BTreeSet::new(),
             anchor: None,
-            zoom: Zoom::FitWidth,
+            zoom: match self.settings.open_zoom {
+                OpenZoom::FitPage => Zoom::FitPage,
+                OpenZoom::FitWidth => Zoom::FitWidth,
+            },
             shown_scale: 1.0,
             scroll_to: None,
             current: 0,

@@ -6,7 +6,7 @@ use common::*;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use folio::app::App;
+use folio::app::{Action, App};
 
 fn type_page_number(harness: &mut Harness<'_, App>, text: &str) {
     harness.get_by_label("Page number").type_text(text);
@@ -54,30 +54,38 @@ fn go_to_page_jumps_to_the_typed_number_and_explains_a_bad_one() {
     assert!(harness.query_by_label("Viewer page 7").is_some());
 }
 
+/// Issue #35: a file opens at "Fit page", so its whole first page shows. "Default zoom" in
+/// Settings can make new tabs start at "Fit width" instead; a tab already open keeps its zoom.
 #[test]
-fn fit_page_shows_a_whole_page_where_fit_width_does_not() {
-    let mut harness = start(make_pdfs("fit-page", &[("p.pdf", &[200.0, 200.0])]));
+fn files_open_at_fit_page_or_at_the_default_zoom_chosen_in_settings() {
+    let pages: &[f32] = &[200.0, 200.0];
+    let files = make_pdfs("fit-page", &[("p.pdf", pages), ("q.pdf", pages)]);
+    let mut harness = start(vec![files[0].clone()]);
     wait_for(&mut harness, "p.pdf");
     wait_for(&mut harness, "Viewer page 1");
     let status_top = harness.get_by_label("Page 1 of 2").rect().top();
-    let by_width = harness.get_by_label("Viewer page 1").rect();
-    assert!(by_width.bottom() > status_top, "fit width cuts the page off");
-
-    harness.get_by_label("Fit page (Ctrl+9)").click();
-    wait_until(&mut harness, "the page to shrink", |h| {
-        h.get_by_label("Viewer page 1").rect().height() < by_width.height()
-    });
-    let page = harness.get_by_label("Viewer page 1").rect();
+    let whole = harness.get_by_label("Viewer page 1").rect();
     assert!(
-        page.top() >= 0.0 && page.bottom() < status_top,
+        whole.top() >= 0.0 && whole.bottom() < status_top,
         "the whole page is in view"
     );
+    let cut_off = |h: &Harness<'_, App>| h.get_by_label("Viewer page 1").rect().bottom() > status_top;
+    let at_fit_page =
+        |h: &Harness<'_, App>| (h.get_by_label("Viewer page 1").rect().height() - whole.height()).abs() < 1.0;
 
-    // Fit width brings the old zoom back.
+    // Fit width makes the page larger, and Fit page brings it back.
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Num0);
-    wait_until(&mut harness, "the page to grow", |h| {
-        h.get_by_label("Viewer page 1").rect().height() >= by_width.height() - 1.0
-    });
+    wait_until(&mut harness, "fit width to cut the page off", cut_off);
+    harness.get_by_label("Fit page (Ctrl+9)").click();
+    wait_until(&mut harness, "the page to shrink", at_fit_page);
+
+    // With "Fit width" chosen, the next file opens at fit width, and p.pdf stays at fit page.
+    choose_setting(&mut harness, "Fit width");
+    harness.state_mut().push_action(Action::Open(vec![files[1].clone()]));
+    wait_for(&mut harness, "q.pdf");
+    wait_until(&mut harness, "q.pdf to open at fit width", cut_off);
+    harness.get_by_label("p.pdf").click();
+    wait_until(&mut harness, "p.pdf to stay at fit page", at_fit_page);
 }
 
 /// A very tall page (PDF pages go up to 14,400 points) still shows whole with "Fit page".

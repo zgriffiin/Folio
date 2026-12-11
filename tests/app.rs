@@ -264,7 +264,7 @@ fn tabs_move_to_the_right_take_dropped_pages_and_stay_there() {
         "tabs start in the header"
     );
 
-    choose_tabs(&mut harness, "Tabs on the right");
+    choose_setting(&mut harness, "Tabs on the right");
     let tab = harness.get_by_label("i.pdf").rect();
     assert!(
         tab.left() > WIDTH * 0.75 && tab.top() > header_bottom,
@@ -286,7 +286,7 @@ fn tabs_move_to_the_right_take_dropped_pages_and_stay_there() {
         harness.get_by_label("h.pdf").rect().left() > WIDTH * 0.75,
         "still on the right"
     );
-    choose_tabs(&mut harness, "Tabs on top");
+    choose_setting(&mut harness, "Tabs on top");
     assert!(
         harness.get_by_label("h.pdf").rect().top() < header_bottom,
         "back in the header"

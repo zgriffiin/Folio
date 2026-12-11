@@ -33,7 +33,7 @@ fn two_windows_keep_each_others_settings() {
     wait_for(&mut window_a, "Open PDF…");
     wait_for(&mut window_b, "Open PDF…");
 
-    choose_tabs(&mut window_b, "Tabs on the right");
+    choose_setting(&mut window_b, "Tabs on the right");
     settings_text_when(&settings, "the tab position", |t| t.contains("tabs=right"));
     window_a.state_mut().open(files);
     wait_for(&mut window_a, "Close c.pdf");
