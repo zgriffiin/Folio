@@ -30,7 +30,7 @@ fn fill_text(lib: &mut Library, id: SourceId, index: u32, text: &str) -> SourceI
 /// A form of two pages, each with a text field. Page 2 prints a line of its own, and its field
 /// has a value that is worked out from others. The form's XFA copy holds the values too, and its
 /// tags, as a tagged PDF has, refer to that field and describe it. A bookmark and a named place
-/// lead to page 2.
+/// lead to page 2, and an article runs from page 1 to page 2.
 fn two_page_form() -> Vec<u8> {
     form_listing("3 0 R 4 0 R", 2)
 }
@@ -41,10 +41,10 @@ fn form_listing(kids: &str, count: usize) -> Vec<u8> {
     let xfa = stream("", b"<xfa:datasets><data><id>ID-NUMBER-1234</id></data></xfa:datasets>");
     let list = format!("<< /Type /Pages /Kids [{kids}] /Count {count} /MediaBox [0 0 612 792] >>");
     raw_pdf(&[
-        b"<< /Type /Catalog /Pages 2 0 R /Outlines 11 0 R /Names << /Dests 13 0 R >> /StructTreeRoot 9 0 R /MarkInfo << /Marked true >>           /AcroForm << /Fields [5 0 R 6 0 R] /CO [6 0 R] /XFA 8 0 R           /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >> >>",
+        b"<< /Type /Catalog /Pages 2 0 R /Outlines 11 0 R /Names << /Dests 13 0 R >> /StructTreeRoot 9 0 R /MarkInfo << /Marked true >> /Threads [14 0 R]           /AcroForm << /Fields [5 0 R 6 0 R] /CO [6 0 R] /XFA 8 0 R           /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >> >>",
         list.as_bytes(),
-        b"<< /Type /Page /Parent 2 0 R /Annots [5 0 R] >>",
-        b"<< /Type /Page /Parent 2 0 R /Annots [6 0 R] /Contents 7 0 R           /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [5 0 R] /B [15 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [6 0 R] /B [16 0 R] /Contents 7 0 R          /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>",
         b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /F 4 /P 3 0 R /Rect [72 700 300 724] >>",
         b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (id) /V (ID-NUMBER-1234) /F 4 /P 4 0 R           /Rect [72 650 300 674] >>",
         &text,
@@ -54,6 +54,9 @@ fn form_listing(kids: &str, count: usize) -> Vec<u8> {
         b"<< /Type /Outlines /First 12 0 R /Last 12 0 R /Count 1 >>",
         b"<< /Title (PAGE-TWO-BOOKMARK) /Parent 11 0 R /Dest [4 0 R /Fit] >>",
         b"<< /Names [(PAGE-TWO-PLACE) [4 0 R /Fit]] >>",
+        b"<< /Type /Thread /F 15 0 R /I << /Title (PAGE-TWO-THREAD) >> >>",
+        b"<< /Type /Bead /T 14 0 R /N 16 0 R /V 16 0 R /P 3 0 R /R [72 72 540 720] >>",
+        b"<< /Type /Bead /T 14 0 R /N 15 0 R /V 15 0 R /P 4 0 R /R [72 72 540 720] >>",
     ])
 }
 
@@ -70,6 +73,7 @@ fn a_saved_form_keeps_nothing_of_removed_pages_or_replaced_values() {
         "PAGE-TWO-ALT",
         "PAGE-TWO-BOOKMARK",
         "PAGE-TWO-PLACE",
+        "PAGE-TWO-THREAD",
     ];
     for gone in page_two {
         assert!(

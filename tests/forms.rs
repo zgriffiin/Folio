@@ -194,18 +194,73 @@ fn text_still_in_the_editor_is_kept_when_the_window_closes_or_another_file_opens
 }
 
 /// A tick that cannot be put in, here in a PDF whose list of pages is damaged, is reported, and
-/// the tab that was being closed stays open, without the question whether to save it, so the
-/// user sees what is not in the file.
+/// the close, save or print that waited for it does not happen: the tab stays open, without the
+/// question whether to save it, the file and the printer get nothing, and the report stays on
+/// screen, so the user sees what is not in the file.
 #[test]
-fn a_tick_that_fails_keeps_the_tab_that_waited_to_close() {
-    let dir = test_folder("folio-e2e-forms", "tick-fails");
+fn a_tick_that_fails_stops_the_close_save_or_print_that_waited_for_it() {
+    for key in [Key::W, Key::S, Key::P] {
+        let path = slow_form(&format!("tick-fails-{key:?}"), true);
+        let before = std::fs::read(&path).unwrap();
+        let mut harness = start(vec![path.clone()]);
+        let fake = common::fake_print::fake(&mut harness, true);
+        fake.permits.send(()).unwrap();
+        wait_for(&mut harness, "Field agree");
+        // Both in one frame: the tick is still being put in when the key is handled.
+        harness.get_by_label("Field agree").click();
+        harness.key_press_modifiers(Modifiers::COMMAND, key);
+        wait_until(&mut harness, "the tick to fail", |h| {
+            h.query_by_label_contains("Could not change the page").is_some()
+        });
+        wait_until(&mut harness, "the work to end", |h| !h.state().is_busy());
+        harness.run_steps(5);
+        let stays = |label: &str| harness.query_by_label_contains(label).is_some();
+        assert!(stays("Close broken.pdf"), "{key:?}: the tab stays open");
+        assert!(stays("Could not change the page"), "{key:?}: the report stays");
+        assert!(!stays("Save changes to broken.pdf?"), "{key:?}: no question");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "{key:?}: nothing is saved");
+        assert_eq!(
+            fake.asked.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "{key:?}: no print"
+        );
+    }
+}
+
+/// A change made from a page that undo has since put back does not go in. The save that waited
+/// for it does not run, and the report stays on screen.
+#[test]
+fn a_change_that_undo_overtook_stops_the_save_that_waited_for_it() {
+    let path = slow_form("tick-undone", false);
+    let mut harness = start(vec![path.clone()]);
+    wait_for(&mut harness, "Field agree");
+    harness.get_by_label("Field agree").click();
+    wait_until(&mut harness, "the tick", |h| is_on(h, "Field agree"));
+    wait_until(&mut harness, "the work to end", |h| !h.state().is_busy());
+    // The worker is still at the untick, made from the ticked page, when undo takes the tick out.
+    harness.get_by_label("Field agree").click();
+    harness.run_steps(1);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    wait_until(&mut harness, "the untick to fail", |h| {
+        h.query_by_label_contains("so the file was not saved").is_some()
+    });
+    wait_until(&mut harness, "the work to end", |h| !h.state().is_busy());
+    harness.run_steps(5);
+    assert!(harness.query_by_label_contains("so the file was not saved").is_some());
+    assert!(harness.query_by_label_contains("Saved").is_none());
+}
+
+/// A form of many pages, so the worker is still at a tick when the next key is handled. When
+/// `broken`, its list of pages names a page that is not in the file, so a tick cannot be put in.
+fn slow_form(test: &str, broken: bool) -> std::path::PathBuf {
+    let dir = test_folder("folio-e2e-forms", test);
     let path = dir.join("broken.pdf");
-    // Many pages, so the worker is still at the tick when the tab is closed; the list names a
-    // page that is not in the file.
     let pages = 2000;
     let kids: Vec<String> = (0..pages).map(|i| format!("{} 0 R", i + 5)).collect();
+    let missing = if broken { "99999 0 R" } else { "" };
     let list = format!(
-        "<< /Type /Pages /Kids [{} 99999 0 R] /Count {pages} /MediaBox [0 0 612 792] >>",
+        "<< /Type /Pages /Kids [{} {missing}] /Count {pages} /MediaBox [0 0 612 792] >>",
         kids.join(" ")
     );
     let look = common::raw_pdf::stream("/Type /XObject /Subtype /Form /BBox [0 0 20 20]", b"0 g 0 0 20 20 re f");
@@ -221,24 +276,7 @@ fn a_tick_that_fails_keeps_the_tab_that_waited_to_close() {
         pages - 1,
     ));
     std::fs::write(&path, common::raw_pdf::raw_pdf(&objects)).unwrap();
-    let mut harness = start(vec![path]);
-    wait_for(&mut harness, "Field agree");
-    // Both in one frame: the tick is still being put in when the tab is closed.
-    harness.get_by_label("Field agree").click();
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::W);
-    wait_until(&mut harness, "the tick to fail", |h| {
-        h.query_by_label_contains("Could not change the page.").is_some()
-    });
-    wait_until(&mut harness, "the work to end", |h| !h.state().is_busy());
-    harness.run_steps(5);
-    assert!(
-        harness.query_by_label("Close broken.pdf").is_some(),
-        "the tab stays open"
-    );
-    assert!(
-        harness.query_by_label("Save changes to broken.pdf?").is_none(),
-        "there is nothing to save"
-    );
+    path
 }
 
 /// Printing right after a tick prints the page with the tick: the print waits for it.

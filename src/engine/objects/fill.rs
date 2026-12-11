@@ -157,7 +157,8 @@ fn field_flags(doc: &Document, field: ObjectId) -> i64 {
     let mut id = field;
     for _ in 0..MAX_DEPTH {
         let Ok(dict) = doc.get_dictionary(id) else { break };
-        if let Ok(flags) = dict.get(b"Ff").and_then(Object::as_i64) {
+        let flags = dict.get(b"Ff").ok().and_then(|f| resolve(doc, f));
+        if let Some(Ok(flags)) = flags.map(Object::as_i64) {
             return flags;
         }
         match dict.get(b"Parent").and_then(Object::as_reference) {

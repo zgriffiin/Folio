@@ -204,17 +204,54 @@ impl App {
         }
     }
 
-    /// A change to tab `tab` could not be made. A save that waited for it still runs, but the tab,
-    /// or the window, that was to close stays open, and the question whether to save it goes: the
-    /// user sees what is not in the file, and can close again.
+    /// A change to tab `tab` could not be made. The saves and the print that waited for it do not
+    /// run, so the file keeps what it had and the message stays on screen. The tab, or the
+    /// window, that was to close after them stays open, and the question whether to save goes:
+    /// the user sees what is not in the file, and can save or close again. A window that closes
+    /// without saving still closes.
     fn change_failed(&mut self, tab: u64, error: &str) {
+        // The tab was closed without saving while the change was made.
+        if !self.tabs.iter().any(|t| t.id == tab) {
+            return;
+        }
+        let waiting = self.changes.saves.remove(&tab).map_or(0, |paths| paths.len());
+        self.forget_waiting_saves(tab, waiting);
+        self.print_after_changes.take_if(|t| *t == tab);
+        self.stop_closing(tab);
+        let what = match waiting {
+            0 => "Could not change the page.",
+            _ => "Could not change the page, so the file was not saved.",
+        };
+        self.tell(format!("{what} {error}"), true);
+        if let Some(discard) = self.quit_after_saves
+            && !self.work_running()
+        {
+            self.quit(&self.egui_ctx.clone(), discard);
+        }
+    }
+
+    /// Keeps tab `tab`, and the window unless it closes without saving, open after a failed
+    /// change.
+    fn stop_closing(&mut self, tab: u64) {
         self.close_after_save.remove(&tab);
-        self.quit_after_saves = None;
-        self.cancel_update();
+        if self.quit_after_saves == Some(false) || matches!(self.closing, Some(Closing::App)) {
+            self.quit_after_saves = None;
+            self.cancel_update();
+        }
         if matches!(self.closing, Some(Closing::App)) || matches!(self.closing, Some(Closing::Tab(t)) if t == tab) {
             self.closing = None;
         }
-        self.tell(format!("Could not change the page. {error}"), true);
+    }
+
+    /// Takes the last `waiting` saves out of tab `tab`'s queue of saves: the ones that waited for
+    /// its changes, which will not run now.
+    pub(super) fn forget_waiting_saves(&mut self, tab: u64, waiting: usize) {
+        if let Some(queue) = self.saving.get_mut(&tab) {
+            queue.truncate(queue.len().saturating_sub(waiting));
+            if queue.is_empty() {
+                self.saving.remove(&tab);
+            }
+        }
     }
 
     /// Starts the saves that waited for the tab's changes, with the pages as they are now.
@@ -257,7 +294,7 @@ impl App {
         };
         let doc = &mut self.tabs[index].doc;
         if doc.apply(&Edit::Swap { from, to }).is_err() {
-            self.tell("The page changed meanwhile, so the change was not made.", true);
+            self.change_failed(tab, "The page changed meanwhile.");
             return;
         }
         self.textures.carry(from, to);

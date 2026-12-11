@@ -274,6 +274,15 @@ fn choosing_another_signer_stops_placing_the_first_signers_mark() {
     wait_until(&mut harness, "placing to stop", |h| {
         h.query_by_label("Signature being placed").is_none()
     });
+    // The signers' window can change who signs too, so opening it stops placing as well.
+    harness.get_by_label("Sign").click();
+    wait_for(&mut harness, "Signature being placed");
+    harness.get_by_label("Signing as").click();
+    wait_for(&mut harness, "Manage signatures…");
+    harness.get_by_label("Manage signatures…").click();
+    wait_until(&mut harness, "placing to stop", |h| {
+        h.query_by_label("Signature being placed").is_none()
+    });
 }
 
 #[test]

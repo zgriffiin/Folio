@@ -122,12 +122,7 @@ impl App {
         self.signing.signed.close_tab(id);
         // Saves that waited for the tab's changes will not run now.
         let waiting = self.changes.close_tab(id);
-        if let Some(queue) = self.saving.get_mut(&id) {
-            queue.truncate(queue.len().saturating_sub(waiting));
-            if queue.is_empty() {
-                self.saving.remove(&id);
-            }
-        }
+        self.forget_waiting_saves(id, waiting);
         if self.active > index || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }

@@ -209,7 +209,9 @@ impl App {
         self
     }
 
+    /// Opens the signers' window. A mark being placed goes, as its signer may change there.
     pub(super) fn open_signers(&mut self) {
+        self.cancel_placing();
         self.signers.open = true;
     }
 

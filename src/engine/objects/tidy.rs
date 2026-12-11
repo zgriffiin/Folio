@@ -38,9 +38,16 @@ pub(in crate::engine) fn without_removed_pages(
 }
 
 /// Takes out what describes or leads to pages, and can hold their words: the tags of a tagged
-/// PDF, with their alternative text, the bookmarks, the named places and the article threads.
-/// A save that copies pages into a new PDF keeps none of them either.
+/// PDF, with their alternative text, the bookmarks, the named places and the article threads,
+/// which the kept pages' beads also lead to. A save that copies pages into a new PDF keeps none
+/// of them either.
 fn drop_page_guides(doc: &mut Document) -> Result<(), String> {
+    let pages: Vec<ObjectId> = doc.page_iter().collect();
+    for page in pages {
+        if let Ok(page) = doc.get_dictionary_mut(page) {
+            page.remove(b"B");
+        }
+    }
     let catalog = doc.catalog_mut().map_err(failed)?;
     for key in [
         b"StructTreeRoot".as_slice(),

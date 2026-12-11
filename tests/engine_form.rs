@@ -160,11 +160,13 @@ fn a_check_box_turns_off_and_a_missing_field_is_an_error() {
 fn radio_buttons_with_the_same_look_turn_on_together_only_when_the_form_says_so() {
     let on = "/AP << /N << /Yes 6 0 R /Off 6 0 R >> >>";
     let (radio, unison) = (1 << 15, (1 << 15) | (1 << 25));
-    // (the flags of the group, the flags of the field above it, whether both go on)
+    // (the flags of the group, the flags of the field above it, whether both go on); flags kept
+    // in an object of their own are read from there.
     let cases = [
-        (Some(radio), None, false),
-        (Some(unison), None, true),
+        (Some(radio.to_string()), None, false),
+        (Some(unison.to_string()), None, true),
         (None, Some(radio), false),
+        (Some("9 0 R".into()), None, false),
     ];
     for (flags, above, together) in cases {
         let flags = flags.map_or(String::new(), |f| format!("/Ff {f}"));
@@ -182,6 +184,7 @@ fn radio_buttons_with_the_same_look_turn_on_together_only_when_the_form_says_so(
             &stream("/Type /XObject /Subtype /Form /BBox [0 0 20 20]", b"0 g 0 0 20 20 re f"),
             group.as_bytes(),
             parent.as_bytes(),
+            radio.to_string().as_bytes(),
         ]);
         let mut lib = Library::new().unwrap();
         let id = lib.open_bytes(pdf).unwrap().id;
