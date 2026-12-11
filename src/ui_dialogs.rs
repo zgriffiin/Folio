@@ -43,7 +43,7 @@ pub fn quit_wait_dialog(app: &mut App, ctx: &egui::Context, p: &Palette) {
                 if button(ui, "Keep Folio open", Kind::Secondary).clicked() {
                     cancel = true;
                 }
-                // The dialog blocks the status bar, so it offers the way to stop the print.
+                // The dialog blocks the print progress over the pages, so it offers the way to stop the print.
                 if stop_print && button(ui, "Cancel printing", Kind::Secondary).clicked() {
                     app.cancel_print();
                 }

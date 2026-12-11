@@ -12,6 +12,15 @@ pub enum TabsAt {
     Right,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolbarAt {
+    /// A row at the top of the window.
+    #[default]
+    Top,
+    /// A narrow strip down the left side, so the pages get the window's full height.
+    Left,
+}
+
 /// The zoom a newly opened tab starts at.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OpenZoom {
@@ -31,6 +40,7 @@ pub const MAX_RECENT: usize = 10;
 pub enum Change {
     AddRecent(PathBuf),
     SetTabs(TabsAt),
+    SetToolbar(ToolbarAt),
     SetUpdateCheck(bool),
     SetOpenZoom(OpenZoom),
 }
@@ -38,6 +48,7 @@ pub enum Change {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     pub tabs_at: TabsAt,
+    pub toolbar_at: ToolbarAt,
     pub open_zoom: OpenZoom,
     /// Check for a newer Folio when it starts. Off unless the user turns it on: without it,
     /// Folio makes no network connection.
@@ -59,6 +70,11 @@ impl Settings {
                 "tabs" => match value.trim() {
                     "top" => settings.tabs_at = TabsAt::Top,
                     "right" => settings.tabs_at = TabsAt::Right,
+                    _ => {}
+                },
+                "toolbar" => match value.trim() {
+                    "top" => settings.toolbar_at = ToolbarAt::Top,
+                    "left" => settings.toolbar_at = ToolbarAt::Left,
                     _ => {}
                 },
                 "zoom" => match value.trim() {
@@ -93,6 +109,7 @@ impl Settings {
         match change {
             Change::AddRecent(path) => self.add_recent(path),
             Change::SetTabs(tabs_at) => self.tabs_at = *tabs_at,
+            Change::SetToolbar(toolbar_at) => self.toolbar_at = *toolbar_at,
             Change::SetUpdateCheck(on) => self.update_check = *on,
             Change::SetOpenZoom(zoom) => self.open_zoom = *zoom,
         }
@@ -103,12 +120,16 @@ impl Settings {
             TabsAt::Top => "top",
             TabsAt::Right => "right",
         };
+        let toolbar = match self.toolbar_at {
+            ToolbarAt::Top => "top",
+            ToolbarAt::Left => "left",
+        };
         let zoom = match self.open_zoom {
             OpenZoom::FitPage => "page",
             OpenZoom::FitWidth => "width",
         };
         let update_check = if self.update_check { "on" } else { "off" };
-        let mut text = format!("tabs={tabs}\nzoom={zoom}\nupdate_check={update_check}\n");
+        let mut text = format!("tabs={tabs}\ntoolbar={toolbar}\nzoom={zoom}\nupdate_check={update_check}\n");
         for path in &self.recent {
             text += &format!("recent={}\n", path.display());
         }
@@ -165,6 +186,21 @@ mod tests {
         ];
         for (text, tabs_at) in cases {
             assert_eq!(Settings::parse(text).tabs_at, tabs_at, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn parses_the_toolbar_position() {
+        let cases = [
+            ("", ToolbarAt::Top),
+            ("toolbar=left", ToolbarAt::Left),
+            (" toolbar = left \r\n", ToolbarAt::Left),
+            ("toolbar=top", ToolbarAt::Top),
+            ("toolbar=bottom", ToolbarAt::Top),
+            ("tabs=right\ntoolbar=left", ToolbarAt::Left),
+        ];
+        for (text, toolbar_at) in cases {
+            assert_eq!(Settings::parse(text).toolbar_at, toolbar_at, "{text:?}");
         }
     }
 
@@ -243,6 +279,7 @@ mod tests {
         let path = dir.path().join("settings.txt");
         let settings = Settings {
             tabs_at: TabsAt::Right,
+            toolbar_at: ToolbarAt::Left,
             open_zoom: OpenZoom::FitWidth,
             update_check: true,
             recent: paths(&[r"C:\a=b.pdf", r"C:\c.pdf"]),

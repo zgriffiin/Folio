@@ -6,6 +6,7 @@ mod form_edit;
 mod forms;
 mod goto;
 pub(crate) mod mark_box;
+pub(crate) mod messages;
 mod opening;
 mod park;
 mod prefs;
@@ -26,7 +27,7 @@ mod updates;
 
 use crate::doc::{Document, Edit, PageRef, SourceId};
 use crate::engine::PageSize;
-use crate::settings::{self, OpenZoom, Settings, TabsAt};
+use crate::settings::{self, OpenZoom, Settings, TabsAt, ToolbarAt};
 use crate::textures::Textures;
 use crate::theme;
 use crate::update::{GitHub, Offline, Updater};
@@ -71,6 +72,7 @@ pub enum Action {
     SetZoom(Zoom),
     ZoomBy(f32),
     SetTabsAt(TabsAt),
+    SetToolbarAt(ToolbarAt),
     SetOpenZoom(OpenZoom),
     OpenSettings,
     CloseSettings,
@@ -109,19 +111,13 @@ pub enum Closing {
     App,
 }
 
-pub struct Status {
-    pub text: String,
-    pub error: bool,
-    pub at: Instant,
-}
-
 pub struct App {
     pub(crate) worker: Worker,
     pub(crate) sizes: HashMap<SourceId, Vec<PageSize>>,
     pub(crate) tabs: Vec<Tab>,
     pub(crate) active: usize,
     pub(crate) textures: Textures,
-    pub(crate) status: Option<Status>,
+    pub(crate) messages: messages::Messages,
     pub(crate) closing: Option<Closing>,
     pub(crate) actions: Vec<Action>,
     /// When a dragged page first hovered a tab, to switch to it after a moment.
@@ -227,7 +223,7 @@ impl App {
             tabs: Vec::new(),
             active: 0,
             textures: Textures::default(),
-            status: None,
+            messages: messages::Messages::default(),
             closing: None,
             actions: Vec::new(),
             drag_hover: None,
@@ -318,12 +314,9 @@ impl App {
             .turned(page.turns)
     }
 
+    /// Shows a message over the pages; a problem (`error`) stays until the user dismisses it.
     pub fn tell(&mut self, text: impl Into<String>, error: bool) {
-        self.status = Some(Status {
-            text: text.into(),
-            error,
-            at: Instant::now(),
-        });
+        self.messages.tell(text.into(), error, Instant::now());
     }
 
     pub(crate) fn apply_actions(&mut self, ctx: &egui::Context) {
@@ -353,6 +346,7 @@ impl App {
             Action::SetZoom(zoom) => self.set_zoom(zoom),
             Action::ZoomBy(factor) => self.zoom_by(factor),
             Action::SetTabsAt(tabs_at) => self.set_tabs_at(tabs_at),
+            Action::SetToolbarAt(toolbar_at) => self.set_toolbar_at(toolbar_at),
             Action::SetOpenZoom(zoom) => self.set_open_zoom(zoom),
             Action::OpenSettings => self.open_settings(),
             Action::CloseSettings => self.close_settings(),

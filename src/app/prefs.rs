@@ -2,7 +2,7 @@
 
 use super::App;
 use super::settings_writer::SettingsWriter;
-use crate::settings::{Change, OpenZoom, TabsAt};
+use crate::settings::{Change, OpenZoom, TabsAt, ToolbarAt};
 
 #[derive(Default)]
 pub struct SettingsWindow {
@@ -14,6 +14,13 @@ impl App {
         if self.settings.tabs_at != tabs_at {
             self.settings.tabs_at = tabs_at;
             self.persist(Change::SetTabs(tabs_at));
+        }
+    }
+
+    pub(super) fn set_toolbar_at(&mut self, toolbar_at: ToolbarAt) {
+        if self.settings.toolbar_at != toolbar_at {
+            self.settings.toolbar_at = toolbar_at;
+            self.persist(Change::SetToolbar(toolbar_at));
         }
     }
 

@@ -60,7 +60,9 @@ How Folio stays fast:
 
 - **Tabs:** open several PDFs at once with Ctrl+O, by dragging files onto the window, or from the command line. Files you open from Windows Explorer open as tabs in the Folio window you used last, and that window comes to the front.
 - **Recent files:** the last 10 files are on the start screen and in the menu beside the open button. Files that no longer exist are marked as missing.
-- **Continuous scrolling** with fit to width, fit a whole page, and smooth zoom.
+- **Continuous scrolling** with fit to width, fit a whole page, and smooth zoom. Files open at fit page, so the whole first page shows; Settings can make them open at fit width instead.
+- **Room for the page:** no bar runs along the foot of the window. In Settings, the toolbar can move from the top to a narrow strip on the left, and the tabs from the top to a list on the right; with both moved, the pages get the window's full height, and the page number and zoom float in the bottom-right corner.
+- **Messages** appear over the foot of the pages. A message that something went wrong stays until you dismiss it, so a later message never hides it.
 - **Go to a page:** click "Page N of M" or press Ctrl+G, then type a number.
 
 ### Find and copy
@@ -95,7 +97,7 @@ How Folio stays fast:
 
 - **Printing** (Ctrl+P) opens the Windows print dialog: all pages, the pages selected in the thumbnails, or a range such as `1-3, 7`, with your printer, copies and printer settings.
 - Folio prints what the tab shows now, edits not saved yet included. Each page is fitted to the paper and centered, on portrait or landscape paper to match its shape.
-- PDFium draws the pages straight onto the printer, so text and lines stay sharp. The window stays usable while it prints, and the status bar shows the progress and a Cancel button.
+- PDFium draws the pages straight onto the printer, so text and lines stay sharp. The window stays usable while it prints, and a box over the foot of the pages shows the progress and a Cancel button.
 
 ## Keyboard shortcuts
 

@@ -13,6 +13,7 @@ mod textures;
 mod theme;
 mod ui;
 mod ui_dialogs;
+mod ui_float;
 mod ui_form;
 mod ui_form_edit;
 mod ui_goto;

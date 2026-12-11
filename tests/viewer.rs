@@ -63,13 +63,13 @@ fn files_open_at_fit_page_or_at_the_default_zoom_chosen_in_settings() {
     let mut harness = start(vec![files[0].clone()]);
     wait_for(&mut harness, "p.pdf");
     wait_for(&mut harness, "Viewer page 1");
-    let status_top = harness.get_by_label("Page 1 of 2").rect().top();
+    let view_bottom = harness.ctx.content_rect().bottom();
     let whole = harness.get_by_label("Viewer page 1").rect();
     assert!(
-        whole.top() >= 0.0 && whole.bottom() < status_top,
+        whole.top() >= 0.0 && whole.bottom() < view_bottom,
         "the whole page is in view"
     );
-    let cut_off = |h: &Harness<'_, App>| h.get_by_label("Viewer page 1").rect().bottom() > status_top;
+    let cut_off = |h: &Harness<'_, App>| h.get_by_label("Viewer page 1").rect().bottom() > view_bottom;
     let at_fit_page =
         |h: &Harness<'_, App>| (h.get_by_label("Viewer page 1").rect().height() - whole.height()).abs() < 1.0;
 
@@ -88,6 +88,48 @@ fn files_open_at_fit_page_or_at_the_default_zoom_chosen_in_settings() {
     wait_until(&mut harness, "p.pdf to stay at fit page", at_fit_page);
 }
 
+/// Issue #37: no bar runs along the foot of the window, so the pages reach it. With the toolbar
+/// on the left and the tabs on the right, no row runs along the top either: the tools stack
+/// down the left side, and the page number and zoom float in the bottom-right corner.
+#[test]
+fn the_pages_get_the_window_height_and_the_toolbar_can_go_on_the_left() {
+    // Tall pages, so "Fit page" is set by the height of the view.
+    let tall = (200.0, 400.0);
+    let mut harness = start(vec![make_sized_pdf("toolbar-left", "t.pdf", &[tall, tall])]);
+    wait_for(&mut harness, "Viewer page 1");
+    let window = harness.ctx.content_rect();
+    let page = |h: &Harness<'_, App>| h.get_by_label("Viewer page 1").rect();
+    // Fit page leaves the viewer's margin of 24 points under the page, and nothing more.
+    assert!(page(&harness).bottom() > window.bottom() - 30.0, "{:?}", page(&harness));
+    let below_header = harness.get_by_label("Open settings").rect().bottom();
+    assert!(page(&harness).top() > below_header, "the toolbar is on top");
+
+    choose_setting(&mut harness, "Tabs on the right");
+    let with_header = page(&harness).height();
+    choose_setting(&mut harness, "Toolbar on the left");
+    wait_until(&mut harness, "the page to grow", |h| {
+        page(h).height() > with_header + 20.0
+    });
+    let save = harness.get_by_label("Save (Ctrl+S). Save as: Ctrl+Shift+S").rect();
+    assert!(
+        save.left() < 20.0 && save.top() < 30.0,
+        "the tools are on the left: {save:?}"
+    );
+    for corner in ["Page 1 of 2", "Zoom in (Ctrl+Plus)"] {
+        let rect = harness.get_by_label(corner).rect();
+        // The page area ends where the list of tabs on the right begins.
+        let in_corner = rect.left() > window.center().x && rect.bottom() > window.bottom() - 60.0;
+        assert!(
+            in_corner,
+            "{corner} is in the bottom-right corner of the pages: {rect:?}"
+        );
+    }
+
+    // Fill & Sign is an icon in the strip, and still opens its bar.
+    harness.get_by_label("Fill & Sign").click();
+    wait_for(&mut harness, "Close Fill & Sign");
+}
+
 /// A very tall page (PDF pages go up to 14,400 points) still shows whole with "Fit page".
 #[test]
 fn fit_page_shows_a_very_tall_page_whole() {
@@ -97,7 +139,7 @@ fn fit_page_shows_a_very_tall_page_whole() {
     harness.get_by_label("Fit page (Ctrl+9)").click();
     wait_until(&mut harness, "the whole page to be in view", |h| {
         let page = h.get_by_label("Viewer page 1").rect();
-        page.top() >= 0.0 && page.bottom() < h.get_by_label("Page 1 of 1").rect().top()
+        page.top() >= 0.0 && page.bottom() < h.ctx.content_rect().bottom()
     });
 }
 

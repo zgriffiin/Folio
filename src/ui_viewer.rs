@@ -21,6 +21,7 @@ pub fn viewer(app: &mut App, ui: &mut Ui, p: &Palette) {
         .show(ui, |ui| {
             pages(app, ui, p);
             crate::ui_search::search_box(app, ui, p);
+            crate::ui_float::overlays(app, ui.ctx(), ui.max_rect(), p);
         });
 }
 

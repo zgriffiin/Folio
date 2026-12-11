@@ -140,6 +140,39 @@ fn closing_a_tab_while_a_save_waits_for_a_tick_keeps_the_save() {
     assert!(agree.is_some_and(|f| f.3), "the saved file has the tick");
 }
 
+/// Issue #41: a tick that fails while "Save all" saves another tab is still reported after that
+/// save's "Saved" message, until the user dismisses the report.
+#[test]
+fn a_failed_tick_stays_reported_after_another_tab_is_saved() {
+    let broken = common::form::slow_form("tick-fails-save-all", true);
+    let other = make_pdfs("tick-fails-save-all", &[("a.pdf", &[100.0, 110.0])]).remove(0);
+    let mut harness = start(vec![other, broken]);
+    wait_for(&mut harness, "a.pdf");
+    harness.get_by_label("a.pdf").click();
+    harness.run_steps(2);
+    harness.get_by_label("Page 1").click();
+    harness.run_steps(2);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    wait_for(&mut harness, "a.pdf (unsaved changes)");
+
+    // The large form may still be opening.
+    wait_for(&mut harness, "broken.pdf");
+    harness.get_by_label("broken.pdf").click();
+    wait_for(&mut harness, "Field agree");
+    harness.get_by_label("Field agree").click();
+    request_window_close(&mut harness);
+    wait_for(&mut harness, "Save all");
+    harness.get_by_label("Save all").click();
+    wait_for(&mut harness, "Saved a.pdf.");
+    wait_until(&mut harness, "the work to end", |h| !h.state().is_busy());
+    let report = "Could not change the page";
+    assert!(harness.query_by_label_contains(report).is_some(), "the report stays");
+
+    harness.get_by_label("Dismiss message").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label_contains(report).is_none(), "dismissed");
+}
+
 /// Printing right after a tick prints the page with the tick: the print waits for it.
 #[test]
 fn printing_right_after_a_tick_prints_the_tick() {

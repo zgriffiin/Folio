@@ -34,6 +34,8 @@ pub mod icon {
     pub const DOCUMENT: &str = "\u{E8A5}";
     /// A gear.
     pub const SETTINGS: &str = "\u{E713}";
+    /// A pen, for Fill & Sign in the toolbar on the left.
+    pub const FILL_SIGN: &str = "\u{E70F}";
 }
 
 #[derive(Clone, Copy)]

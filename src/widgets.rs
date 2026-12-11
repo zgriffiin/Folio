@@ -70,37 +70,52 @@ pub fn toggle_button(ui: &mut Ui, label: &str, on: bool) -> Response {
 
 /// A square icon button. `label` is its tooltip and accessible name.
 pub fn icon_button(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> Response {
+    icon_widget(ui, icon, label, enabled, None)
+}
+
+/// A square icon button that looks pressed while `on`, as `toggle_button` does.
+pub fn icon_toggle(ui: &mut Ui, icon: &str, label: &str, on: bool) -> Response {
+    icon_widget(ui, icon, label, true, Some(on))
+}
+
+/// An icon button; `on` is `Some` for one that stays pressed.
+fn icon_widget(ui: &mut Ui, icon: &str, label: &str, enabled: bool, on: Option<bool>) -> Response {
     let p = theme::palette(ui);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), sense);
-    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    resp.widget_info(|| match on {
+        Some(on) => WidgetInfo::selected(egui::Role::Button, enabled, on, label),
+        None => WidgetInfo::labeled(egui::Role::Button, enabled, label),
+    });
     if ui.is_rect_visible(rect) {
-        if enabled && (resp.hovered() || resp.is_pointer_button_down_on()) {
-            ui.painter().rect_filled(rect, CornerRadius::same(6), p.surface_hover);
+        let hot = enabled && (resp.hovered() || resp.is_pointer_button_down_on());
+        let pressed = on == Some(true);
+        if pressed || hot {
+            let fill = if pressed { p.accent_soft } else { p.surface_hover };
+            ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
         }
         focus_ring(ui, &resp, rect, &p);
-        let color = if enabled {
-            p.text
-        } else {
-            p.text_weak.gamma_multiply(0.5)
+        let color = match (enabled, pressed) {
+            (_, true) => p.accent,
+            (true, false) => p.text,
+            (false, false) => p.text_weak.gamma_multiply(0.5),
         };
-        match icon {
-            theme::icon::ROTATE_LEFT => rotate_icon(ui, rect.center(), color, false),
-            theme::icon::ROTATE_RIGHT => rotate_icon(ui, rect.center(), color, true),
-            theme::icon::BLANK_PAGE => blank_page_icon(ui, rect.center(), color),
-            theme::icon::FIT_PAGE => fit_page_icon(ui, rect.center(), color),
-            _ => {
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    icon,
-                    theme::icons(16.0),
-                    color,
-                );
-            }
-        }
+        paint_icon(ui, icon, rect.center(), color);
     }
     resp.on_hover_text(label)
+}
+
+fn paint_icon(ui: &Ui, icon: &str, center: egui::Pos2, color: Color32) {
+    match icon {
+        theme::icon::ROTATE_LEFT => rotate_icon(ui, center, color, false),
+        theme::icon::ROTATE_RIGHT => rotate_icon(ui, center, color, true),
+        theme::icon::BLANK_PAGE => blank_page_icon(ui, center, color),
+        theme::icon::FIT_PAGE => fit_page_icon(ui, center, color),
+        _ => {
+            ui.painter()
+                .text(center, egui::Align2::CENTER_CENTER, icon, theme::icons(16.0), color);
+        }
+    }
 }
 
 /// An open circle with an arrowhead, drawn because the icon fonts have no clear
@@ -193,9 +208,14 @@ pub fn one_line(ui: &Ui, text: &str, font: FontId, color: Color32, max_width: f3
     ui.painter().layout_job(job)
 }
 
-/// A thin vertical separator between toolbar groups.
+/// A thin line between toolbar groups, across the direction of `ui`'s layout.
 pub fn separator(ui: &mut Ui, p: &Palette) {
-    let (rect, _) = ui.allocate_exact_size(vec2(9.0, 20.0), Sense::hover());
-    ui.painter()
-        .vline(rect.center().x, rect.y_range(), Stroke::new(1.0, p.border));
+    let stroke = Stroke::new(1.0, p.border);
+    if ui.layout().main_dir().is_horizontal() {
+        let (rect, _) = ui.allocate_exact_size(vec2(9.0, 20.0), Sense::hover());
+        ui.painter().vline(rect.center().x, rect.y_range(), stroke);
+    } else {
+        let (rect, _) = ui.allocate_exact_size(vec2(20.0, 9.0), Sense::hover());
+        ui.painter().hline(rect.x_range(), rect.center().y, stroke);
+    }
 }
