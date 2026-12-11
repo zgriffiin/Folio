@@ -6,6 +6,8 @@
 //! ends without a window. When that fails for any reason, it opens its own window with the
 //! files, as before, so no file is lost.
 //!
+//! A Folio run as administrator neither sends nor receives files.
+//!
 //! A sender only trusts a pipe that this user's own folio.exe serves in this session, and every
 //! wait on a pipe, on either side, has a deadline, so a stuck program costs a few seconds.
 //! The receiver answers twice: "received" once it has read the message, and later whether the
@@ -76,6 +78,11 @@ pub enum Launch {
 pub fn start(files: &[PathBuf]) -> Launch {
     let names = Names::current();
     let (postbox, inbox) = inbox();
+    // A Folio run as administrator keeps to itself: a normal program of this user could
+    // otherwise make it open any file, and Windows keeps such windows apart too.
+    if pipe::elevated() {
+        return Launch::Open(inbox);
+    }
     if files.is_empty() {
         // A Folio started without files always opens a window, so it need not wait for
         // anyone: the pipe is made on the receiving thread, off the start-up path.

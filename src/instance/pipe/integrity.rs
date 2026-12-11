@@ -26,8 +26,18 @@ pub fn below_ours(handle: HANDLE) -> io::Result<bool> {
     Ok(level_of(handle)? < own_level()?)
 }
 
+/// True when this process runs above the medium level, as one run as administrator does.
+pub fn elevated() -> bool {
+    token_level().is_ok_and(|level| level > MEDIUM)
+}
+
 /// The level of the process, at most medium.
 fn own_level() -> io::Result<u32> {
+    token_level().map(|level| level.min(MEDIUM))
+}
+
+/// The level of the process.
+fn token_level() -> io::Result<u32> {
     let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: `token` is a valid place for the new handle, which `owned` then closes.
     ok(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) })?;
@@ -47,9 +57,7 @@ fn own_level() -> io::Result<u32> {
     // SAFETY: the call succeeded, so the buffer starts with a TOKEN_MANDATORY_LABEL, and its SID
     // follows in the buffer.
     let level = unsafe { level_in(buffer.as_ptr().cast::<TOKEN_MANDATORY_LABEL>().read().Label.Sid) };
-    level
-        .map(|level| level.min(MEDIUM))
-        .ok_or_else(|| io::Error::other("no integrity level"))
+    level.ok_or_else(|| io::Error::other("no integrity level"))
 }
 
 /// The level of the kernel object `handle`: its label, or medium without one.
@@ -163,6 +171,14 @@ mod tests {
             );
             assert_eq!(status, ERROR_SUCCESS);
         }
+    }
+
+    /// The tests run as a normal program, which takes part in handing files over; an elevated
+    /// one would not.
+    #[test]
+    fn a_normal_program_is_not_elevated() {
+        assert_eq!(token_level().unwrap(), MEDIUM);
+        assert!(!elevated());
     }
 
     #[test]

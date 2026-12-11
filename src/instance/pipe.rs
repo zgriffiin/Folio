@@ -6,6 +6,7 @@ mod overlapped;
 #[cfg(test)]
 mod tests;
 
+pub use integrity::elevated;
 pub use overlapped::Pipe;
 
 use super::win::{millis, ok, owned, session_id, wide};
