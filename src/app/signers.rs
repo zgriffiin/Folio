@@ -247,7 +247,7 @@ impl App {
         self.signers.unsaved_since = Some(Instant::now());
         if moved {
             self.signers.textures.clear();
-            self.signing.stop();
+            self.cancel_placing();
         }
         self.egui_ctx.request_repaint_after(SAVE_DELAY);
     }
@@ -265,7 +265,7 @@ impl App {
         let Some(pad) = self.signers.pad.take() else { return };
         let strokes = match strokes_from_points(&pad.lines, PEN) {
             Ok(strokes) => strokes,
-            Err(error) => return self.tell(error, true),
+            Err(error) => return self.tell(error, false),
         };
         let signer = self.signers.list.as_mut().and_then(|l| l.list.get_mut(pad.signer));
         if let Some(signer) = signer {

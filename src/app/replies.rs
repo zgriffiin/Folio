@@ -2,7 +2,7 @@
 
 use super::{App, file_name};
 use crate::doc::{Document, PageRef};
-use crate::engine::Opened;
+use crate::engine::{Field, Opened};
 use crate::worker::{Command, OpenFailure, Reply};
 use eframe::egui;
 use std::path::PathBuf;
@@ -16,7 +16,11 @@ impl App {
         let replies: Vec<Reply> = self.worker.replies().collect();
         for reply in replies {
             match reply {
-                Reply::Opened { path, result } => self.opened(path, result),
+                Reply::Opened {
+                    path,
+                    result,
+                    first_fields,
+                } => self.opened(path, result, first_fields),
                 Reply::Saved {
                     tab,
                     path,
@@ -58,10 +62,10 @@ impl App {
         }
     }
 
-    fn opened(&mut self, path: PathBuf, result: Result<(PathBuf, Opened), OpenFailure>) {
+    fn opened(&mut self, path: PathBuf, result: Result<(PathBuf, Opened), OpenFailure>, first: Option<Vec<Field>>) {
         self.opening.retain(|p| p != &path);
         match result {
-            Ok((canonical, opened)) => self.show_opened(path, canonical, opened),
+            Ok((canonical, opened)) => self.show_opened(path, canonical, opened, first),
             Err(failure) => {
                 if failure.missing {
                     self.note_missing(&path);
@@ -76,7 +80,7 @@ impl App {
 
     /// Shows a file that opened in a new tab, or, when a tab shows that file already, switches
     /// to that tab and lets go of the copy that was just loaded.
-    fn show_opened(&mut self, path: PathBuf, canonical: PathBuf, opened: Opened) {
+    fn show_opened(&mut self, path: PathBuf, canonical: PathBuf, opened: Opened, first: Option<Vec<Field>>) {
         if let Some(index) = self.tabs.iter().position(|t| t.canonical.as_ref() == Some(&canonical)) {
             self.active = index;
             self.worker.send(Command::Close(vec![opened.id]));
@@ -86,6 +90,9 @@ impl App {
             .map(|i| PageRef::new(opened.id, i))
             .collect();
         self.fields.add_source(&opened);
+        if let Some(fields) = first {
+            self.fields_read(opened.id, 0, Ok(fields));
+        }
         self.sizes.insert(opened.id, opened.sizes);
         let name = file_name(&path);
         self.remember_recent(&path);

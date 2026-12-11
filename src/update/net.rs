@@ -71,16 +71,12 @@ fn split_https(url: &str) -> Option<(&str, &str)> {
     host_ok.then_some((host, path))
 }
 
-/// Gets `url` over HTTPS and returns the body of a `200 OK` answer. Redirects are followed,
-/// but never from HTTPS to HTTP. A body longer than `limit` bytes is refused. The body is
-/// not read after `deadline`; the time limits above also end a stalled connection.
-pub fn get(url: &str, limit: usize, deadline: Instant) -> Result<Vec<u8>, String> {
-    let (host, path) = split_https(url).ok_or_else(|| format!("Not an HTTPS address: {url}"))?;
-    let agent = wide(concat!("Folio/", env!("CARGO_PKG_VERSION")));
-    let (host, path, verb) = (wide(host), wide(path), wide("GET"));
+/// Loads WinHTTP and starts a session with Folio's name and the time limits above.
+fn open_session() -> Result<Handle, String> {
     load_winhttp()?;
-    // SAFETY: every string is NUL-terminated and outlives the call that reads it; each handle
-    // is checked before use and closed by `Handle` (the request first, the session last).
+    let agent = wide(concat!("Folio/", env!("CARGO_PKG_VERSION")));
+    // SAFETY: `agent` is NUL-terminated and outlives the call; the handle is checked before use
+    // and closed by `Handle`.
     unsafe {
         let session = Handle::new(
             WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0),
@@ -96,6 +92,20 @@ pub fn get(url: &str, limit: usize, deadline: Instant) -> Result<Vec<u8>, String
         {
             return Err(last_error("Setting time limits"));
         }
+        Ok(session)
+    }
+}
+
+/// Gets `url` over HTTPS and returns the body of a `200 OK` answer. Redirects are followed,
+/// but never from HTTPS to HTTP. A body longer than `limit` bytes is refused. The body is
+/// not read after `deadline`; the time limits above also end a stalled connection.
+pub fn get(url: &str, limit: usize, deadline: Instant) -> Result<Vec<u8>, String> {
+    let (host, path) = split_https(url).ok_or_else(|| format!("Not an HTTPS address: {url}"))?;
+    let (host, path, verb) = (wide(host), wide(path), wide("GET"));
+    let session = open_session()?;
+    // SAFETY: every string is NUL-terminated and outlives the call that reads it; each handle
+    // is checked before use and closed by `Handle` (the request first, the session last).
+    unsafe {
         let connection = Handle::new(
             WinHttpConnect(session.0, host.as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0),
             "Connecting",

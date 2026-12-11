@@ -98,8 +98,11 @@ fn messages(app: &mut App, ctx: &egui::Context, area: Rect, lift: f32, p: &Palet
     }
     let width = MESSAGE_WIDTH.min(area.width() - 2.0 * RIGHT_GAP).max(120.0);
     let mut dismissed = None;
+    // Only a box with a button takes clicks; others let them through to the page under them.
+    let has_buttons = printing || shown.iter().any(|m| m.error);
     egui::Area::new(Id::unique("messages"))
         .order(Order::Foreground)
+        .interactable(has_buttons)
         .pivot(Align2::CENTER_BOTTOM)
         .fixed_pos(area.center_bottom() - egui::vec2(0.0, GAP + lift))
         .show(ctx, |ui| {

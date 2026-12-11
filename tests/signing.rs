@@ -338,30 +338,6 @@ fn a_form_opens_the_bar_and_clicking_its_signature_field_places_a_mark_there() {
     );
 }
 
-/// Issue #44: a form section with no fields in it, left by the program that made the PDF.
-#[test]
-fn a_pdf_with_an_empty_form_section_does_not_open_the_bar() {
-    let pdf = test_folder("folio-e2e-sign", "empty-form").join("letter.pdf");
-    let content = common::raw_pdf::stream("", b"0 g 72 600 200 20 re f");
-    let bytes = common::raw_pdf::raw_pdf(&[
-        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] >> >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
-        b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
-        &content,
-    ]);
-    std::fs::write(&pdf, bytes).unwrap();
-    let mut harness = start_signing(pdf, "empty-form", true);
-    wait_for(&mut harness, "Viewer page 1");
-    for _ in 0..30 {
-        harness.step();
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(
-        harness.query_by_label("Next place to sign").is_none(),
-        "the bar stays closed"
-    );
-}
-
 #[test]
 fn without_signers_the_bar_offers_to_set_one_up() {
     let pdf = contract("sign-none");

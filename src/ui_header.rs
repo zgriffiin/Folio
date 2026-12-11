@@ -253,26 +253,29 @@ pub fn header(app: &mut App, ui: &mut Ui, p: &Palette) {
     app.actions.extend(actions);
 }
 
-/// The toolbar on the left: the editing tools from the top, and the settings at the foot.
+/// The toolbar on the left: the editing tools, then the settings. It scrolls in a window too
+/// short for all of them.
 pub fn left_strip(app: &mut App, ui: &mut Ui, p: &Palette) {
     let Some(tab) = app.tab() else { return };
     if app.settings.toolbar_at != ToolbarAt::Left {
         return;
     }
-    let edit = edit_tools(tab, app.can_print(), app.signing.open);
+    let mut tools = edit_tools(tab, app.can_print(), app.signing.open);
+    tools.extend([Item::Separator, settings_tool()]);
     let mut actions = Vec::new();
     egui::Panel::left("toolbar")
         .resizable(false)
         .exact_size(48.0)
         .frame(bar_frame(p).inner_margin(Margin::symmetric(8, 6)))
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
-                draw(ui, p, std::iter::once(settings_tool()), &mut actions);
-                ui.with_layout(Layout::top_down(Align::Center), |ui| {
-                    draw(ui, p, edit.into_iter(), &mut actions);
+            egui::ScrollArea::vertical()
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.with_layout(Layout::top_down(Align::Center), |ui| {
+                        draw(ui, p, tools.into_iter(), &mut actions);
+                    });
                 });
-            });
         });
     app.actions.extend(actions);
 }

@@ -131,7 +131,7 @@ impl App {
                 true
             }
             Err(error) => {
-                self.tell(error.to_string(), true);
+                self.tell(error.to_string(), false);
                 false
             }
         }
@@ -191,7 +191,7 @@ impl App {
             .filter_map(|&i| tab.doc.pages().get(i).copied())
             .collect();
         if pages.is_empty() {
-            self.tell("Select the pages to copy first.", true);
+            self.tell("Select the pages to copy first.", false);
             return;
         }
         let name = format!("Untitled {}", self.next_tab);
