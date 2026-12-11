@@ -130,6 +130,57 @@ fn the_pages_get_the_window_height_and_the_toolbar_can_go_on_the_left() {
     wait_for(&mut harness, "Close Fill & Sign");
 }
 
+/// A note, such as a hint, lets clicks through to the page under it: only a message with a
+/// button takes them.
+#[test]
+fn a_note_lets_clicks_through_to_the_page() {
+    let mut harness = start(make_pdfs("note-click", &[("n.pdf", &[612.0])]));
+    wait_for(&mut harness, "Viewer page 1");
+    harness.state_mut().push_action(Action::InsertBlank(true));
+    let note = "Select a page first. The blank page gets the same size.";
+    wait_for(&mut harness, note);
+    let at = harness.get_by_label(note).rect().center();
+    let layer = harness.ctx.layer_id_at(at).map(|l| l.order);
+    assert_ne!(layer, Some(egui::Order::Foreground), "the note takes no click");
+}
+
+/// In a short window the tools on the left scroll, so none covers another, and Settings can
+/// still be reached.
+#[test]
+fn in_a_short_window_the_left_toolbar_scrolls_to_settings() {
+    let mut harness = start(make_pdfs("left-short", &[("s.pdf", &[612.0])]));
+    wait_for(&mut harness, "Viewer page 1");
+    choose_setting(&mut harness, "Toolbar on the left");
+    // The smallest window Folio allows.
+    harness.set_size(egui::vec2(WIDTH, 420.0));
+    harness.run_steps(3);
+    let tools: Vec<egui::Rect> = harness
+        .query_all_by(|n| n.label().is_some())
+        .map(|n| n.rect())
+        .filter(|r| r.right() < 48.0 && r.height() < 48.0)
+        .collect();
+    for (i, a) in tools.iter().enumerate() {
+        for b in &tools[i + 1..] {
+            assert!(!a.shrink(1.0).intersects(*b), "{a:?} covers {b:?}");
+        }
+    }
+    let save = harness.get_by_label("Save (Ctrl+S). Save as: Ctrl+Shift+S").rect();
+    harness.hover_at(save.center());
+    harness.step();
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -2000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    harness.run_steps(5);
+    let settings = harness.get_by_label("Open settings").rect();
+    assert!(settings.bottom() <= 420.0, "Settings is in the window: {settings:?}");
+    harness.get_by_label("Open settings").click();
+    wait_for(&mut harness, "Toolbar on top");
+}
+
 /// A very tall page (PDF pages go up to 14,400 points) still shows whole with "Fit page".
 #[test]
 fn fit_page_shows_a_very_tall_page_whole() {
