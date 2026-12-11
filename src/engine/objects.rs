@@ -1,15 +1,21 @@
 //! Changes to PDF objects that PDFium's API cannot reach, made with lopdf on the bytes of a PDF.
 
 mod fill;
+mod tidy;
 
 pub(super) use fill::fill;
-use lopdf::{Document, Object, ObjectId};
+use lopdf::{Dictionary, Document, Object, ObjectId};
+pub(super) use tidy::without_removed_pages;
 
 /// The page entries a page can take from the page list above it.
 const INHERITED: [&[u8]; 4] = [b"Resources", b"MediaBox", b"CropBox", b"Rotate"];
 
 /// How deep a page list may nest. A damaged PDF can make its page list a loop.
 const MAX_DEPTH: usize = 64;
+
+/// How many objects the pages' own copies may hold in all. Pages that share one long list would
+/// each get a copy, so a small crafted PDF could otherwise ask for billions of objects.
+const MAX_COPIED: usize = 1_000_000;
 
 fn failed(error: impl std::fmt::Display) -> String {
     format!("Could not read the PDF's objects: {error}")
@@ -21,12 +27,18 @@ fn failed(error: impl std::fmt::Display) -> String {
 pub(super) fn own_page_entries(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut doc = Document::load_mem(bytes).map_err(failed)?;
     let pages: Vec<ObjectId> = doc.page_iter().collect();
+    let mut copied = 0;
     for page in pages {
         let inherited: Vec<(&[u8], Object)> = INHERITED
             .iter()
             .filter_map(|&key| inherited(&doc, page, key).map(|value| (key, value)))
             .collect();
         let contents = shared_contents(&doc, page);
+        copied += inherited.iter().map(|(_, value)| size(value)).sum::<usize>();
+        copied += contents.as_ref().map_or(0, size);
+        if copied > MAX_COPIED {
+            return Err(failed("its pages share too much."));
+        }
         let dict = doc.get_dictionary_mut(page).map_err(failed)?;
         for (key, value) in inherited {
             dict.set(key, value);
@@ -35,9 +47,44 @@ pub(super) fn own_page_entries(bytes: &[u8]) -> Result<Vec<u8>, String> {
             dict.set("Contents", contents);
         }
     }
+    save(&mut doc)
+}
+
+/// The bytes of `doc`, without the objects nothing refers to, such as a look that a new one
+/// replaced: they would keep old content in the file.
+fn save(doc: &mut Document) -> Result<Vec<u8>, String> {
+    doc.prune_objects();
     let mut out = Vec::new();
     doc.save_to(&mut out).map_err(failed)?;
     Ok(out)
+}
+
+/// The number of objects in `object`, counting those inside it.
+fn size(object: &Object) -> usize {
+    1 + match object {
+        Object::Array(list) => list.iter().map(size).sum(),
+        Object::Dictionary(dict) => dict.iter().map(|(_, value)| size(value)).sum(),
+        _ => 0,
+    }
+}
+
+/// Follows a reference, or takes a direct object as it is.
+fn resolve<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a Object> {
+    doc.dereference(object).ok().map(|(_, object)| object)
+}
+
+/// The PDF's form, to change.
+fn form_mut(doc: &mut Document) -> Result<&mut Dictionary, String> {
+    let form = doc.catalog().map_err(failed)?.get(b"AcroForm").map_err(failed)?.clone();
+    match form {
+        Object::Reference(id) => doc.get_dictionary_mut(id).map_err(failed),
+        _ => doc
+            .catalog_mut()
+            .map_err(failed)?
+            .get_mut(b"AcroForm")
+            .and_then(Object::as_dict_mut)
+            .map_err(failed),
+    }
 }
 
 /// The value of `key` that `page` takes from the page list, when the page has none of its own.
@@ -68,4 +115,54 @@ fn shared_contents(doc: &Document, page: ObjectId) -> Option<Object> {
         .ok()?;
     let list = doc.get_object(id).ok()?.as_array().ok()?;
     Some(Object::Array(list.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lopdf::{Stream, dictionary};
+
+    /// A PDF of `pages` pages that all refer to one list of `parts` contents.
+    fn shared_list(pages: usize, parts: usize) -> Vec<u8> {
+        let mut doc = Document::with_version("1.7");
+        let part = doc.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let list = doc.add_object(vec![Object::Reference(part); parts]);
+        let tree = doc.new_object_id();
+        let kids: Vec<Object> = (0..pages)
+            .map(|_| {
+                let page = dictionary! { "Type" => "Page", "Parent" => tree, "Contents" => list };
+                doc.add_object(page).into()
+            })
+            .collect();
+        let tree_dict = dictionary! {
+            "Type" => "Pages", "Kids" => kids, "Count" => pages as i64, "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        };
+        doc.objects.insert(tree, tree_dict.into());
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
+        doc.trailer.set("Root", catalog);
+        let mut out = Vec::new();
+        doc.save_to(&mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn pages_get_their_own_entries_unless_the_copies_would_be_too_many() {
+        // (pages, parts in the shared list, copies made)
+        let cases = [(3, 2, true), (2, 1000, true), (1100, 1000, false)];
+        for (pages, parts, made) in cases {
+            let result = own_page_entries(&shared_list(pages, parts));
+            assert_eq!(result.is_ok(), made, "{pages} pages, {parts} parts");
+            if let Ok(bytes) = result {
+                let doc = Document::load_mem(&bytes).unwrap();
+                for page in doc.page_iter() {
+                    let page = doc.get_dictionary(page).unwrap();
+                    assert!(
+                        page.get(b"Contents").unwrap().as_array().is_ok(),
+                        "the page has its own list"
+                    );
+                    assert!(page.has(b"MediaBox"), "the page has its own size");
+                }
+            }
+        }
+    }
 }

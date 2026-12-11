@@ -5,7 +5,7 @@
 //! come from a PDF with a form, the build starts from a copy of that whole PDF and puts its
 //! pages in order there. Pages from other PDFs are copied in.
 
-use super::{Library, describe, quarter_turns, rotation};
+use super::{Library, describe, objects, quarter_turns, rotation};
 use crate::doc::{PageRef, SourceId};
 use pdfium_render::prelude::*;
 use std::os::raw::{c_int, c_ulong};
@@ -13,7 +13,8 @@ use std::os::raw::{c_int, c_ulong};
 impl Library {
     /// Builds a new PDF from the page list and returns its bytes.
     pub fn build(&self, pages: &[PageRef]) -> Result<Vec<u8>, String> {
-        let out = match self.form_source(pages) {
+        let base = self.form_source(pages);
+        let out = match base {
             Some(base) => self.arranged_copy(base, pages)?,
             None => self.imported(pages)?,
         };
@@ -22,7 +23,12 @@ impl Library {
             let own = pdf_page.rotation().map_err(|e| describe(&e))?;
             pdf_page.set_rotation(rotation(quarter_turns(own) + page.turns));
         }
-        out.save_to_bytes().map_err(|e| describe(&e))
+        let bytes = out.save_to_bytes().map_err(|e| describe(&e))?;
+        Ok(match base {
+            // The removed pages' content would still be in the file; lopdf takes it out.
+            Some(_) => objects::without_removed_pages(&bytes).unwrap_or(bytes),
+            None => bytes,
+        })
     }
 
     /// The source with a form that gives the most pages, if any source has a form.
@@ -67,6 +73,9 @@ impl Library {
     /// in.
     fn arranged_copy(&self, base: SourceId, pages: &[PageRef]) -> Result<PdfDocument<'static>, String> {
         let bytes = self.source(base)?.save_to_bytes().map_err(|e| describe(&e))?;
+        // Moving a page puts it straight under the top of the page list, so it would lose what
+        // it takes from the page list.
+        let bytes = objects::own_page_entries(&bytes).unwrap_or(bytes);
         let mut out = self
             .pdfium
             .load_pdf_from_byte_vec(bytes, None)
@@ -75,7 +84,8 @@ impl Library {
         let mut used = vec![false; own];
         let mut order: Vec<c_int> = Vec::with_capacity(pages.len());
         for run in runs(pages) {
-            let reusable = run[0].source == base && run.iter().all(|p| !used[p.index as usize]);
+            let free = |p: &PageRef| used.get(p.index as usize) == Some(&false);
+            let reusable = run[0].source == base && run.iter().all(free);
             if reusable {
                 for page in run {
                     used[page.index as usize] = true;

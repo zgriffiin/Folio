@@ -31,6 +31,10 @@ pub struct Spot {
 /// a line to sign on.
 const THIN: f32 = 2.5;
 const LONG: f32 = 36.0;
+/// At most this many lines, and labelled places, are looked at on a page, so a crafted page with
+/// very many of them does not hold up the worker. A real form has far fewer.
+const MAX_LINES: usize = 1000;
+const MAX_LABELLED: usize = 200;
 /// The space above a line that a signature may take, in points.
 const SIGNATURE_HEIGHT: (f32, f32) = (22.0, 44.0);
 
@@ -41,6 +45,7 @@ impl Library {
         let text = self.text(source, index)?;
         let mut lines = underscores(&text);
         lines.extend(self.drawn_lines(source, index)?);
+        lines.truncate(MAX_LINES);
         for spot in labelled_lines(&text, &lines) {
             if !spots.iter().any(|s| s.rect.intersects(spot.rect)) {
                 spots.push(spot);
@@ -130,6 +135,9 @@ fn labelled_lines(text: &PageText, lines: &[Rect]) -> Vec<Spot> {
     let mut used = vec![false; lines.len()];
     let mut spots = Vec::new();
     for line in &text.lines {
+        if spots.len() == MAX_LABELLED {
+            break;
+        }
         let chars = &text.chars[line.chars.clone()];
         let words: String = chars.iter().map(|c| c.ch).collect();
         let Some(kind) = label_kind(&words) else { continue };

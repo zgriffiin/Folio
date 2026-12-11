@@ -101,6 +101,30 @@ fn a_check_box_turns_on_with_a_click_off_with_undo_and_on_with_the_keyboard() {
     wait_until(&mut harness, "the check box to turn on", |h| is_on(h, "Field agree"));
 }
 
+/// A tick that is still being put in when the tab closes is an unsaved change: closing asks,
+/// and "Save" waits for the tick, so the file keeps it.
+#[test]
+fn closing_right_after_a_tick_asks_to_save_and_the_save_keeps_the_tick() {
+    let (mut harness, path) = open("forms-close-early");
+    // Both in one frame: the worker cannot have put the tick in yet.
+    harness.get_by_label("Field agree").click();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::W);
+    wait_for(&mut harness, "Save changes to form.pdf?");
+    harness.get_by_label("Save").click();
+    wait_until(&mut harness, "the tab to close", |h| {
+        h.query_by_label("Close form.pdf").is_none()
+    });
+    let mut lib = Library::new().unwrap();
+    let id = lib.open(&path).unwrap().id;
+    let agree = lib
+        .fields(id, 0)
+        .unwrap()
+        .into_iter()
+        .find(|f| f.name == "agree")
+        .unwrap();
+    assert!(agree.on, "the saved file has the tick");
+}
+
 #[test]
 fn clicking_a_radio_button_turns_it_on_and_the_other_of_its_group_off() {
     let (mut harness, _) = open("forms-radio");

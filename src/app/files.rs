@@ -85,12 +85,17 @@ impl App {
         };
         let pages = tab.doc.pages().to_vec();
         self.saving.entry(id).or_default().push_back(pages.clone());
-        self.worker.send(Command::Save { tab: id, pages, path });
+        if self.changes.has(id) {
+            // A field or signature is still being put in; the save waits for it.
+            self.changes.save_later(id, path);
+        } else {
+            self.worker.send(Command::Save { tab: id, pages, path });
+        }
         Ok(())
     }
 
     pub(super) fn request_close_tab(&mut self, id: u64) {
-        let modified = self.tabs.iter().any(|t| t.id == id && t.doc.is_modified());
+        let modified = self.tabs.iter().any(|t| t.id == id && self.unsaved(t));
         if modified {
             self.closing = Some(Closing::Tab(id));
         } else if self.saving.contains_key(&id) {
@@ -113,6 +118,14 @@ impl App {
         };
         self.tabs.remove(index);
         self.signing.signed.close_tab(id);
+        // Saves that waited for the tab's changes will not run now.
+        let waiting = self.changes.close_tab(id);
+        if let Some(queue) = self.saving.get_mut(&id) {
+            queue.truncate(queue.len().saturating_sub(waiting));
+            if queue.is_empty() {
+                self.saving.remove(&id);
+            }
+        }
         if self.active > index || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }
@@ -149,7 +162,7 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             return;
         }
-        let modified = self.tabs.iter().any(|t| t.doc.is_modified());
+        let modified = self.tabs.iter().any(|t| self.unsaved(t));
         if !modified && !self.work_running() {
             return;
         }
@@ -163,7 +176,7 @@ impl App {
 
     /// The user chose "Save all" when closing the window.
     pub(crate) fn save_all_and_quit(&mut self, ctx: &egui::Context) {
-        let ids: Vec<u64> = self.tabs.iter().filter(|t| t.doc.is_modified()).map(|t| t.id).collect();
+        let ids: Vec<u64> = self.tabs.iter().filter(|t| self.unsaved(t)).map(|t| t.id).collect();
         for id in ids {
             if let Err(error) = self.start_save(id, false) {
                 self.cancel_update();
@@ -213,7 +226,7 @@ impl App {
             return;
         }
         self.quit_after_saves = None;
-        if !discard && self.tabs.iter().any(|t| t.doc.is_modified()) {
+        if !discard && self.tabs.iter().any(|t| self.unsaved(t)) {
             self.closing = Some(Closing::App);
             return;
         }

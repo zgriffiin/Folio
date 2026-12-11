@@ -102,7 +102,9 @@ impl Library {
                 on: field
                     .appearance_stream()
                     .is_some_and(|s| s.trim_start_matches('/') != "Off"),
-                read_only: field.is_read_only(),
+                // The PDF standard asks viewers not to keep what is typed in a password field,
+                // so it cannot be filled in for a save.
+                read_only: field.is_read_only() || matches!(kind, FieldKind::Text { password: true, .. }),
                 kind,
             });
         }
@@ -113,8 +115,10 @@ impl Library {
     /// that show the field are drawn once, so PDFium makes the field's new look, which a save
     /// then keeps.
     pub fn fill(&mut self, source: SourceId, fill: &Fill) -> Result<Opened, String> {
-        let bytes = self.source(source)?.save_to_bytes().map_err(|e| describe(&e))?;
-        let (bytes, pages) = objects::fill(&bytes, fill)?;
+        let doc = self.source(source)?;
+        let count = doc.pages().len() as usize;
+        let bytes = doc.save_to_bytes().map_err(|e| describe(&e))?;
+        let (bytes, pages) = objects::fill(&bytes, fill, count)?;
         let opened = self.open_bytes(bytes)?;
         for index in pages {
             let page = self.pdf_page(crate::doc::PageRef::new(opened.id, index))?;

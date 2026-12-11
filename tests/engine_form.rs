@@ -4,6 +4,7 @@
 mod common;
 
 use common::form::{form_pdf, has_ink};
+use common::raw_pdf::{raw_pdf, stream};
 use egui::{Rect, pos2};
 use folio::doc::{PageRef, SourceId};
 use folio::engine::{FieldKind, Fill, FillValue, Library, PageSize};
@@ -158,4 +159,89 @@ fn a_check_box_turns_off_and_a_missing_field_is_an_error() {
         value: FillValue::On(true),
     };
     assert!(lib.fill(id, &missing).is_err());
+}
+
+fn contains(bytes: &[u8], text: &[u8]) -> bool {
+    bytes.windows(text.len()).any(|w| w == text)
+}
+
+fn fill_text(lib: &mut Library, id: SourceId, index: u32, text: &str) -> SourceId {
+    let fill = Fill {
+        index,
+        annot: 0,
+        value: FillValue::Text(text.into()),
+    };
+    lib.fill(id, &fill).unwrap().id
+}
+
+/// A form of two pages, each with a text field. Page 2 prints a line of its own, and its field
+/// has a value.
+fn two_page_form() -> Vec<u8> {
+    let text = stream("", b"BT /F1 12 Tf 72 720 Td (PAGE-TWO-TEXT) Tj ET");
+    raw_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] /DA (/Helv 12 Tf 0 g)           /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >> >>",
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [5 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [6 0 R] /Contents 7 0 R           /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /F 4 /P 3 0 R /Rect [72 700 300 724] >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (id) /V (ID-NUMBER-1234) /F 4 /P 4 0 R           /Rect [72 650 300 674] >>",
+        &text,
+    ])
+}
+
+/// A saved form keeps nothing of a page the user removed, or of a value typed over.
+#[test]
+fn a_saved_form_keeps_nothing_of_removed_pages_or_replaced_values() {
+    let mut lib = Library::new().unwrap();
+    let id = lib.open_bytes(two_page_form()).unwrap().id;
+    let first = fill_text(&mut lib, id, 0, "FIRST-ANSWER");
+    let second = fill_text(&mut lib, first, 0, "SECOND-ANSWER");
+    let saved = lib.build(&[PageRef::new(second, 0)]).unwrap();
+    for gone in ["PAGE-TWO-TEXT", "ID-NUMBER-1234", "FIRST-ANSWER"] {
+        assert!(!contains(&saved, gone.as_bytes()), "{gone} is not in the file");
+    }
+    let saved = lib.open_bytes(saved).unwrap();
+    assert!(saved.form);
+    assert_eq!(saved.sizes.len(), 1);
+    let fields = summary(&lib, saved.id, 0);
+    assert_eq!(
+        fields.iter().map(|f| (f.0.as_str(), f.2.as_str())).collect::<Vec<_>>(),
+        [("name", "SECOND-ANSWER")]
+    );
+}
+
+/// A form whose page takes its size and turn from a page list below the top one keeps them when
+/// it is saved.
+#[test]
+fn a_saved_form_keeps_what_its_pages_take_from_the_page_list() {
+    let pdf = raw_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Pages /Parent 2 0 R /Kids [4 0 R] /Count 1 /MediaBox [0 0 300 500] /Rotate 90 >>",
+        b"<< /Type /Page /Parent 3 0 R /Annots [5 0 R] >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /F 4 /P 4 0 R /Rect [20 20 200 44] >>",
+    ]);
+    let mut lib = Library::new().unwrap();
+    let opened = lib.open_bytes(pdf).unwrap();
+    let saved = lib
+        .open_bytes(lib.build(&[PageRef::new(opened.id, 0)]).unwrap())
+        .unwrap();
+    assert_eq!(saved.sizes, opened.sizes);
+}
+
+/// Filling in a field takes out the form's XFA copy, which some viewers show instead.
+#[test]
+fn filling_in_a_field_removes_the_xfa_form() {
+    let pdf = raw_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /XFA 5 0 R >> >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [4 0 R] >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /F 4 /P 3 0 R /Rect [72 700 300 724] >>",
+        &stream("", b"<xdp:xdp/>"),
+    ]);
+    let mut lib = Library::new().unwrap();
+    let id = lib.open_bytes(pdf).unwrap().id;
+    let filled = fill_text(&mut lib, id, 0, "Ann");
+    let saved = lib.build(&[PageRef::new(filled, 0)]).unwrap();
+    assert!(!contains(&saved, b"/XFA") && !contains(&saved, b"xdp:xdp"));
 }
