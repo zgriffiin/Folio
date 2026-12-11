@@ -10,18 +10,25 @@ use std::collections::{HashMap, HashSet};
 /// Takes the widgets of pages that are not in the page list out of the form, and the form's XFA
 /// copy, which holds the values of every field, and leaves out every object nothing refers to now.
 /// `count` is the number of pages PDFium reads in the PDF; when lopdf reads another number, the
-/// two disagree on which pages are kept, so nothing is taken out.
-pub(in crate::engine) fn without_removed_pages(bytes: &[u8], count: usize) -> Result<Vec<u8>, String> {
+/// two disagree on which pages are kept, so nothing is taken out. `removed` holds the annotations
+/// the removed pages had.
+pub(in crate::engine) fn without_removed_pages(
+    bytes: &[u8],
+    count: usize,
+    removed: &HashSet<ObjectId>,
+) -> Result<Vec<u8>, String> {
     let mut doc = Document::load_mem(bytes).map_err(failed)?;
     let kept: HashSet<ObjectId> = doc.page_iter().collect();
     if kept.len() != count {
         return Err(failed("its list of pages is damaged."));
     }
-    // A widget is known to be on a removed page by its page not being in the list. Some PDFs name
-    // the wrong page; such a widget is still in the annotations of a page that is.
+    // A widget is on a removed page when that page listed it, or when the page it names is not in
+    // the list; the page it names is optional, and can be wrong. A widget in the annotations of a
+    // kept page stays.
     let shown = shown(&doc, &kept);
     drop_widgets(&mut doc, &|widget, page| {
-        !shown.contains(&widget) && !kept.contains(&page)
+        let on_removed = removed.contains(&widget) || page.is_some_and(|page| !kept.contains(&page));
+        on_removed && !shown.contains(&widget)
     });
     if let Ok(form) = form_mut(&mut doc) {
         form.remove(b"XFA");
@@ -48,8 +55,8 @@ fn shown(doc: &Document, pages: &HashSet<ObjectId>) -> HashSet<ObjectId> {
     shown
 }
 
-/// Whether a widget, on the page it names, goes.
-type Goes<'a> = &'a dyn Fn(ObjectId, ObjectId) -> bool;
+/// Whether a widget, with the page it names if any, goes.
+type Goes<'a> = &'a dyn Fn(ObjectId, Option<ObjectId>) -> bool;
 
 /// Where a field's list of kids is: in the field, or in an object of its own that fields may share.
 #[derive(Clone, Copy)]
@@ -156,8 +163,8 @@ impl Cut<'_> {
             return false;
         };
         let Ok(kids) = field.get(b"Kids") else {
-            let page = field.get(b"P").and_then(Object::as_reference);
-            return !page.is_ok_and(|page| (self.goes)(id, page));
+            let page = field.get(b"P").and_then(Object::as_reference).ok();
+            return !(self.goes)(id, page);
         };
         // The list is known by the object at the end of a chain of references, so a chain cannot
         // make it read again.

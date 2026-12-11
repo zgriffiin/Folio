@@ -95,6 +95,8 @@ impl App {
     }
 
     pub(super) fn request_close_tab(&mut self, id: u64) {
+        // Text typed into a field is a change to ask about.
+        self.finish_editing(true);
         let modified = self.tabs.iter().any(|t| t.id == id && self.unsaved(t));
         if modified {
             self.closing = Some(Closing::Tab(id));
@@ -157,6 +159,8 @@ impl App {
         if self.quit_ready || !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
+        // Text typed into a field is a change to ask about.
+        self.finish_editing(true);
         if self.waiting_to_quit() {
             // Already closing once the saves and the print finish.
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);

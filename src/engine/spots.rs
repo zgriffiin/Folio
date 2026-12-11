@@ -76,8 +76,12 @@ impl Library {
     }
 }
 
-/// What a field's name says it is for.
+/// What a field's name says it is for. A field for the date of signing, such as "SignatureDate"
+/// or "Date_Signed", is for neither.
 fn kind_of_name(name: &str) -> Option<SpotKind> {
+    if name_words(name).iter().any(|w| is_date_word(w)) {
+        return None;
+    }
     let name = name.to_lowercase();
     if name.contains("initial") {
         Some(SpotKind::Initials)
@@ -90,6 +94,37 @@ fn kind_of_name(name: &str) -> Option<SpotKind> {
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
+}
+
+/// The words of a field name, in lower case: split where a capital follows a small letter too,
+/// as in "SignatureDate".
+fn name_words(name: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut prev_lower = false;
+    for c in name.chars() {
+        if !c.is_alphanumeric() {
+            prev_lower = false;
+            out.push(String::new());
+            continue;
+        }
+        if out.is_empty() || (prev_lower && c.is_uppercase()) {
+            out.push(String::new());
+        }
+        prev_lower = c.is_lowercase();
+        if let Some(word) = out.last_mut() {
+            word.extend(c.to_lowercase());
+        }
+    }
+    out.retain(|w| !w.is_empty());
+    out
+}
+
+/// Whether a word of a label or field name is about a date: "date", "dated", or a name run
+/// together, as in "signaturedate".
+fn is_date_word(word: &str) -> bool {
+    word == "date"
+        || word == "dated"
+        || ((word.contains("sig") || word.contains("initial")) && (word.starts_with("date") || word.ends_with("date")))
 }
 
 fn field_spot(field: super::Field) -> Option<Spot> {
@@ -134,36 +169,63 @@ fn underscores(text: &PageText) -> Vec<Rect> {
 fn labelled_lines(text: &PageText, lines: &[Rect]) -> Vec<Spot> {
     let mut used = vec![false; lines.len()];
     let mut spots = Vec::new();
-    for line in &text.lines {
+    let labels = text
+        .lines
+        .iter()
+        .flat_map(|line| row_labels(&text.chars[line.chars.clone()]));
+    for chars in labels {
         if spots.len() == MAX_LABELLED {
             break;
         }
-        let chars = &text.chars[line.chars.clone()];
         let words: String = chars.iter().map(|c| c.ch).collect();
         let Some(kind) = label_kind(&words) else { continue };
-        let label = label_rect(chars).unwrap_or(line.rect);
+        let Some(label) = label_rect(chars) else { continue };
         let Some(best) = nearest_line(label, lines, &used) else {
             continue;
         };
         used[best] = true;
-        spots.push(spot_above(lines[best], label, kind, words.replace('_', " ")));
+        spots.push(spot_above(lines[best], label, kind, words));
     }
     spots
 }
 
-/// The box around the words of a line of text, without the underscores that may be typed in it
-/// as the line to sign on.
+/// The labels on a row of text. A row can hold several, each with its own line, as in
+/// "Signature ____ Date ____", so it is split at typed lines and at wide gaps, where a drawn line
+/// may be. Typed spaces are part of the gap, whatever box they have.
+fn row_labels(chars: &[TextChar]) -> Vec<&[TextChar]> {
+    let mut labels = Vec::new();
+    let (mut start, mut last) = (0, None::<Rect>);
+    for (i, c) in chars.iter().enumerate() {
+        let typed_line = c.ch == '_';
+        let ink = c.has_box() && !c.ch.is_whitespace();
+        let gap = ink && last.is_some_and(|l| c.rect.min.x - l.max.x > 2.0 * l.height());
+        if typed_line || gap {
+            labels.push(&chars[start..i]);
+            start = i + usize::from(typed_line);
+        }
+        if typed_line {
+            last = None;
+        } else if ink {
+            last = Some(c.rect);
+        }
+    }
+    labels.push(&chars[start..]);
+    labels.retain(|label| label.iter().any(|c| c.ch.is_alphanumeric()));
+    labels
+}
+
+/// The box around the words of a label.
 fn label_rect(chars: &[TextChar]) -> Option<Rect> {
-    chars
-        .iter()
-        .filter(|c| c.ch != '_' && c.has_box())
-        .map(|c| c.rect)
-        .reduce(Rect::union)
+    chars.iter().filter(|c| c.has_box()).map(|c| c.rect).reduce(Rect::union)
 }
 
 /// Whether a line of text labels a signature or initials.
 fn label_kind(text: &str) -> Option<SpotKind> {
     let lower = text.to_lowercase();
+    // A line for the date of signing, such as "Date Signed", is not signed on.
+    if words(&lower).any(is_date_word) {
+        return None;
+    }
     words(&lower).find_map(|w| match w {
         "initial" | "initials" => Some(SpotKind::Initials),
         "sign" | "signature" | "signed" | "signer" => Some(SpotKind::Signature),
@@ -273,12 +335,26 @@ mod tests {
             ("Design notes", None),
             ("Assigned to", None),
             ("Signal strength", None),
+            ("Date Signed", None),
+            ("Signature Date:", None),
+            ("Dated and signed", None),
         ];
         for (text, expected) in cases {
             assert_eq!(label_kind(text), expected, "{text}");
         }
-        assert_eq!(kind_of_name("BorrowerSignature"), Some(SpotKind::Signature));
-        assert_eq!(kind_of_name("init_1"), None);
-        assert_eq!(kind_of_name("Initial_page2"), Some(SpotKind::Initials));
+        let names = [
+            ("BorrowerSignature", Some(SpotKind::Signature)),
+            ("Candidate_Signature", Some(SpotKind::Signature)),
+            ("init_1", None),
+            ("Initial_page2", Some(SpotKind::Initials)),
+            ("SignatureDate", None),
+            ("signaturedate", None),
+            ("Date_Signed", None),
+            ("dateSigned", None),
+            ("InitialsDate", None),
+        ];
+        for (name, expected) in names {
+            assert_eq!(kind_of_name(name), expected, "{name}");
+        }
     }
 }

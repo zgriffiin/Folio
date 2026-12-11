@@ -2,9 +2,9 @@
 //! the window never waits for the disk. Follows `settings_writer.rs`.
 
 use crate::signers::{self, Picture, Signers};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How long closing the window waits for signers that are still being written.
 const WAIT_AT_EXIT: Duration = Duration::from_secs(3);
@@ -61,17 +61,34 @@ pub struct SignersWriter {
     finished: Receiver<()>,
 }
 
+/// Renames a signers file that could not be read to a name of its own beside it, so writing a new
+/// list keeps what the file holds: the problem may have been brief and the file whole.
+fn set_aside(path: &Path) -> Result<(), String> {
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let aside = path.with_file_name(format!("signers-unreadable-{secs}.json"));
+    match std::fs::rename(path, aside) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!(
+            "Folio couldn't rename your old signatures file to keep it. {e}"
+        )),
+        _ => Ok(()),
+    }
+}
+
 impl SignersWriter {
-    /// `wake` is called after a list could not be written, so the window shows the message.
-    pub fn start(path: PathBuf, wake: impl Fn() + Send + 'static) -> std::io::Result<Self> {
+    /// `wake` is called after a list could not be written, so the window shows the message. With
+    /// `unreadable`, the file there could not be read, so it is set aside before the first write.
+    pub fn start(path: PathBuf, unreadable: bool, wake: impl Fn() + Send + 'static) -> std::io::Result<Self> {
         let (lists, queue) = channel::<Signers>();
         let (problem_sender, problems) = channel();
         let (finished_sender, finished) = channel();
         std::thread::Builder::new().name("signers-save".into()).spawn(move || {
+            let mut unreadable = unreadable;
             while let Ok(list) = queue.recv() {
                 // Only the newest list matters; older ones still queued are skipped.
                 let list = queue.try_iter().last().unwrap_or(list);
-                if let Err(error) = signers::save(&path, &list) {
+                let set_aside = if unreadable { set_aside(&path) } else { Ok(()) };
+                unreadable &= set_aside.is_err();
+                if let Err(error) = set_aside.and_then(|()| signers::save(&path, &list)) {
                     let _ = problem_sender.send(format!("Couldn't save your signatures. {error}"));
                     wake();
                 }

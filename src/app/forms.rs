@@ -8,7 +8,7 @@
 use super::App;
 use super::signed::PlaceKey;
 use crate::doc::{Edit, PageRef, SourceId};
-use crate::engine::{Change, Field, Opened};
+use crate::engine::{Change, Field, FieldKind, Fill, FillValue, Opened};
 use crate::worker::Command;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -42,15 +42,37 @@ impl FieldCache {
         self.stand_ins.retain(|(s, _), _| used.contains(s));
     }
 
-    /// Shows the fields of `from` for the pages of `to` until those are read.
-    fn carry(&mut self, from: SourceId, to: SourceId) {
-        let carried: Vec<_> = self
-            .pages
-            .iter()
-            .filter(|((s, _), _)| *s == from)
-            .filter_map(|((_, i), f)| Some(((to, *i), f.clone()?)))
-            .collect();
+    /// Shows the fields of `from` for the pages of `to` until those are read, with `made`, the
+    /// change that made `to`, if it filled a field. A page of `from` not read yet passes on its
+    /// own stand-in, so quick changes one after another leave no page without fields.
+    fn carry(&mut self, from: SourceId, to: SourceId, made: Option<&Change>) {
+        let stood_in = self.stand_ins.iter().filter(|((s, _), _)| *s == from);
+        let mut carried: HashMap<_, _> = stood_in.map(|((_, i), f)| ((to, *i), f.clone())).collect();
+        let read = self.pages.iter().filter(|((s, _), _)| *s == from);
+        carried.extend(read.filter_map(|((_, i), f)| Some(((to, *i), f.clone()?))));
         self.stand_ins.extend(carried);
+        if let Some(Change::Fill(fill)) = made
+            && let Some(fields) = self.stand_ins.get_mut(&(to, fill.index))
+        {
+            filled(fields, fill);
+        }
+    }
+}
+
+/// Puts the value of `fill` into `fields`, the fields of its page: into every widget of its field.
+/// A radio button turned on turns the others of its group off.
+fn filled(fields: &mut Arc<Vec<Field>>, fill: &Fill) {
+    let Some(name) = fields.iter().find(|f| f.annot == fill.annot).map(|f| f.name.clone()) else {
+        return;
+    };
+    for field in Arc::make_mut(fields).iter_mut().filter(|f| f.name == name) {
+        let target = field.annot == fill.annot;
+        match &fill.value {
+            FillValue::Text(value) | FillValue::Choice(value) => field.value.clone_from(value),
+            FillValue::On(on) if target => field.on = *on,
+            FillValue::On(true) if field.kind == FieldKind::Radio => field.on = false,
+            FillValue::On(_) => {}
+        }
     }
 }
 
@@ -90,7 +112,7 @@ impl App {
             return None;
         }
         let key = (page.source, page.index);
-        match self.fields.pages.get(&key) {
+        let fields = match self.fields.pages.get(&key) {
             Some(Some(fields)) => Some(fields.clone()),
             Some(None) => self.fields.stand_ins.get(&key).cloned(),
             None => {
@@ -101,7 +123,23 @@ impl App {
                 });
                 self.fields.stand_ins.get(&key).cloned()
             }
+        };
+        fields.map(|fields| self.with_waiting_fills(page, fields))
+    }
+
+    /// `fields`, of `page`, with the fills of the page that are not made yet, so the fields act
+    /// on the new value at once: a quick second click on a check box takes the tick off again.
+    /// The source's own fields stay as they are, for undo.
+    fn with_waiting_fills(&self, page: PageRef, mut fields: Arc<Vec<Field>>) -> Arc<Vec<Field>> {
+        let waiting = self.changes.queues.values().flatten();
+        for (_, change, _) in waiting.filter(|(source, _, _)| *source == page.source) {
+            if let Change::Fill(fill) = change
+                && fill.index == page.index
+            {
+                filled(&mut fields, fill);
+            }
         }
+        fields
     }
 
     pub(super) fn fields_read(&mut self, source: SourceId, index: u32, result: Result<Vec<Field>, String>) {
@@ -121,7 +159,13 @@ impl App {
     /// Asks for a changed copy of `page`'s source for the active tab. `signs` is the place to sign
     /// that a mark in the change is put in.
     pub(crate) fn change_page(&mut self, page: PageRef, change: Change, signs: Option<PlaceKey>) {
-        let Some(tab) = self.tab().map(|t| t.id) else { return };
+        if let Some(tab) = self.tab().map(|t| t.id) {
+            self.change_tab_page(tab, page, change, signs);
+        }
+    }
+
+    /// `change_page` for the tab `tab`, which need not be the active one.
+    pub(crate) fn change_tab_page(&mut self, tab: u64, page: PageRef, change: Change, signs: Option<PlaceKey>) {
         let queue = self.changes.queues.entry(tab).or_default();
         queue.push_back((page.source, change, signs));
         if queue.len() == 1 {
@@ -138,9 +182,9 @@ impl App {
     /// The worker made a changed copy of `from` for tab `tab`: show the tab's pages from it.
     pub(super) fn changed(&mut self, tab: u64, from: SourceId, result: Result<Opened, String>) {
         let queue = self.changes.queues.entry(tab).or_default();
-        let signs = queue.pop_front().and_then(|(_, _, signs)| signs);
+        let (made, signs) = queue.pop_front().map(|(_, change, signs)| (change, signs)).unzip();
         match result {
-            Ok(opened) => self.swap_in((tab, from, signs), opened),
+            Ok(opened) => self.swap_in((tab, from, signs.flatten()), made.as_ref(), opened),
             Err(error) => self.tell(format!("Could not change the page. {error}"), true),
         }
         if self.changes.queues.get(&tab).is_some_and(VecDeque::is_empty) {
@@ -177,7 +221,13 @@ impl App {
         tab.doc.is_modified() || self.changes.has(tab.id)
     }
 
-    fn swap_in(&mut self, (tab, from, signs): (u64, SourceId, Option<PlaceKey>), opened: Opened) {
+    /// `made` is the change that made the copy.
+    fn swap_in(
+        &mut self,
+        (tab, from, signs): (u64, SourceId, Option<PlaceKey>),
+        made: Option<&Change>,
+        opened: Opened,
+    ) {
         let to = opened.id;
         self.fields.add_source(&opened);
         self.sizes.insert(to, opened.sizes);
@@ -191,7 +241,7 @@ impl App {
         }
         self.textures.carry(from, to);
         self.texts.carry(from, to);
-        self.fields.carry(from, to);
+        self.fields.carry(from, to, made);
         self.signing.spots.carry(from, to);
         self.signing.signed.swapped(tab, from, to, signs);
         for (source, _, _) in self.changes.queues.get_mut(&tab).into_iter().flatten() {

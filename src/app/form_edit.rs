@@ -2,8 +2,9 @@
 //! open, and moving from field to field with Tab. Drawing lives in `ui_form` and
 //! `ui_form_edit`.
 //!
-//! This state belongs to the active tab and to the page list as it is: a page edit, undo, redo
-//! or a switch to another tab closes the editor and the list, and nothing is filled in then.
+//! This state belongs to the active tab and to the page list as it is: a page edit, undo or redo
+//! closes the editor and the list, and nothing is filled in then. A switch to another tab, or
+//! closing a tab or the window, fills in the text of the open editor first.
 //! A filled field swaps the tab's source PDF for a changed copy, which keeps page positions, so
 //! it leaves the state as it is.
 
@@ -88,9 +89,10 @@ impl App {
         self.form.editing.is_some() || self.form.choosing.is_some()
     }
 
-    /// Drops the form state of another tab.
+    /// Drops the form state of another tab. Text in its open editor is filled in first.
     pub(crate) fn form_for_tab(&mut self, tab: u64) {
         if self.form.tab != tab {
+            self.finish_editing(true);
             self.form.reset();
             self.form.tab = tab;
         }
@@ -124,13 +126,28 @@ impl App {
         });
     }
 
-    /// Closes the editor, and fills the field in when `commit` and the text changed.
+    /// Closes the editor, and fills the field in when `commit` and the text changed. The field
+    /// is in the editor's own tab, which may no longer be the active one.
     pub(crate) fn finish_editing(&mut self, commit: bool) {
         let Some(editing) = self.form.editing.take() else {
             return;
         };
-        if commit && editing.text != editing.original {
-            self.fill_field(editing.position, editing.annot, FillValue::Text(editing.text));
+        if !commit || editing.text == editing.original {
+            return;
+        }
+        let tab = self.form.tab;
+        let page = self
+            .tabs
+            .iter()
+            .find(|t| t.id == tab)
+            .and_then(|t| t.doc.pages().get(editing.position).copied());
+        if let Some(page) = page {
+            let fill = Fill {
+                index: page.index,
+                annot: editing.annot,
+                value: FillValue::Text(editing.text),
+            };
+            self.change_tab_page(tab, page, Change::Fill(fill), None);
         }
     }
 

@@ -9,7 +9,7 @@ use egui::accesskit::Toggled;
 use egui::{Key, Modifiers, Rect, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use folio::app::App;
+use folio::app::{Action, App};
 use folio::doc::PageRef;
 use folio::engine::Library;
 use std::path::Path;
@@ -123,6 +123,74 @@ fn closing_right_after_a_tick_asks_to_save_and_the_save_keeps_the_tick() {
         .find(|f| f.name == "agree")
         .unwrap();
     assert!(agree.on, "the saved file has the tick");
+}
+
+/// A field shows its new value at once, before the change is made, so a quick second click
+/// takes a tick off again, and an editor opened again starts from the new text.
+#[test]
+fn a_field_acts_on_its_new_value_before_the_change_is_made() {
+    let (mut harness, path) = open("forms-quick");
+    // Two frames: the fields of the changed copy are not read before the second.
+    harness.get_by_label("Field agree").click();
+    harness.run_steps(2);
+    assert!(is_on(&harness, "Field agree"), "the tick shows at once");
+    harness.get_by_label("Field agree").click();
+    harness.run_steps(2);
+    assert!(!is_on(&harness, "Field agree"), "a second click takes it off");
+    harness.get_by_label("Field choice 2").click();
+    harness.run_steps(2);
+    assert!(is_on(&harness, "Field choice 2") && !is_on(&harness, "Field choice 1"));
+
+    edit(&mut harness, "name");
+    harness.get_by_label("Editing field name").type_text("Ann");
+    harness.key_press(Key::Enter);
+    harness.run_steps(2);
+    assert_eq!(value(&harness, "Field name").as_deref(), Some("Ann"));
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    wait_until(&mut harness, "the save", |h| {
+        !h.state().is_busy() && h.query_by_label(UNSAVED).is_none()
+    });
+    let mut lib = Library::new().unwrap();
+    let id = lib.open(&path).unwrap().id;
+    let fields = lib.fields(id, 0).unwrap();
+    let on = |name: &str| {
+        fields
+            .iter()
+            .filter(|f| f.name == name)
+            .map(|f| f.on)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!((on("agree"), on("choice")), (vec![false], vec![false, true]));
+    assert_eq!(saved_value(&path, "name"), "Ann");
+}
+
+/// Text typed into a field whose editor is still open is a change too: closing the window asks
+/// to save it, and a file opened in a new tab leaves it filled in.
+#[test]
+fn text_still_in_the_editor_is_kept_when_the_window_closes_or_another_file_opens() {
+    let (mut harness, _) = open("forms-typed");
+    edit(&mut harness, "name");
+    harness.get_by_label("Editing field name").type_text("Ann");
+    harness.run_steps(2);
+    request_window_close(&mut harness);
+    wait_for(&mut harness, "Save changes before closing?");
+    harness.key_press(Key::Escape);
+    wait_until(&mut harness, "the name to be filled in", |h| {
+        value(h, "Field name").as_deref() == Some("Ann")
+    });
+
+    edit(&mut harness, "city");
+    harness.get_by_label("Editing field city").type_text("Oslo");
+    harness.run_steps(2);
+    let other = make_pdfs("forms-typed-other", &[("other.pdf", &[300.0])]);
+    harness.state_mut().push_action(Action::Open(other));
+    wait_for(&mut harness, "Close other.pdf");
+    harness.get_by_label(UNSAVED).click();
+    wait_until(&mut harness, "the city to be filled in", |h| {
+        let city = h.query_all_by_label("Field city").next();
+        city.and_then(|c| c.value()).as_deref() == Some("Oslo")
+    });
 }
 
 #[test]

@@ -8,7 +8,7 @@ use common::form::{has_ink, write_form};
 use common::*;
 use egui::{Key, Modifiers, Rect, pos2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use folio::app::{Action, App, Zoom};
 use folio::doc::PageRef;
 use folio::engine::{Library, PageSize};
@@ -145,6 +145,43 @@ fn next_place_to_sign_and_enter_sign_the_first_line_and_undo_takes_it_off() {
     wait_for(&mut harness, "3 places to sign");
     assert!(harness.query_by_label(TAG).is_some(), "undo brought the tag back");
     assert!(!saved_ink(&mut harness, &pdf, spots[0]), "undo took the ink off");
+}
+
+/// Deleting a signer in the Signatures window leaves the bar on the person chosen there.
+#[test]
+fn deleting_another_signer_keeps_the_one_chosen_in_the_bar() {
+    let dir = test_folder("folio-e2e-sign", "delete-other");
+    let signer = |name: &str| Signer {
+        name: name.into(),
+        signature: Some(mark(4.0)),
+        initials: None,
+    };
+    let signers = Signers {
+        list: vec![signer("Alex"), signer("Sam"), signer("Cy")],
+        default: 0,
+    };
+    save(&dir.join("signers.json"), &signers).unwrap();
+    let mut harness = start_with(vec![contract("sign-delete-other")], Some(dir.join("settings.txt")));
+    wait_until(&mut harness, "the signers to load", |h| h.state().signers().is_some());
+    harness.get_by_label("Fill & Sign").click();
+    wait_for(&mut harness, "Signing as");
+    harness.get_by_label("Signing as").click();
+    wait_for(&mut harness, "Sam");
+    harness.get_by_label("Sam").click();
+    harness.run_steps(2);
+
+    harness.state_mut().push_action(Action::OpenSigners);
+    wait_for(&mut harness, "Add signer");
+    harness.query_all_by_label("Delete signer").next().unwrap().click();
+    wait_for(&mut harness, "Delete Alex? Their signature and initials will be gone.");
+    harness.get_by_label("Delete").click();
+    wait_until(&mut harness, "Alex to go", |h| {
+        h.state().signers().unwrap().list.len() == 2
+    });
+    harness.get_by_label("Close").click();
+    harness.run_steps(2);
+    let shown = harness.get_by_label("Signing as").accesskit_node().value();
+    assert_eq!(shown.as_deref(), Some("Sam"));
 }
 
 #[test]

@@ -234,6 +234,56 @@ fn a_saved_form_keeps_nothing_of_removed_pages_or_replaced_values() {
     );
 }
 
+/// A removed page's field goes from a saved form even when its widget names no page, or names a
+/// kept page by mistake: the widget is in the removed page's annotations.
+#[test]
+fn a_removed_pages_field_goes_whatever_page_its_widget_names() {
+    for named in ["", "/P 3 0 R"] {
+        let gone = format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (ssn) /V (SSN-123-45) /F 4 {named} /Rect [72 650 300 674] >>"
+        );
+        let pdf = raw_pdf(&[
+            b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] >> >>",
+            b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+            b"<< /Type /Page /Parent 2 0 R /Annots [5 0 R] >>",
+            b"<< /Type /Page /Parent 2 0 R /Annots [6 0 R] >>",
+            b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /F 4 /Rect [72 700 300 724] >>",
+            gone.as_bytes(),
+        ]);
+        let mut lib = Library::new().unwrap();
+        let id = lib.open_bytes(pdf).unwrap().id;
+        let saved = lib.build(&[PageRef::new(id, 0)]).unwrap();
+        assert!(!contains(&saved, b"SSN-123-45"), "widget with {named:?}");
+        let saved = lib.open_bytes(saved).unwrap().id;
+        assert_eq!(summary(&lib, saved, 0).len(), 1, "the kept field stays");
+    }
+}
+
+/// Issue #14: a form page that shows twice does not cost the pages next to it their fields.
+#[test]
+fn pages_next_to_a_page_that_shows_twice_keep_their_fields() {
+    let pdf = raw_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R 7 0 R 8 0 R] >> >>",
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 612 792] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [6 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [7 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [8 0 R] >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (a) /F 4 /P 3 0 R /Rect [72 700 300 724] >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (b) /F 4 /P 4 0 R /Rect [72 700 300 724] >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (c) /F 4 /P 5 0 R /Rect [72 700 300 724] >>",
+    ]);
+    let mut lib = Library::new().unwrap();
+    let id = lib.open_bytes(pdf).unwrap().id;
+    let pages = [1, 0, 1, 2].map(|i| PageRef::new(id, i));
+    let saved = lib.open_bytes(lib.build(&pages).unwrap()).unwrap();
+    for (index, name) in [(1, "a"), (3, "c")] {
+        let fields = summary(&lib, saved.id, index);
+        assert_eq!(fields.first().map(|f| f.0.as_str()), Some(name), "page {index}");
+        // The field is still in the form, so it can be filled in.
+        fill_text(&mut lib, saved.id, index, "x");
+    }
+}
+
 /// A form whose list of pages is damaged, so the removed page's fields cannot be taken out, is not
 /// saved without that page; it is saved as it is when no page is removed.
 #[test]

@@ -4,7 +4,7 @@
 //! which may have widgets on several pages. PDFium's API sets values only on the widget, so the
 //! field is found and set here.
 
-use super::{failed, form_mut, resolve, save};
+use super::{annots, failed, form_mut, resolve, save};
 use crate::engine::form::{Fill, FillValue};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use std::collections::{HashMap, HashSet};
@@ -68,13 +68,6 @@ fn dict(doc: &Document, id: ObjectId) -> Result<&Dictionary, String> {
 
 fn dict_mut(doc: &mut Document, id: ObjectId) -> Result<&mut Dictionary, String> {
     doc.get_dictionary_mut(id).map_err(failed)
-}
-
-/// The references in a page's list of annotations, `list`.
-fn annots(doc: &Document, list: Option<&Object>) -> Vec<ObjectId> {
-    let list = list.and_then(|a| resolve(doc, a)).and_then(|a| a.as_array().ok());
-    list.map(|list| list.iter().filter_map(|a| a.as_reference().ok()).collect())
-        .unwrap_or_default()
 }
 
 fn widget(doc: &Document, page: ObjectId, annot: u32) -> Result<ObjectId, String> {

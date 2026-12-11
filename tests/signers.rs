@@ -99,6 +99,25 @@ fn a_damaged_file_is_reported_and_kept() {
     drop(harness);
     let text = std::fs::read(&file).unwrap();
     assert!(text.ends_with(b"{\"na"), "the damaged file is left as it was");
+
+    // A change keeps the file that could not be read under another name, as the problem
+    // may have been brief and the file whole.
+    let mut harness = start_with(Vec::new(), Some(dir.join("settings.txt")));
+    wait_until(&mut harness, "the signers to load", |h| h.state().signers().is_some());
+    harness.state_mut().push_action(Action::OpenSigners);
+    wait_for(&mut harness, "Add signer");
+    harness.get_by_label("Add signer").click();
+    wait_for(&mut harness, "Signer name");
+    drop(harness);
+    let new = folio::signers::load(&file).unwrap().unwrap();
+    assert_eq!(new.list.len(), 1, "the new list is written");
+    let kept: Vec<Vec<u8>> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("signers-unreadable-"))
+        .map(|entry| std::fs::read(entry.path()).unwrap())
+        .collect();
+    assert_eq!(kept, [text], "the file that could not be read is kept");
 }
 
 #[test]

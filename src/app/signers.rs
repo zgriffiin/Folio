@@ -2,7 +2,7 @@
 //!
 //! The list is read in the background when Folio starts and written in the background a
 //! moment after each change. A file that cannot be read is left as it is until the user changes
-//! the signers, so a damaged file is never replaced without a word.
+//! the signers; then it is renamed and kept, never replaced, as the problem may have been brief.
 
 use super::App;
 use super::signers_io::{self, Loaded, SignersWriter};
@@ -101,6 +101,8 @@ pub(crate) struct SignerBook {
     /// The signers file; `None` keeps the list for this run only.
     path: Option<PathBuf>,
     writer: Option<SignersWriter>,
+    /// The file could not be read, so the first write sets it aside.
+    unreadable: bool,
     /// When the list last changed, while it is not yet sent to be written.
     unsaved_since: Option<Instant>,
     ctx: egui::Context,
@@ -129,6 +131,7 @@ impl SignerBook {
             loading,
             path,
             writer: None,
+            unreadable: false,
             unsaved_since: None,
             ctx: ctx.clone(),
             open: false,
@@ -150,7 +153,7 @@ impl SignerBook {
         }
         if self.writer.is_none() {
             let ctx = self.ctx.clone();
-            let writer = SignersWriter::start(path.clone(), move || ctx.request_repaint());
+            let writer = SignersWriter::start(path.clone(), self.unreadable, move || ctx.request_repaint());
             self.writer = Some(writer.map_err(|e| format!("Couldn't save your signatures. {e}"))?);
         }
         if let Some(writer) = &self.writer {
@@ -223,7 +226,15 @@ impl App {
                 self.signers.asking = None;
                 // A new name or default leaves the pictures where they are.
                 let moved = !matches!(edit, SignerAction::Renamed | SignerAction::SetDefault(_));
+                let deleted = if let SignerAction::Delete(i) = edit {
+                    Some(i)
+                } else {
+                    None
+                };
                 if self.signers.edit(edit) {
+                    if let Some(i) = deleted {
+                        self.signing.chosen = after_delete(self.signing.chosen, i);
+                    }
                     self.signers_changed(moved);
                 }
             }
@@ -312,9 +323,10 @@ impl App {
             Ok(list) => self.signers.list = Some(list.unwrap_or_default()),
             Err(error) => {
                 self.signers.list = Some(Signers::default());
+                self.signers.unreadable = true;
                 self.tell(
                     format!(
-                        "Couldn't read your saved signatures. {error} Folio keeps the file as it is until you change your signers."
+                        "Couldn't read your saved signatures. {error} If you change your signers, Folio keeps the old file beside the new one, under a name that starts with \"signers-unreadable\"."
                     ),
                     true,
                 );
@@ -345,6 +357,13 @@ impl App {
             }
         }
     }
+}
+
+/// The signer chosen in the bar after signer `deleted` is deleted: the same person, or, with that
+/// person gone, none, so the bar shows the default.
+fn after_delete(chosen: Option<usize>, deleted: usize) -> Option<usize> {
+    let chosen = chosen.filter(|&c| c != deleted)?;
+    Some(if chosen > deleted { chosen - 1 } else { chosen })
 }
 
 /// Asks for a picture of a signature. `None` means the user cancelled.

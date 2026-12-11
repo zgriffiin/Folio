@@ -26,14 +26,42 @@ fn failed(error: impl std::fmt::Display) -> String {
 /// reference stays a reference: the page still shares the fonts, pictures and layers themselves.
 pub(super) fn own_page_entries(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut doc = Document::load_mem(bytes).map_err(failed)?;
+    give_own_entries(&mut doc)?;
+    save(&mut doc)
+}
+
+/// The bytes of `own_page_entries`, or `bytes` as they are when that fails, and the annotations
+/// of each page, in order. PDFium keeps the numbers of the objects when it saves, so these name
+/// the same annotations in the PDF that PDFium makes from the bytes.
+pub(super) fn arranged_base(bytes: Vec<u8>) -> (Vec<u8>, Vec<Vec<ObjectId>>) {
+    let Ok(mut doc) = Document::load_mem(&bytes) else {
+        return (bytes, Vec::new());
+    };
+    let page_annots = doc
+        .page_iter()
+        .map(|page| annots(&doc, doc.get_dictionary(page).ok().and_then(|p| p.get(b"Annots").ok())))
+        .collect();
+    let owned = give_own_entries(&mut doc).and_then(|()| save(&mut doc));
+    (owned.unwrap_or(bytes), page_annots)
+}
+
+/// The references in a page's list of annotations, `list`.
+fn annots(doc: &Document, list: Option<&Object>) -> Vec<ObjectId> {
+    let list = list.and_then(|a| resolve(doc, a)).and_then(|a| a.as_array().ok());
+    list.map(|list| list.iter().filter_map(|a| a.as_reference().ok()).collect())
+        .unwrap_or_default()
+}
+
+/// The work of `own_page_entries`, on a PDF already read.
+fn give_own_entries(doc: &mut Document) -> Result<(), String> {
     let pages: Vec<ObjectId> = doc.page_iter().collect();
     let mut copied = 0;
     for page in pages {
         let inherited: Vec<(&[u8], Object)> = INHERITED
             .iter()
-            .filter_map(|&key| inherited(&doc, page, key).map(|value| (key, value)))
+            .filter_map(|&key| inherited(doc, page, key).map(|value| (key, value)))
             .collect();
-        let contents = shared_contents(&doc, page);
+        let contents = shared_contents(doc, page);
         copied += inherited.iter().map(|(_, value)| size(value)).sum::<usize>();
         copied += contents.as_ref().map_or(0, size);
         if copied > MAX_COPIED {
@@ -47,7 +75,7 @@ pub(super) fn own_page_entries(bytes: &[u8]) -> Result<Vec<u8>, String> {
             dict.set("Contents", contents);
         }
     }
-    save(&mut doc)
+    Ok(())
 }
 
 /// The bytes of `doc`, without the objects nothing refers to, such as a look that a new one

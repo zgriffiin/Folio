@@ -118,7 +118,7 @@ fn a_picture_keeps_its_see_through_part() {
 }
 
 /// The places to sign: a signature field by its name, and on a page without fields, a
-/// "Signature" label with a typed or drawn line beside it, and an "Initials" label.
+/// "Signature" label with a typed line beside it, and an "Initials" label.
 #[test]
 fn places_to_sign_are_found_by_field_and_by_label() {
     let mut lib = Library::new().unwrap();
@@ -132,7 +132,9 @@ fn places_to_sign_are_found_by_field_and_by_label() {
 
     let lines: &[(f32, f32, f32, &str)] = &[
         (72.0, 200.0, 12.0, "Borrower Signature ____________________"),
+        (72.0, 300.0, 12.0, "Signature ______________ Date Signed __________"),
         (72.0, 400.0, 12.0, "Initials: __________"),
+        (72.0, 500.0, 12.0, "Date Signed: __________"),
         (72.0, 600.0, 12.0, "Please read carefully"),
     ];
     let typed = lib.text_pdf(LETTER, 0, &[lines]).unwrap();
@@ -143,12 +145,20 @@ fn places_to_sign_are_found_by_field_and_by_label() {
         .into_iter()
         .map(|s| (s.kind, s.line, s.label))
         .collect();
+    // Date lines are not places to sign, even beside a signature on the same row.
     assert_eq!(
         found,
         [
             (SpotKind::Signature, true, "Borrower Signature".to_string()),
+            (SpotKind::Signature, true, "Signature".to_string()),
             (SpotKind::Initials, true, "Initials:".to_string()),
         ]
+    );
+    let beside_date = &lib.spots(typed, 0).unwrap()[1];
+    assert!(
+        beside_date.rect.max.x < 240.0,
+        "the place is the line after \"Signature\", not the date's: {:?}",
+        beside_date.rect
     );
     let spot = &lib.spots(typed, 0).unwrap()[0];
     assert!(
@@ -161,26 +171,31 @@ fn places_to_sign_are_found_by_field_and_by_label() {
         "it sits on the line: {:?}",
         spot.rect
     );
-
-    let drawn = drawn_line_pdf();
-    let drawn = lib.open_bytes(drawn).unwrap().id;
-    let spots = lib.spots(drawn, 0).unwrap();
-    assert_eq!(spots.len(), 1);
-    assert_eq!(spots[0].label, "Co-Borrower Signature");
-    assert!(
-        (spots[0].rect.max.y - 492.0).abs() < 3.0 && spots[0].rect.min.x < 80.0,
-        "{:?}",
-        spots[0].rect
-    );
 }
 
-/// A drawn line from 72 to 300 points across, 300 points from the bottom, with the label
-/// "Co-Borrower Signature" under it.
-fn drawn_line_pdf() -> Vec<u8> {
-    let content = stream(
-        "",
-        b"0 G 1 w 72 300 m 300 300 l S BT /F1 10 Tf 72 286 Td (Co-Borrower Signature) Tj ET",
-    );
+/// A drawn line is a place to sign by the label under it: alone, or with a date further along
+/// the row after typed spaces.
+#[test]
+fn a_drawn_line_is_found_by_the_label_under_it() {
+    let mut lib = Library::new().unwrap();
+    for label in ["Co-Borrower Signature", "Co-Borrower Signature                    Date"] {
+        let drawn = drawn_line_pdf(label);
+        let drawn = lib.open_bytes(drawn).unwrap().id;
+        let spots = lib.spots(drawn, 0).unwrap();
+        assert_eq!(spots.len(), 1, "{label}");
+        assert_eq!(spots[0].label, "Co-Borrower Signature");
+        assert!(
+            (spots[0].rect.max.y - 492.0).abs() < 3.0 && spots[0].rect.min.x < 80.0,
+            "{:?}",
+            spots[0].rect
+        );
+    }
+}
+
+/// A drawn line from 72 to 300 points across, 300 points from the bottom, with `label` under it.
+fn drawn_line_pdf(label: &str) -> Vec<u8> {
+    let content = format!("0 G 1 w 72 300 m 300 300 l S BT /F1 10 Tf 72 286 Td ({label}) Tj ET");
+    let content = stream("", content.as_bytes());
     raw_pdf(&[
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",

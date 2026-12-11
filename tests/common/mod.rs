@@ -121,6 +121,17 @@ pub fn start(files: Vec<PathBuf>) -> Harness<'static, App> {
     start_with(files, None)
 }
 
+/// Asks to close the window, as its close button does.
+pub fn request_window_close(harness: &mut Harness<'_, App>) {
+    harness
+        .input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(egui::ViewportEvent::Close);
+}
+
 /// Stands in for GitHub in the update check: it never connects, finds `found`, and records
 /// what Folio asked of it.
 #[derive(Default)]
