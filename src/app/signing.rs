@@ -231,6 +231,14 @@ impl App {
         self.signing.placing = None;
     }
 
+    /// Chooses signer `i` in the bar. A mark being placed is the signer's before, so it goes.
+    pub(crate) fn choose_signer(&mut self, i: usize) {
+        if self.signer_choice() != Some(i) {
+            self.cancel_placing();
+        }
+        self.signing.chosen = Some(i);
+    }
+
     /// Goes to the place to sign after the last one visited, and starts placing there.
     pub(crate) fn next_place(&mut self) {
         self.signing.go = true;

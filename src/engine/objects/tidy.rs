@@ -33,7 +33,39 @@ pub(in crate::engine) fn without_removed_pages(
     if let Ok(form) = form_mut(&mut doc) {
         form.remove(b"XFA");
     }
+    drop_page_guides(&mut doc)?;
     save(&mut doc)
+}
+
+/// Takes out what describes or leads to pages, and can hold their words: the tags of a tagged
+/// PDF, with their alternative text, the bookmarks, the named places and the article threads.
+/// A save that copies pages into a new PDF keeps none of them either.
+fn drop_page_guides(doc: &mut Document) -> Result<(), String> {
+    let catalog = doc.catalog_mut().map_err(failed)?;
+    for key in [
+        b"StructTreeRoot".as_slice(),
+        b"MarkInfo",
+        b"Outlines",
+        b"Dests",
+        b"Threads",
+    ] {
+        catalog.remove(key);
+    }
+    let names = catalog.get(b"Names").ok().cloned();
+    let names = match names {
+        Some(Object::Reference(id)) => doc.get_dictionary_mut(id).ok(),
+        Some(_) => doc
+            .catalog_mut()
+            .map_err(failed)?
+            .get_mut(b"Names")
+            .and_then(Object::as_dict_mut)
+            .ok(),
+        None => None,
+    };
+    if let Some(names) = names {
+        names.remove(b"Dests");
+    }
+    Ok(())
 }
 
 /// The annotations of the pages. Pages may share one list, so each list is read once.

@@ -5,8 +5,8 @@
 //! undo works like for any other change. A tab's changes run one at a time, in order: each one
 //! starts from the copy the one before made.
 
-use super::App;
 use super::signed::PlaceKey;
+use super::{App, Closing};
 use crate::doc::{Edit, PageRef, SourceId};
 use crate::engine::{Change, Field, FieldKind, Fill, FillValue, Opened};
 use crate::worker::Command;
@@ -185,15 +185,36 @@ impl App {
         let (made, signs) = queue.pop_front().map(|(_, change, signs)| (change, signs)).unzip();
         match result {
             Ok(opened) => self.swap_in((tab, from, signs.flatten()), made.as_ref(), opened),
-            Err(error) => self.tell(format!("Could not change the page. {error}"), true),
+            Err(error) => self.change_failed(tab, &error),
         }
         if self.changes.queues.get(&tab).is_some_and(VecDeque::is_empty) {
             self.changes.queues.remove(&tab);
             self.send_waiting_saves(tab);
+            self.print_waiting(tab);
         } else {
             self.send_change(tab);
         }
         self.release_unused_sources();
+    }
+
+    /// Starts the print that waited for the changes of tab `tab`, if that tab is still shown.
+    fn print_waiting(&mut self, tab: u64) {
+        if self.print_after_changes.take_if(|t| *t == tab).is_some() && self.tab().is_some_and(|t| t.id == tab) {
+            self.print();
+        }
+    }
+
+    /// A change to tab `tab` could not be made. A save that waited for it still runs, but the tab,
+    /// or the window, that was to close stays open, and the question whether to save it goes: the
+    /// user sees what is not in the file, and can close again.
+    fn change_failed(&mut self, tab: u64, error: &str) {
+        self.close_after_save.remove(&tab);
+        self.quit_after_saves = None;
+        self.cancel_update();
+        if matches!(self.closing, Some(Closing::App)) || matches!(self.closing, Some(Closing::Tab(t)) if t == tab) {
+            self.closing = None;
+        }
+        self.tell(format!("Could not change the page. {error}"), true);
     }
 
     /// Starts the saves that waited for the tab's changes, with the pages as they are now.

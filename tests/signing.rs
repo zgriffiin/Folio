@@ -257,6 +257,25 @@ fn a_mark_can_be_moved_before_it_is_placed() {
     assert!(!saved_ink(&mut harness, &pdf, points(old)), "none at the old one");
 }
 
+/// Choosing another signer while a mark is being placed stops placing it, as the mark being
+/// placed is the first signer's.
+#[test]
+fn choosing_another_signer_stops_placing_the_first_signers_mark() {
+    let pdf = make_sized_pdf("sign-switch", "blank.pdf", &[(612.0, 792.0)]);
+    let mut harness = start_signing(pdf, "switch", true);
+    harness.get_by_label("Fill & Sign").click();
+    wait_for(&mut harness, "Sign");
+    harness.get_by_label("Sign").click();
+    wait_for(&mut harness, "Signature being placed");
+    harness.get_by_label("Signing as").click();
+    wait_for(&mut harness, "Sam");
+    assert!(harness.query_by_label("Signature being placed").is_some());
+    harness.get_by_label("Sam").click();
+    wait_until(&mut harness, "placing to stop", |h| {
+        h.query_by_label("Signature being placed").is_none()
+    });
+}
+
 #[test]
 fn a_form_opens_the_bar_and_clicking_its_signature_field_places_a_mark_there() {
     let pdf = write_form("sign-field");

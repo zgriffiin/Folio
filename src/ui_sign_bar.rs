@@ -52,7 +52,7 @@ pub fn bar(app: &mut App, ui: &mut Ui, p: &Palette) {
         });
     for action in todo {
         match action {
-            Do::Choose(i) => app.signing.chosen = Some(i),
+            Do::Choose(i) => app.choose_signer(i),
             Do::Manage => app.push_action(Action::OpenSigners),
             Do::Start(kind) => app.start_placing_here(kind),
             Do::NextPlace => app.next_place(),

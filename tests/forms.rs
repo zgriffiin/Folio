@@ -193,6 +193,74 @@ fn text_still_in_the_editor_is_kept_when_the_window_closes_or_another_file_opens
     });
 }
 
+/// A tick that cannot be put in, here in a PDF whose list of pages is damaged, is reported, and
+/// the tab that was being closed stays open, without the question whether to save it, so the
+/// user sees what is not in the file.
+#[test]
+fn a_tick_that_fails_keeps_the_tab_that_waited_to_close() {
+    let dir = test_folder("folio-e2e-forms", "tick-fails");
+    let path = dir.join("broken.pdf");
+    // Many pages, so the worker is still at the tick when the tab is closed; the list names a
+    // page that is not in the file.
+    let pages = 2000;
+    let kids: Vec<String> = (0..pages).map(|i| format!("{} 0 R", i + 5)).collect();
+    let list = format!(
+        "<< /Type /Pages /Kids [{} 99999 0 R] /Count {pages} /MediaBox [0 0 612 792] >>",
+        kids.join(" ")
+    );
+    let look = common::raw_pdf::stream("/Type /XObject /Subtype /Form /BBox [0 0 20 20]", b"0 g 0 0 20 20 re f");
+    let mut objects: Vec<&[u8]> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [3 0 R] >> >>",
+        list.as_bytes(),
+        b"<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /F 4 /P 5 0 R /Rect [72 700 92 720] /AP << /N << /Yes 4 0 R /Off 4 0 R >> >> >>",
+        &look,
+        b"<< /Type /Page /Parent 2 0 R /Annots [3 0 R] >>",
+    ];
+    objects.extend(std::iter::repeat_n(
+        b"<< /Type /Page /Parent 2 0 R >>".as_slice(),
+        pages - 1,
+    ));
+    std::fs::write(&path, common::raw_pdf::raw_pdf(&objects)).unwrap();
+    let mut harness = start(vec![path]);
+    wait_for(&mut harness, "Field agree");
+    // Both in one frame: the tick is still being put in when the tab is closed.
+    harness.get_by_label("Field agree").click();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::W);
+    wait_until(&mut harness, "the tick to fail", |h| {
+        h.query_by_label_contains("Could not change the page.").is_some()
+    });
+    wait_until(&mut harness, "the work to end", |h| !h.state().is_busy());
+    harness.run_steps(5);
+    assert!(
+        harness.query_by_label("Close broken.pdf").is_some(),
+        "the tab stays open"
+    );
+    assert!(
+        harness.query_by_label("Save changes to broken.pdf?").is_none(),
+        "there is nothing to save"
+    );
+}
+
+/// Printing right after a tick prints the page with the tick: the print waits for it.
+#[test]
+fn printing_right_after_a_tick_prints_the_tick() {
+    let (mut harness, _) = open("forms-print");
+    let fake = common::fake_print::fake(&mut harness, true);
+    for _ in 0..2 {
+        fake.permits.send(()).unwrap();
+    }
+    // Both in one frame: the worker cannot have put the tick in yet.
+    harness.get_by_label("Field agree").click();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+    wait_for(&mut harness, "Sent form.pdf to the printer.");
+    let ticked = harness.state().tab().unwrap().doc.pages().to_vec();
+    assert_eq!(
+        fake.record.lock().unwrap().pages,
+        ticked,
+        "the pages with the tick print"
+    );
+}
+
 #[test]
 fn clicking_a_radio_button_turns_it_on_and_the_other_of_its_group_off() {
     let (mut harness, _) = open("forms-radio");

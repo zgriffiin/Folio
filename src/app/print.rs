@@ -46,6 +46,14 @@ impl App {
         if !self.can_print() {
             return;
         }
+        // A field or signature still being put in prints too: the print waits for it.
+        self.finish_editing(true);
+        if let Some(id) = self.tab().map(|t| t.id)
+            && self.changes.has(id)
+        {
+            self.print_after_changes = Some(id);
+            return;
+        }
         let Some(tab) = self.tab() else { return };
         let request = Request {
             pages: tab.doc.len(),

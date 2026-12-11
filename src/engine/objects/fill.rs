@@ -4,7 +4,7 @@
 //! which may have widgets on several pages. PDFium's API sets values only on the widget, so the
 //! field is found and set here.
 
-use super::{annots, failed, form_mut, resolve, save};
+use super::{MAX_DEPTH, annots, failed, form_mut, resolve, save};
 use crate::engine::form::{Fill, FillValue};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use std::collections::{HashMap, HashSet};
@@ -147,7 +147,30 @@ fn on_state(doc: &Document, widget: ObjectId) -> Option<Vec<u8>> {
         .cloned()
 }
 
-/// Turns widget `clicked` on (with the others of its field off) or turns the field off.
+/// The field flags of a radio button group, and of radio buttons that go on and off together
+/// when they share an "on" look.
+const RADIO: i64 = 1 << 15;
+const IN_UNISON: i64 = 1 << 25;
+
+/// The flags of `field`: its own, or else those it takes from the fields above it.
+fn field_flags(doc: &Document, field: ObjectId) -> i64 {
+    let mut id = field;
+    for _ in 0..MAX_DEPTH {
+        let Ok(dict) = doc.get_dictionary(id) else { break };
+        if let Ok(flags) = dict.get(b"Ff").and_then(Object::as_i64) {
+            return flags;
+        }
+        match dict.get(b"Parent").and_then(Object::as_reference) {
+            Ok(parent) => id = parent,
+            Err(_) => break,
+        }
+    }
+    0
+}
+
+/// Turns widget `clicked` on (with the others of its field off) or turns the field off. Other
+/// widgets with the same "on" look go on too: the boxes of one check box, or radio buttons the
+/// form says go on together.
 fn set_state(
     doc: &mut Document,
     field: ObjectId,
@@ -159,9 +182,11 @@ fn set_state(
         true => on_state(doc, clicked).ok_or("This box cannot be ticked.")?,
         false => b"Off".to_vec(),
     };
+    let flags = field_flags(doc, field);
+    let alone = flags & RADIO != 0 && flags & IN_UNISON == 0;
     let looks: Vec<bool> = widgets
         .iter()
-        .map(|&w| on_state(doc, w).as_deref() == Some(&state))
+        .map(|&w| (w == clicked || !alone) && on_state(doc, w).as_deref() == Some(&state))
         .collect();
     dict_mut(doc, field)?.set("V", Object::Name(state.clone()));
     for (&widget, has_look) in widgets.iter().zip(looks) {

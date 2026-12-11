@@ -3,8 +3,8 @@
 use super::raw_pdf::{raw_pdf, stream};
 use super::test_folder;
 use egui::Rect;
-use folio::doc::PageRef;
-use folio::engine::Library;
+use folio::doc::{PageRef, SourceId};
+use folio::engine::{FieldKind, Library};
 use std::path::PathBuf;
 
 /// Two letter pages. Page 1 has, in this order: a text field, a check box whose "on" look is
@@ -50,6 +50,15 @@ pub fn has_ink(lib: &Library, page: PageRef, rect: Rect) -> bool {
         rect.max.y as usize,
     );
     (y0..y1).any(|y| (x0..x1).any(|x| bitmap.rgba[(y * bitmap.width + x) * 4] < 128))
+}
+
+/// (name, kind, value, on) of each field of a page.
+pub type Summary = (String, FieldKind, String, bool);
+
+/// The fields of page `index` of `source`, as `Summary`s.
+pub fn summary(lib: &Library, source: SourceId, index: u32) -> Vec<Summary> {
+    let fields = lib.fields(source, index).unwrap();
+    fields.into_iter().map(|f| (f.name, f.kind, f.value, f.on)).collect()
 }
 
 /// Writes the form to `form.pdf` in a folder of its own, and returns the path.

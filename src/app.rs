@@ -129,6 +129,8 @@ pub struct App {
     /// reply belongs to the front of its tab's queue.
     saving: HashMap<u64, VecDeque<Vec<PageRef>>>,
     close_after_save: HashSet<u64>,
+    /// The tab to print once its changes are made.
+    print_after_changes: Option<u64>,
     /// Close the window once all saves finish. `Some(true)` discards unsaved changes.
     quit_after_saves: Option<bool>,
     quit_ready: bool,
@@ -229,6 +231,7 @@ impl App {
             next_tab: 1,
             saving: HashMap::new(),
             close_after_save: HashSet::new(),
+            print_after_changes: None,
             quit_after_saves: None,
             quit_ready: false,
             opening: Vec::new(),
