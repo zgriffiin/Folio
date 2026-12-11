@@ -3,7 +3,7 @@
 //! form and layer settings, with its fields and annotations drawn into the page as they print.
 //! The source PDF is not changed.
 
-use super::{Library, describe};
+use super::{Library, describe, objects};
 use crate::doc::PageRef;
 use pdfium_render::prelude::*;
 use std::collections::hash_map::Entry;
@@ -37,9 +37,12 @@ impl Library {
         self.print_copies.borrow_mut().clear();
     }
 
-    /// A copy of the whole source PDF of `page`, kept until the print job ends.
+    /// A copy of the whole source PDF of `page`, kept until the print job ends. Flattening edits
+    /// a page's entries in place, so in the copy each page gets its own entries first. If lopdf
+    /// cannot read the PDF, the copy is made without that step.
     fn print_copy(&self, page: PageRef) -> Result<PdfDocument<'static>, String> {
         let bytes = self.source(page.source)?.save_to_bytes().map_err(|e| describe(&e))?;
+        let bytes = objects::own_page_entries(&bytes).unwrap_or(bytes);
         self.pdfium
             .load_pdf_from_byte_vec(bytes, None)
             .map_err(|e| describe(&e))

@@ -3,6 +3,7 @@
 //! [`Library`] is synchronous and owns every loaded PDF. The app runs it on one worker
 //! thread (see `worker.rs`), so the UI never waits for PDFium.
 
+mod objects;
 mod print;
 mod text;
 

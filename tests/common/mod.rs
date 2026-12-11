@@ -3,6 +3,7 @@
 
 pub mod fake_print;
 pub mod process;
+pub mod raw_pdf;
 
 use egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
