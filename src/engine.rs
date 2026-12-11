@@ -7,9 +7,13 @@ mod build;
 pub mod form;
 mod objects;
 mod print;
+pub mod spots;
+mod stamp;
 mod text;
 
 pub use form::{Change, Field, FieldKind, Fill, FillValue};
+pub use spots::{Spot, SpotKind, fit};
+pub use stamp::Stamp;
 
 use crate::doc::{PageRef, SourceId};
 use crate::fsutil::write_atomically;

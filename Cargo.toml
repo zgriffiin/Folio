@@ -12,8 +12,9 @@ eframe = { version = "0.37", default-features = false, features = ["accesskit", 
 egui = { version = "0.37", default-features = false }
 # The pdfium_<n> feature must match the PDFium build that scripts/get-pdfium.ps1 fetches, or be
 # pdfium-render's newest feature when it has none for that build yet (scripts/check-deps.ps1).
-# pdfium_use_win32 lets PDFium draw pages straight onto a printer (src/print/win.rs).
-pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdfium_8179", "pdfium_use_win32", "thread_safe"] }
+# pdfium_use_win32 lets PDFium draw pages straight onto a printer (src/print/win.rs). image_025
+# adds signature pictures to pages (src/engine/stamp.rs), with the image crate below.
+pdfium-render = { version = "=0.9.7", default-features = false, features = ["image_025", "pdfium_8179", "pdfium_use_win32", "thread_safe"] }
 # The type of eframe's window handle, to limit the window size (src/window_limit.rs) and to give
 # the print dialog Folio's window as its owner. The version eframe already uses.
 raw-window-handle = { version = "=0.6.2", default-features = false }

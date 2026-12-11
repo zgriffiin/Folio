@@ -39,6 +39,19 @@ impl ToShown {
         self.origin + self.x * x.value + self.y * y.value
     }
 
+    /// The opposite of [`Self::point`]: page space from points from the top-left as shown.
+    pub(super) fn to_page(&self, p: Pos2) -> (f32, f32) {
+        let d = p - self.origin;
+        let det = self.x.x * self.y.y - self.x.y * self.y.x;
+        if det.abs() < f32::EPSILON {
+            return (0.0, 0.0);
+        }
+        (
+            (d.x * self.y.y - d.y * self.y.x) / det,
+            (self.x.x * d.y - self.x.y * d.x) / det,
+        )
+    }
+
     pub(super) fn rect(&self, r: PdfRect) -> Rect {
         Rect::from_two_pos(self.point(r.left(), r.bottom()), self.point(r.right(), r.top()))
     }

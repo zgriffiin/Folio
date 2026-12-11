@@ -67,6 +67,7 @@ pub enum FillValue {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Fill(Fill),
+    Stamp(super::stamp::Stamp),
 }
 
 impl Library {
@@ -74,6 +75,7 @@ impl Library {
     pub fn change(&mut self, source: SourceId, change: &Change) -> Result<Opened, String> {
         match change {
             Change::Fill(fill) => self.fill(source, fill),
+            Change::Stamp(stamp) => self.stamp(source, stamp),
         }
     }
 
