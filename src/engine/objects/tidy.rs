@@ -101,10 +101,23 @@ fn drop_widgets(doc: &mut Document, goes: Goes<'_>) {
             form.set("CO", worked_out);
         }
     }
-    // Emptied, as PDFium empties a removed page: the tags of a tagged PDF still refer to them.
+    // Emptied, as PDFium empties a removed page: the tags of a tagged PDF still refer to them. A
+    // damaged list of fields can name other things, which stay.
     for id in dropped {
-        doc.objects.insert(id, Object::Null);
+        if doc.get_dictionary(id).is_ok_and(is_field) {
+            doc.objects.insert(id, Object::Null);
+        }
     }
+}
+
+/// Whether a dictionary is a form field or a widget.
+fn is_field(dict: &lopdf::Dictionary) -> bool {
+    dict.has(b"FT")
+        || dict.has(b"T")
+        || dict.has(b"Kids")
+        || dict
+            .get(b"Subtype")
+            .is_ok_and(|s| s == &Object::Name(b"Widget".to_vec()))
 }
 
 /// The work of `drop_widgets`: the new lists of kids are gathered, then set.

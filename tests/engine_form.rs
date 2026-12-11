@@ -161,8 +161,13 @@ fn a_check_box_turns_off_and_a_missing_field_is_an_error() {
     assert!(lib.fill(id, &missing).is_err());
 }
 
+/// Whether the PDF `bytes` holds `text`, in its streams too, which PDFium compresses.
 fn contains(bytes: &[u8], text: &[u8]) -> bool {
-    bytes.windows(text.len()).any(|w| w == text)
+    let mut doc = lopdf::Document::load_mem(bytes).unwrap();
+    doc.decompress();
+    let mut unpacked = Vec::new();
+    doc.save_to(&mut unpacked).unwrap();
+    unpacked.windows(text.len()).any(|w| w == text)
 }
 
 fn fill_text(lib: &mut Library, id: SourceId, index: u32, text: &str) -> SourceId {
@@ -205,9 +210,14 @@ fn form_listing(kids: &str, count: usize) -> Vec<u8> {
 fn a_saved_form_keeps_nothing_of_removed_pages_or_replaced_values() {
     let mut lib = Library::new().unwrap();
     let id = lib.open_bytes(two_page_form()).unwrap().id;
-    // Nothing filled in, so only the removed page takes out the XFA copy, which PDFium compresses.
+    // Nothing filled in, so only the removed page takes out the XFA copy.
     let unfilled = lib.build(&[PageRef::new(id, 0)]).unwrap();
-    assert!(!contains(&unfilled, b"/XFA"), "the XFA copy is not in the file");
+    for gone in ["PAGE-TWO-TEXT", "ID-NUMBER-1234"] {
+        assert!(
+            !contains(&unfilled, gone.as_bytes()),
+            "{gone} is not in the unfilled file"
+        );
+    }
     let first = fill_text(&mut lib, id, 0, "FIRST-ANSWER");
     let second = fill_text(&mut lib, first, 0, "SECOND-ANSWER");
     let saved = lib.build(&[PageRef::new(second, 0)]).unwrap();
@@ -235,6 +245,28 @@ fn a_damaged_form_is_not_saved_with_what_is_left_of_a_removed_page() {
     let error = lib.build(&[first]).unwrap_err();
     assert!(error.contains("removed"), "{error}");
     assert!(lib.build(&[first, PageRef::new(id, 1)]).is_ok());
+}
+
+/// A damaged list of fields that names what is not a field, here the drawing of a kept page,
+/// loses that thing from the list only, so the saved page still shows it.
+#[test]
+fn a_save_without_a_page_keeps_what_a_damaged_list_of_fields_names_besides_fields() {
+    let ink = stream("", b"0 g 0 0 612 792 re f");
+    let pdf = raw_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] >> >>",
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [7 0 R] /Contents 6 0 R >>",
+        b"<< /Type /Page /Parent 2 0 R >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (gone) /F 4 /P 4 0 R /Rect [72 700 300 724] >>",
+        &ink,
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (kept) /F 4 /P 3 0 R /Rect [72 650 300 674] >>",
+    ]);
+    let mut lib = Library::new().unwrap();
+    let id = lib.open_bytes(pdf).unwrap().id;
+    let saved = lib.build(&[PageRef::new(id, 0)]).unwrap();
+    let saved = lib.open_bytes(saved).unwrap().id;
+    let middle = Rect::from_min_max(pos2(300.0, 300.0), pos2(310.0, 310.0));
+    assert!(has_ink(&lib, PageRef::new(saved, 0), middle), "the page is still black");
 }
 
 /// A form saved with all its pages keeps its XFA copy, which some viewers need.
