@@ -6,6 +6,7 @@
 //! starts from the copy the one before made.
 
 use super::App;
+use super::signed::PlaceKey;
 use crate::doc::{Edit, PageRef, SourceId};
 use crate::engine::{Change, Field, Opened};
 use crate::worker::Command;
@@ -54,7 +55,7 @@ impl FieldCache {
 
 /// Changes waiting for the worker, by tab: the front one is being made.
 #[derive(Default)]
-pub struct Changes(HashMap<u64, VecDeque<(SourceId, Change)>>);
+pub struct Changes(HashMap<u64, VecDeque<(SourceId, Change, Option<PlaceKey>)>>);
 
 impl Changes {
     pub fn is_empty(&self) -> bool {
@@ -97,18 +98,19 @@ impl App {
         }
     }
 
-    /// Asks for a changed copy of `page`'s source for the active tab.
-    pub(crate) fn change_page(&mut self, page: PageRef, change: Change) {
+    /// Asks for a changed copy of `page`'s source for the active tab. `signs` is the place to sign
+    /// that a mark in the change is put in.
+    pub(crate) fn change_page(&mut self, page: PageRef, change: Change, signs: Option<PlaceKey>) {
         let Some(tab) = self.tab().map(|t| t.id) else { return };
         let queue = self.changes.0.entry(tab).or_default();
-        queue.push_back((page.source, change));
+        queue.push_back((page.source, change, signs));
         if queue.len() == 1 {
             self.send_change(tab);
         }
     }
 
     fn send_change(&mut self, tab: u64) {
-        if let Some((source, change)) = self.changes.0.get(&tab).and_then(|q| q.front()).cloned() {
+        if let Some((source, change, _)) = self.changes.0.get(&tab).and_then(|q| q.front()).cloned() {
             self.worker.send(Command::Change { tab, source, change });
         }
     }
@@ -116,9 +118,9 @@ impl App {
     /// The worker made a changed copy of `from` for tab `tab`: show the tab's pages from it.
     pub(super) fn changed(&mut self, tab: u64, from: SourceId, result: Result<Opened, String>) {
         let queue = self.changes.0.entry(tab).or_default();
-        queue.pop_front();
+        let signs = queue.pop_front().and_then(|(_, _, signs)| signs);
         match result {
-            Ok(opened) => self.swap_in(tab, from, opened),
+            Ok(opened) => self.swap_in((tab, from, signs), opened),
             Err(error) => self.tell(format!("Could not change the page. {error}"), true),
         }
         if self.changes.0.get(&tab).is_some_and(VecDeque::is_empty) {
@@ -129,7 +131,7 @@ impl App {
         self.release_unused_sources();
     }
 
-    fn swap_in(&mut self, tab: u64, from: SourceId, opened: Opened) {
+    fn swap_in(&mut self, (tab, from, signs): (u64, SourceId, Option<PlaceKey>), opened: Opened) {
         let to = opened.id;
         self.fields.add_source(&opened);
         self.sizes.insert(to, opened.sizes);
@@ -145,7 +147,8 @@ impl App {
         self.texts.carry(from, to);
         self.fields.carry(from, to);
         self.signing.spots.carry(from, to);
-        for (source, _) in self.changes.0.get_mut(&tab).into_iter().flatten() {
+        self.signing.signed.swapped(tab, from, to, signs);
+        for (source, _, _) in self.changes.0.get_mut(&tab).into_iter().flatten() {
             if *source == from {
                 *source = to;
             }

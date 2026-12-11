@@ -7,8 +7,9 @@
 //! state as it is.
 
 use super::mark_box::{INITIALS_WIDTH, SIGNATURE_WIDTH, centred, clamp_into};
+use super::signed::{PlaceKey, Signed};
 use super::signers::Part;
-use super::spots::{Places, SpotCache, next_index};
+use super::spots::{Place, Places, SpotCache, next_index};
 use super::{App, plural};
 use crate::engine::{Change, SpotKind, Stamp, fit};
 use crate::signers::Mark;
@@ -26,6 +27,8 @@ pub struct Placing {
     pub rect: Rect,
     /// A picture mark on screen, made when it is first drawn.
     pub texture: Option<TextureHandle>,
+    /// The place to sign it goes in, when it was started from one.
+    pub key: Option<PlaceKey>,
 }
 
 #[derive(Default)]
@@ -41,6 +44,8 @@ pub struct Signing {
     pub placing: Option<Placing>,
     /// The places to sign on the pages read, by source page; only read while the bar is open.
     pub(super) spots: SpotCache,
+    /// The places that hold a mark, so they are not offered again.
+    pub(super) signed: Signed,
     /// The places to sign in the active tab.
     pub places: Places,
     /// The place that "Next place to sign" went to last, as an index into `places`.
@@ -165,12 +170,20 @@ impl App {
             INITIALS_WIDTH
         };
         let rect = centred(centre, width, mark.aspect(), vec2(size.width, size.height));
-        self.begin_placing(position, kind, mark, rect);
+        self.begin_placing(position, kind, mark, (rect, None));
     }
 
     /// Starts placing the chosen signer's mark in a place to sign (`spot`, as the page is shown),
-    /// fitted to it. Returns false when it cannot, for example when the mark is not drawn yet.
-    pub(crate) fn start_placing_at(&mut self, position: usize, kind: SpotKind, spot: Rect, line: bool) -> bool {
+    /// fitted to it. `key` names the place. Returns false when it cannot, for example when the mark
+    /// is not drawn yet.
+    pub(crate) fn start_placing_at(
+        &mut self,
+        position: usize,
+        kind: SpotKind,
+        spot: (Rect, bool),
+        key: PlaceKey,
+    ) -> bool {
+        let (spot, line) = spot;
         let Some(page) = self.tab().and_then(|t| t.doc.pages().get(position).copied()) else {
             return false;
         };
@@ -179,19 +192,20 @@ impl App {
         };
         let size = self.page_size(page);
         let rect = clamp_into(fit(mark.aspect(), spot, line), vec2(size.width, size.height));
-        self.begin_placing(position, kind, mark, rect);
+        self.begin_placing(position, kind, mark, (rect, Some(key)));
         true
     }
 
-    fn begin_placing(&mut self, position: usize, kind: SpotKind, mark: Arc<Mark>, rect: Rect) {
+    fn begin_placing(&mut self, position: usize, kind: SpotKind, mark: Arc<Mark>, at: (Rect, Option<PlaceKey>)) {
         self.finish_editing(true);
         self.form.choosing = None;
         self.signing.placing = Some(Placing {
             position,
             kind,
             mark,
-            rect,
+            rect: at.0,
             texture: None,
+            key: at.1,
         });
     }
 
@@ -209,7 +223,8 @@ impl App {
             turns: page.turns,
             mark: placing.mark,
         };
-        self.change_page(page, Change::Stamp(stamp));
+        self.change_page(page, Change::Stamp(stamp), placing.key);
+        self.tell("Signed. Save to keep it in the file (Ctrl+S).", false);
     }
 
     pub(crate) fn cancel_placing(&mut self) {
@@ -228,7 +243,7 @@ impl App {
             return;
         }
         self.signing.go = false;
-        let Some(i) = next_index(self.signing.places.list.len(), self.signing.last) else {
+        let Some(i) = next_index(&self.signing.places.list, self.signing.last) else {
             return;
         };
         if self.visit_place(i) {
@@ -241,7 +256,7 @@ impl App {
         let Some(place) = self.signing.places.list.get(i).cloned() else {
             return false;
         };
-        let started = self.start_placing_at(place.position, place.kind, place.rect, place.line);
+        let started = self.start_placing_at(place.position, place.kind, (place.rect, place.line), place.key);
         if started {
             self.signing.last = Some(i);
         }
@@ -264,13 +279,18 @@ impl App {
     /// What the bar says next to "Next place to sign".
     pub(crate) fn place_status(&self) -> String {
         let places = &self.signing.places;
-        if places.pending {
-            return "Looking for places to sign…".into();
-        }
         let count = places.list.len();
-        match self.signing.last.and_then(|i| Some((i, places.list.get(i)?))) {
+        let signed = places.list.iter().filter(|p| p.signed).count();
+        let placing = self.signing.placing.as_ref().and_then(|placing| {
+            let at = |p: &Place| p.position == placing.position && Some(p.key) == placing.key;
+            places.list.iter().position(at)
+        });
+        match placing {
+            _ if places.pending => "Looking for places to sign…".into(),
             _ if count == 0 => "No places to sign found".into(),
-            Some((i, place)) => format!("{} of {count}: {}", i + 1, place.label),
+            Some(i) => format!("Signing {} of {count}: {}", i + 1, places.list[i].label),
+            None if signed == count => format!("All {count} place{} signed", if count == 1 { " is" } else { "s are" }),
+            None if signed > 0 => format!("{signed} of {count} signed"),
             None => format!("{count} place{} to sign", plural(count)),
         }
     }

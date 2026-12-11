@@ -14,6 +14,7 @@ use folio::signers::Mark;
 fn draw_signature(harness: &mut Harness<'_, App>) {
     harness.get_by_label("Draw signature").click();
     wait_for(harness, "Signature pad");
+    wait_for(harness, "Draw Ann Lee's signature");
     assert!(
         harness.get_by_label("Use this").accesskit_node().is_disabled(),
         "nothing to use while the pad is empty"
@@ -98,4 +99,42 @@ fn a_damaged_file_is_reported_and_kept() {
     drop(harness);
     let text = std::fs::read(&file).unwrap();
     assert!(text.ends_with(b"{\"na"), "the damaged file is left as it was");
+}
+
+#[test]
+fn deleting_a_signer_asks_first_and_keep_leaves_the_signer_as_it_was() {
+    let dir = test_folder("folio-e2e-signers", "delete");
+    let mut harness = start_with(Vec::new(), Some(dir.join("settings.txt")));
+    wait_until(&mut harness, "the signers to load", |h| h.state().signers().is_some());
+    harness.state_mut().push_action(Action::OpenSigners);
+    wait_for(&mut harness, "Add signer");
+    harness.get_by_label("Add signer").click();
+    wait_for(&mut harness, "Signer name");
+    harness.get_by_label("Signer name").type_text("Ann Lee");
+    harness.run_steps(2);
+
+    let question = "Delete Ann Lee? Their signature and initials will be gone.";
+    harness.get_by_label("Delete signer").click();
+    wait_for(&mut harness, question);
+    assert_eq!(
+        harness.state().signers().unwrap().list.len(),
+        1,
+        "nothing is deleted yet"
+    );
+    harness.get_by_label("Keep").click();
+    wait_for(&mut harness, "Delete signer");
+    assert!(harness.query_by_label(question).is_none());
+    assert_eq!(
+        harness.state().signers().unwrap().list.len(),
+        1,
+        "Keep leaves the signer"
+    );
+
+    harness.get_by_label("Delete signer").click();
+    wait_for(&mut harness, question);
+    harness.get_by_label("Delete").click();
+    wait_until(&mut harness, "the signer to go", |h| {
+        h.state().signers().unwrap().list.is_empty()
+    });
+    wait_for(&mut harness, "No signers yet");
 }

@@ -45,8 +45,13 @@ pub fn signers_window(app: &mut App, ctx: &egui::Context, p: &Palette) {
 }
 
 fn contents(book: &mut SignerBook, ui: &mut Ui, p: &Palette, todo: &mut Vec<Do>) {
+    let signer = book
+        .pad
+        .as_ref()
+        .and_then(|pad| book.list.as_ref()?.list.get(pad.signer));
+    let name = signer.map(|s| s.name.clone()).unwrap_or_default();
     if let Some(pad) = &mut book.pad {
-        pad_view(ui, p, pad, todo);
+        pad_view(ui, p, (pad, &name), todo);
         return;
     }
     let Some(signers) = &book.list else {
@@ -86,6 +91,7 @@ fn list(book: &mut SignerBook, ui: &mut Ui, p: &Palette, todo: &mut Vec<Do>) {
         textures,
         uploads,
         focus_new,
+        asking,
         ..
     } = book
     else {
@@ -101,7 +107,11 @@ fn list(book: &mut SignerBook, ui: &mut Ui, p: &Palette, todo: &mut Vec<Do>) {
             .inner_margin(Margin::same(12))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                name_row(ui, signer, (i, i == default, focus), todo);
+                if *asking == Some(i) {
+                    confirm_row(ui, &signer.name, i, todo);
+                } else {
+                    name_row(ui, signer, (i, i == default, focus), todo);
+                }
                 ui.add_space(8.0);
                 ui.horizontal_top(|ui| {
                     for part in [Part::Signature, Part::Initials] {
@@ -114,6 +124,22 @@ fn list(book: &mut SignerBook, ui: &mut Ui, p: &Palette, todo: &mut Vec<Do>) {
         ui.add_space(8.0);
     }
     *focus_new = false;
+}
+
+/// The question that comes before a signer is deleted, with its two answers.
+fn confirm_row(ui: &mut Ui, name: &str, i: usize, todo: &mut Vec<Do>) {
+    let who = if name.is_empty() { "this signer" } else { name };
+    ui.horizontal(|ui| {
+        ui.label(format!("Delete {who}? Their signature and initials will be gone."));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if button(ui, "Delete", Kind::Primary).clicked() {
+                todo.push(Do::Delete(i));
+            }
+            if button(ui, "Keep", Kind::Secondary).clicked() {
+                todo.push(Do::Keep);
+            }
+        });
+    });
 }
 
 /// The name box, the default choice and the delete button. `(index, is default, focus)`.
@@ -133,12 +159,13 @@ fn name_row(ui: &mut Ui, signer: &mut Signer, (i, default, focus): (usize, bool,
         }
         let radio = ui.radio(default, "Default");
         radio.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, default, "Default signer"));
+        radio.clone().on_hover_text("Folio picks this signer first");
         if radio.clicked() && !default {
             todo.push(Do::SetDefault(i));
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if button(ui, "Delete signer", Kind::Secondary).clicked() {
-                todo.push(Do::Delete(i));
+                todo.push(Do::AskDelete(i));
             }
         });
     });
@@ -278,12 +305,8 @@ fn paint_line(painter: &Painter, points: &[Pos2], width: f32, ink: Color32) {
     }
 }
 
-fn pad_view(ui: &mut Ui, p: &Palette, pad: &mut Pad, todo: &mut Vec<Do>) {
-    let title = if pad.part == Part::Signature {
-        "Draw the signature"
-    } else {
-        "Draw the initials"
-    };
+fn pad_view(ui: &mut Ui, p: &Palette, (pad, name): (&mut Pad, &str), todo: &mut Vec<Do>) {
+    let title = pad.title(name);
     ui.label(RichText::new(title).font(theme::bold(15.0)).color(p.text));
     ui.label(RichText::new("Use your mouse, trackpad or pen.").color(p.text_weak));
     ui.add_space(8.0);

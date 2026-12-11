@@ -93,6 +93,9 @@ fn saved_ink(harness: &mut Harness<'_, App>, pdf: &Path, rect: Rect) -> bool {
     has_ink(&lib, PageRef::new(id, 0), rect)
 }
 
+/// The tag of the first place to sign.
+const TAG: &str = "Sign here: Borrower Signature";
+
 fn unsaved(name: &str) -> String {
     format!("{name} (unsaved changes)")
 }
@@ -117,15 +120,30 @@ fn next_place_to_sign_and_enter_sign_the_first_line_and_undo_takes_it_off() {
     wait_for(&mut harness, "Next place to sign");
     assert!(!saved_ink(&mut harness, &pdf, spots[0]), "no ink before");
 
-    next_place(&mut harness, "1 of 3");
+    assert!(harness.query_by_label(TAG).is_some(), "the place has its tag");
+    next_place(&mut harness, "Signing 1 of 3: Borrower Signature");
     harness.key_press(Key::Enter);
     wait_for(&mut harness, &unsaved("text.pdf"));
+    wait_for(&mut harness, "Signed. Save to keep it in the file (Ctrl+S).");
     assert!(harness.query_by_label("Signature being placed").is_none());
+    wait_for(&mut harness, "1 of 3 signed");
+    assert!(harness.query_by_label(TAG).is_none(), "a signed place has no tag");
     assert!(saved_ink(&mut harness, &pdf, spots[0]), "the first line is signed");
     assert!(!saved_ink(&mut harness, &pdf, spots[1]), "the second is not");
 
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    // The next place after the third wraps round past the signed first one.
+    next_place(&mut harness, "Signing 2 of 3");
+    harness.get_by_label("Next place to sign").click();
+    wait_for(&mut harness, "Signing 3 of 3: Initials:");
+    harness.key_press(Key::Escape);
+    harness.get_by_label("Next place to sign").click();
+    wait_for(&mut harness, "Signing 2 of 3: Co-Borrower Signature");
+    harness.key_press(Key::Escape);
     harness.run_steps(2);
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    wait_for(&mut harness, "3 places to sign");
+    assert!(harness.query_by_label(TAG).is_some(), "undo brought the tag back");
     assert!(!saved_ink(&mut harness, &pdf, spots[0]), "undo took the ink off");
 }
 
@@ -141,11 +159,9 @@ fn another_signer_signs_the_second_line_and_the_save_keeps_it() {
     harness.get_by_label("Sam").click();
     harness.run_steps(2);
 
-    next_place(&mut harness, "1 of 3");
+    next_place(&mut harness, "Signing 1 of 3");
     harness.get_by_label("Next place to sign").click();
-    wait_until(&mut harness, "the second place", |h| {
-        h.query_by_label_contains("2 of 3: Co-Borrower Signature").is_some()
-    });
+    wait_for(&mut harness, "Signing 2 of 3: Co-Borrower Signature");
     harness.key_press(Key::Enter);
     wait_for(&mut harness, &unsaved("text.pdf"));
     assert!(saved_ink(&mut harness, &pdf, spots[1]), "the second line is signed");

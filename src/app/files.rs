@@ -112,6 +112,7 @@ impl App {
             return;
         };
         self.tabs.remove(index);
+        self.signing.signed.close_tab(id);
         if self.active > index || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }
@@ -126,6 +127,7 @@ impl App {
         self.texts.retain_sources(&used);
         self.retain_field_sources(&used);
         self.retain_spot_sources(&used);
+        self.signing.signed.retain_sources(&used);
         let unused: Vec<SourceId> = self.sizes.keys().filter(|id| !used.contains(id)).copied().collect();
         if unused.is_empty() {
             return;

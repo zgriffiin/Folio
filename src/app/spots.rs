@@ -2,6 +2,7 @@
 //! only while Fill & Sign is open, so a PDF that is only viewed does no such work.
 
 use super::App;
+use super::signed::PlaceKey;
 use crate::doc::{PageRef, SourceId};
 use crate::engine::{Spot, SpotKind};
 use crate::text::turn::turn_rect;
@@ -46,6 +47,10 @@ pub struct Place {
     /// A line to sign on, not a box to fill.
     pub line: bool,
     pub label: String,
+    /// The same in every copy of the page's source.
+    pub key: PlaceKey,
+    /// The page as it is now holds a mark in this place.
+    pub signed: bool,
 }
 
 /// The places to sign in a tab, in reading order: page by page, each from top to bottom.
@@ -56,17 +61,27 @@ pub struct Places {
     pub pending: bool,
 }
 
-/// The places on one page, turned as the page is shown and in reading order. `size` is the page
-/// before extra turns.
-fn page_places(position: usize, spots: &[Spot], size: Vec2, turns: u8) -> Vec<Place> {
+/// The places on the page at `position`, turned as the page is shown and in reading order. `size`
+/// is the page before extra turns; `signed` tells which places hold a mark.
+fn page_places(
+    (position, page): (usize, PageRef),
+    spots: &[Spot],
+    size: Vec2,
+    signed: impl Fn(PlaceKey) -> bool,
+) -> Vec<Place> {
     let mut places: Vec<Place> = spots
         .iter()
-        .map(|s| Place {
-            position,
-            rect: turn_rect(s.rect, size, turns),
-            kind: s.kind,
-            line: s.line,
-            label: s.label.clone(),
+        .map(|s| {
+            let key = PlaceKey::new(page.index, s.rect);
+            Place {
+                position,
+                rect: turn_rect(s.rect, size, page.turns),
+                kind: s.kind,
+                line: s.line,
+                label: s.label.clone(),
+                key,
+                signed: signed(key),
+            }
         })
         .collect();
     places.sort_by(|a, b| {
@@ -79,9 +94,12 @@ fn page_places(position: usize, spots: &[Spot], size: Vec2, turns: u8) -> Vec<Pl
     places
 }
 
-/// The place after `last`, or the first; wraps at the end. `None` when there are no places.
-pub fn next_index(len: usize, last: Option<usize>) -> Option<usize> {
-    (len > 0).then(|| last.map_or(0, |i| (i + 1) % len))
+/// The place that is not signed yet after `last`, or the first; wraps at the end. `None` when
+/// every place is signed.
+pub fn next_index(places: &[Place], last: Option<usize>) -> Option<usize> {
+    let len = places.len();
+    let start = last.map_or(0, |i| i + 1);
+    (0..len).map(|n| (start + n) % len).find(|&i| !places[i].signed)
 }
 
 impl App {
@@ -119,9 +137,9 @@ impl App {
                 continue;
             };
             let size = self.page_size(PageRef { turns: 0, ..page });
-            places
-                .list
-                .extend(page_places(position, spots, vec2(size.width, size.height), page.turns));
+            let signed = |key| self.signing.signed.is_signed(tab.id, key, page.source);
+            let size = vec2(size.width, size.height);
+            places.list.extend(page_places((position, page), spots, size, signed));
         }
         places
     }
@@ -161,7 +179,11 @@ mod tests {
             (1, ["left", "top", "right"]),
         ];
         for (turns, expected) in cases {
-            let labels: Vec<_> = page_places(0, &spots, size, turns)
+            let page = PageRef {
+                turns,
+                ..PageRef::new(1, 0)
+            };
+            let labels: Vec<_> = page_places((0, page), &spots, size, |_| false)
                 .into_iter()
                 .map(|p| p.label)
                 .collect();
@@ -170,17 +192,31 @@ mod tests {
     }
 
     #[test]
-    fn the_next_place_follows_the_last_one_and_wraps() {
-        // (how many, last one visited, the next)
+    fn the_next_place_follows_the_last_one_skips_signed_places_and_wraps() {
+        let places = |signed: &[bool]| -> Vec<Place> {
+            let spot = spot(0.0, 0.0, "");
+            let page = PageRef::new(1, 0);
+            signed
+                .iter()
+                .map(|&done| {
+                    page_places((0, page), std::slice::from_ref(&spot), vec2(100.0, 100.0), |_| done).remove(0)
+                })
+                .collect()
+        };
+        // (which places are signed, last one visited, the next)
         let cases = [
-            (0, None, None),
-            (3, None, Some(0)),
-            (3, Some(0), Some(1)),
-            (3, Some(2), Some(0)),
-            (1, Some(0), Some(0)),
+            (vec![], None, None),
+            (vec![false; 3], None, Some(0)),
+            (vec![false; 3], Some(0), Some(1)),
+            (vec![false; 3], Some(2), Some(0)),
+            (vec![false], Some(0), Some(0)),
+            (vec![true, false, false], None, Some(1)),
+            (vec![false, true, false], Some(0), Some(2)),
+            (vec![false, true, true], Some(0), Some(0)),
+            (vec![true, true, true], Some(1), None),
         ];
-        for (len, last, expected) in cases {
-            assert_eq!(next_index(len, last), expected, "{len} {last:?}");
+        for (signed, last, expected) in cases {
+            assert_eq!(next_index(&places(&signed), last), expected, "{signed:?} {last:?}");
         }
     }
 }

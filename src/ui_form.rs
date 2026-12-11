@@ -4,7 +4,7 @@
 //!
 //! The layer is added after the text layer, so a click on a field goes to the field.
 
-use crate::app::App;
+use crate::app::{App, PlaceKey};
 use crate::doc::PageRef;
 use crate::engine::{Field, FieldKind, FillValue, SpotKind};
 use crate::text::turn::{turn_rect, turned_size};
@@ -214,7 +214,8 @@ fn click(app: &mut App, slot: &Slot, resp: &Response) {
         FieldKind::Choice { .. } => app.toggle_choices(position, field.annot, resp.has_focus()),
         FieldKind::Signature => {
             let rect = turn_rect(field.rect, slot.on.size, slot.on.page.turns);
-            app.start_placing_at(position, SpotKind::Signature, rect, false);
+            let key = PlaceKey::new(slot.on.page.index, field.rect);
+            app.start_placing_at(position, SpotKind::Signature, (rect, false), key);
         }
         FieldKind::Radio => {}
     }

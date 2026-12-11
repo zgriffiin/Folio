@@ -102,7 +102,7 @@ impl App {
             return;
         };
         let index = page.index;
-        self.change_page(page, Change::Fill(Fill { index, annot, value }));
+        self.change_page(page, Change::Fill(Fill { index, annot, value }), None);
     }
 
     /// Opens the editor over a text field. The editor open before is finished first.

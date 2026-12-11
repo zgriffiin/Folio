@@ -109,7 +109,7 @@ pub fn sign_layer(app: &mut App, ui: &mut Ui, rects: &[Rect], origin: Vec2, view
 /// whose tag was clicked.
 fn tags(ui: &mut Ui, places: &[Place], on: &[(usize, Shown)], p: &Palette) -> Option<usize> {
     let mut clicked = None;
-    for (i, place) in places.iter().enumerate() {
+    for (i, place) in places.iter().enumerate().filter(|(_, p)| !p.signed) {
         let Some((_, shown)) = on.iter().find(|(position, _)| *position == place.position) else {
             continue;
         };
@@ -174,6 +174,8 @@ fn placing_box(app: &mut App, ui: &mut Ui, shown: &Shown, view: Rect, p: &Palett
     } else if body.dragged() {
         placing.rect = moved(placing.rect, body.drag_delta() / shown.scale, shown.size);
     }
+    body.clone().on_hover_text("Drag to move");
+    handle.clone().on_hover_text("Drag to resize");
     if handle.hovered() || handle.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeNwSe);
     } else if body.hovered() || body.dragged() {

@@ -99,11 +99,24 @@ fn signer(ui: &mut Ui, p: &Palette, names: &[String], chosen: usize, todo: &mut 
         current_text_value: Some(names[chosen].clone()),
         ..WidgetInfo::labeled(Role::ComboBox, true, "Signing as")
     });
+    list.response.on_hover_text("Whose signature and initials to use");
 }
 
 fn sign_buttons(ui: &mut Ui, p: &Palette, todo: &mut Vec<Do>) {
     for (text, kind) in [("Sign", SpotKind::Signature), ("Initials", SpotKind::Initials)] {
-        if ui.add(Button::new(RichText::new(text).color(p.text))).clicked() {
+        let tip = format!(
+            "Put your {} in the middle of the page; drag it where it goes",
+            if kind == SpotKind::Signature {
+                "signature"
+            } else {
+                "initials"
+            }
+        );
+        if ui
+            .add(Button::new(RichText::new(text).color(p.text)))
+            .on_hover_text(tip)
+            .clicked()
+        {
             todo.push(Do::Start(kind));
         }
     }
@@ -112,12 +125,20 @@ fn sign_buttons(ui: &mut Ui, p: &Palette, todo: &mut Vec<Do>) {
 /// "Next place to sign", what it found, and "Next field".
 fn place_buttons(ui: &mut Ui, p: &Palette, status: &str, todo: &mut Vec<Do>) {
     let next = Button::new(RichText::new("Next place to sign").color(Color32::WHITE)).fill(p.accent);
-    if ui.add(next).clicked() {
+    if ui
+        .add(next)
+        .on_hover_text("Go to the next line or box that needs a signature or initials")
+        .clicked()
+    {
         todo.push(Do::NextPlace);
     }
     ui.label(RichText::new(status).color(p.text_weak));
     ui.add_space(8.0);
-    if ui.add(Button::new("Next field")).clicked() {
+    if ui
+        .add(Button::new("Next field"))
+        .on_hover_text("Go to the next box to type in or tick")
+        .clicked()
+    {
         todo.push(Do::NextField);
     }
 }

@@ -57,6 +57,18 @@ pub(crate) struct Pad {
     pub drawing: bool,
 }
 
+impl Pad {
+    /// "Draw Alex's signature"; without a name, "Draw the signature".
+    pub fn title(&self, name: &str) -> String {
+        let word = self.part.word();
+        if name.is_empty() {
+            format!("Draw the {word}")
+        } else {
+            format!("Draw {name}'s {word}")
+        }
+    }
+}
+
 /// A picture file being read for a signer.
 pub(crate) struct Upload {
     pub signer: usize,
@@ -67,7 +79,11 @@ pub(crate) struct Upload {
 /// What the user did in the Signatures window.
 pub(crate) enum SignerAction {
     Add,
+    /// Ask whether to delete the signer; nothing is deleted yet.
+    AskDelete(usize),
     Delete(usize),
+    /// Do not delete the signer that was asked about.
+    Keep,
     SetDefault(usize),
     Renamed,
     Draw(usize, Part),
@@ -95,6 +111,8 @@ pub(crate) struct SignerBook {
     pub uploads: Vec<Upload>,
     /// Puts the cursor in the newest name box.
     pub focus_new: bool,
+    /// The signer whose deletion is asked about.
+    pub asking: Option<usize>,
 }
 
 impl SignerBook {
@@ -118,6 +136,7 @@ impl SignerBook {
             textures: HashMap::new(),
             uploads: Vec::new(),
             focus_new: false,
+            asking: None,
         }
     }
 
@@ -198,7 +217,10 @@ impl App {
             SignerAction::UsePad => self.use_pad(),
             SignerAction::CancelPad => self.signers.pad = None,
             SignerAction::Close => self.close_signers(),
+            SignerAction::AskDelete(signer) => self.signers.asking = Some(signer),
+            SignerAction::Keep => self.signers.asking = None,
             edit => {
+                self.signers.asking = None;
                 // A new name or default leaves the pictures where they are.
                 let moved = !matches!(edit, SignerAction::Renamed | SignerAction::SetDefault(_));
                 if self.signers.edit(edit) {
@@ -250,6 +272,7 @@ impl App {
     fn close_signers(&mut self) {
         self.signers.open = false;
         self.signers.pad = None;
+        self.signers.asking = None;
         self.signers.textures.clear();
         self.save_signers_now();
     }
@@ -329,4 +352,28 @@ pub(super) fn picture_dialog() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .add_filter("Pictures", &["png", "jpg", "jpeg"])
         .pick_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pad_names_the_part_and_the_person() {
+        let pad = |part| Pad {
+            signer: 0,
+            part,
+            lines: Vec::new(),
+            drawing: false,
+        };
+        let cases = [
+            ("Alex Morgan", Part::Signature, "Draw Alex Morgan's signature"),
+            ("Alex Morgan", Part::Initials, "Draw Alex Morgan's initials"),
+            ("", Part::Signature, "Draw the signature"),
+            ("", Part::Initials, "Draw the initials"),
+        ];
+        for (name, part, expected) in cases {
+            assert_eq!(pad(part).title(name), expected);
+        }
+    }
 }
