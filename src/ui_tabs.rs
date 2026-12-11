@@ -77,8 +77,14 @@ fn tab_list(app: &mut App, ui: &mut Ui, p: &Palette, size: Vec2) {
     ui.spacing_mut().item_spacing = vec2(SPACING, SPACING);
     let mut actions = Vec::new();
     let mut hovered_by_drag = None;
-    // The width of the list in view: a narrower list can hide the active tab.
-    let shown = ui.clip_rect().width().round() as i32;
+    // The width of the strip on top in view: a narrower strip can hide the active tab. Not the
+    // panel on the right, whose width the reader drags: that would undo their scrolling.
+    let on_top = app.settings.tabs_at == TabsAt::Top;
+    let shown = if on_top {
+        ui.clip_rect().width().round() as i32
+    } else {
+        0
+    };
     let reveal_active = active_tab_changed(ui, app.tab().map(|t| (t.id, app.settings.tabs_at, shown)));
     for (index, tab) in app.tabs.iter().enumerate() {
         let active = index == app.active;
@@ -98,8 +104,8 @@ fn tab_list(app: &mut App, ui: &mut Ui, p: &Palette, size: Vec2) {
     app.actions.extend(actions);
 }
 
-/// True on the first frame a different tab is active, or the tabs moved, or the list shows a
-/// different width of them, so the tab list can scroll to the active tab.
+/// True on the first frame a different tab is active, or the tabs moved, or the strip on top
+/// shows a different width of them, so the tab list can scroll to the active tab.
 fn active_tab_changed(ui: &Ui, active: Option<(u64, TabsAt, i32)>) -> bool {
     let key = Id::unique("folio-shown-active-tab");
     ui.data_mut(|d| {

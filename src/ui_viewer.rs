@@ -131,8 +131,8 @@ fn scale_changed(tab: &Tab, scale: f32) -> bool {
 /// - A zoom with the mouse wheel keeps the spot under the pointer.
 /// - A resize at a fit zoom (`fitted`) keeps what is at the top of the view, so a page shown from
 ///   its top still is, and a reader halfway down a page stays there. While the view is still
-///   where it was sent to a page ("Go to page", choosing the zoom), it keeps that page's top
-///   where it is instead, so the page stays in view and current.
+///   where it was sent to a page ("Go to page", choosing the zoom), it puts that page where it
+///   was sent to instead, so the page stays in view and current.
 /// - A zoom with the keys or buttons keeps a spot on the current page, as near as it gets to a
 ///   third of the way down the view, where `current_page` looks; that page stays current even
 ///   where `current_page` would now find another, such as at the end of the document.
@@ -148,11 +148,7 @@ fn kept_offset(app: &mut App, rects: &[Rect], scale: f32, view: Vec2, fitted: bo
         (page_at(&before, spot.y)?, None)
     } else {
         let page = before.get(current)?;
-        spot.y = if fitted {
-            page.top()
-        } else {
-            spot.y.clamp(page.top(), page.bottom())
-        };
+        spot.y = spot.y.clamp(page.top(), page.bottom());
         (current, Some(current))
     };
     let (from, to) = (before[index], *rects.get(index)?);
@@ -160,7 +156,12 @@ fn kept_offset(app: &mut App, rects: &[Rect], scale: f32, view: Vec2, fitted: bo
         return None;
     }
     let fraction = (spot - from.min.to_vec2()) / from.size();
-    Some((to.min.to_vec2() + fraction * to.size() - (spot - last.offset), keep))
+    let mut offset = to.min.to_vec2() + fraction * to.size() - (spot - last.offset);
+    if fitted && keep.is_some() {
+        // Where "Go to page" puts the page: its top at the margin, or as near as the end allows.
+        offset.y = to.top() - MARGIN;
+    }
+    Some((offset, keep))
 }
 
 /// The page at height `y` of the content, or the last page below them all.

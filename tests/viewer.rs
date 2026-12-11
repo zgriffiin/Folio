@@ -301,12 +301,15 @@ fn a_resize_keeps_a_page_reached_with_go_to_page_in_view() {
     harness.key_press(Key::Enter);
     wait_for(&mut harness, "Page 3 of 3");
     wait_for(&mut harness, "Viewer page 3");
-    harness.set_size(egui::vec2(1150.0, 520.0));
-    harness.run_steps(4);
-    assert!(
-        harness.query_by_label("Viewer page 3").is_some() && harness.query_by_label("Page 3 of 3").is_some(),
-        "page 3 is still in view and current"
-    );
+    // Wider, then shorter: the page grows, then shrinks to fit a shorter view.
+    for size in [(1150.0, 520.0), (1150.0, 380.0)] {
+        harness.set_size(egui::vec2(size.0, size.1));
+        harness.run_steps(4);
+        assert!(
+            harness.query_by_label("Viewer page 3").is_some() && harness.query_by_label("Page 3 of 3").is_some(),
+            "at {size:?}, page 3 is still in view and current"
+        );
+    }
 }
 
 /// At "Fit width", a reader halfway down a tall page stays there when the window's width

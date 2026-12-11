@@ -110,3 +110,46 @@ fn the_active_tab_stays_in_view_when_the_tabs_get_a_row_of_their_own() {
         "the active tab is in view: {tab:?}, tools from {save:?}"
     );
 }
+
+/// With the tabs in the panel on the right, widening the panel leaves the list where the reader
+/// scrolled it, even with the active tab out of view.
+#[test]
+fn widening_the_tab_panel_leaves_the_list_where_it_was_scrolled() {
+    let names: Vec<String> = (1..=30).map(|n| format!("file {n}.pdf")).collect();
+    let files: Vec<(&str, &[f32])> = names.iter().map(|n| (n.as_str(), &[612.0][..])).collect();
+    let mut harness = start(make_pdfs("tab-panel-width", &files));
+    harness.set_size(egui::vec2(WIDTH, 600.0));
+    wait_until(&mut harness, "the last file to be active", |h| {
+        h.state().tab().is_some_and(|t| t.name == "file 30.pdf")
+    });
+    choose_setting(&mut harness, "Tabs on the right");
+    harness.run_steps(4);
+    // Scroll the list up to its first tab, away from the active last one.
+    let heading = harness.get_by_label("Open files").rect();
+    harness.hover_at(heading.center() + egui::vec2(0.0, 100.0));
+    harness.step();
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 5000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    wait_until(&mut harness, "the list to show its first tab", |h| {
+        h.get_by_label("file 1.pdf").rect().top() > heading.bottom()
+    });
+    harness.run_steps(10);
+    let before = harness.get_by_label("file 1.pdf").rect();
+    // Drag the panel's left edge 100 points to the left.
+    let edge = egui::pos2(heading.left() - 10.0, 300.0);
+    drag(&mut harness, edge, edge - egui::vec2(100.0, 0.0));
+    let after = harness.get_by_label("file 1.pdf").rect();
+    assert!(
+        after.width() > before.width() + 50.0,
+        "the panel is wider: {before:?} to {after:?}"
+    );
+    assert!(
+        (after.top() - before.top()).abs() < 2.0,
+        "the list stayed where it was scrolled: {before:?} to {after:?}"
+    );
+}
