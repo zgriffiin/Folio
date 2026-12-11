@@ -31,12 +31,14 @@ fn shown(doc: &Document, pages: &HashSet<ObjectId>) -> HashSet<ObjectId> {
     let mut shown = HashSet::new();
     for &page in pages {
         let list = doc.get_dictionary(page).ok().and_then(|p| p.get(b"Annots").ok());
-        if let Some(Ok(id)) = list.map(Object::as_reference)
-            && !lists.insert(id)
-        {
+        let Some(Ok((id, list))) = list.map(|l| doc.dereference(l)) else {
+            continue;
+        };
+        // Known by the object at the end of a chain of references, as in `has_widget`.
+        if id.is_some_and(|id| !lists.insert(id)) {
             continue;
         }
-        let list = list.and_then(|l| resolve(doc, l)).and_then(|l| l.as_array().ok());
+        let list = list.as_array().ok();
         shown.extend(list.into_iter().flatten().filter_map(|a| a.as_reference().ok()));
     }
     shown
@@ -136,14 +138,17 @@ impl Cut<'_> {
             let page = field.get(b"P").and_then(Object::as_reference);
             return !page.is_ok_and(|page| (self.goes)(id, page));
         };
-        let place = match kids.as_reference() {
-            Ok(list) if self.lists.contains_key(&list) => return self.lists[&list],
-            Ok(list) => Kids::Shared(list),
-            Err(_) => Kids::In(id),
-        };
-        let Some(kids) = resolve(doc, kids).and_then(|k| k.as_array().ok()) else {
+        // The list is known by the object at the end of a chain of references, so a chain cannot
+        // make it read again.
+        let Ok((list, kids)) = doc.dereference(kids) else {
             return true;
         };
+        let place = match list {
+            Some(list) if self.lists.contains_key(&list) => return self.lists[&list],
+            Some(list) => Kids::Shared(list),
+            None => Kids::In(id),
+        };
+        let Ok(kids) = kids.as_array() else { return true };
         let left = self.keep(kids, depth - 1);
         let stays = !left.is_empty() || kids.is_empty();
         if let Kids::Shared(list) = place {
