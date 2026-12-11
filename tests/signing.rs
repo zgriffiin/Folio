@@ -184,6 +184,27 @@ fn deleting_another_signer_keeps_the_one_chosen_in_the_bar() {
     assert_eq!(shown.as_deref(), Some("Sam"));
 }
 
+/// Issue #42: a signer deleted while their signature is being placed takes it away.
+#[test]
+fn deleting_the_signer_whose_signature_is_being_placed_stops_placing_it() {
+    let mut harness = start_signing(contract("sign-delete-placing"), "delete-placing", true);
+    harness.get_by_label("Fill & Sign").click();
+    wait_for(&mut harness, "Signing as");
+    harness.state_mut().push_action(Action::OpenSigners);
+    wait_for(&mut harness, "Add signer");
+    harness.get_by_label("Sign").click();
+    wait_for(&mut harness, "Signature being placed");
+
+    harness.query_all_by_label("Delete signer").next().unwrap().click();
+    wait_for(&mut harness, "Delete Alex? Their signature and initials will be gone.");
+    harness.get_by_label("Delete").click();
+    wait_until(&mut harness, "Alex to go", |h| {
+        h.state().signers().unwrap().list.len() == 1
+    });
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Signature being placed").is_none());
+}
+
 #[test]
 fn another_signer_signs_the_second_line_and_the_save_keeps_it() {
     let pdf = contract("sign-second");
@@ -314,6 +335,30 @@ fn a_form_opens_the_bar_and_clicking_its_signature_field_places_a_mark_there() {
     assert!(
         harness.query_by_label(unsaved("form.pdf").as_str()).is_none(),
         "no change"
+    );
+}
+
+/// Issue #44: a form section with no fields in it, left by the program that made the PDF.
+#[test]
+fn a_pdf_with_an_empty_form_section_does_not_open_the_bar() {
+    let pdf = test_folder("folio-e2e-sign", "empty-form").join("letter.pdf");
+    let content = common::raw_pdf::stream("", b"0 g 72 600 200 20 re f");
+    let bytes = common::raw_pdf::raw_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] >> >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+        b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+        &content,
+    ]);
+    std::fs::write(&pdf, bytes).unwrap();
+    let mut harness = start_signing(pdf, "empty-form", true);
+    wait_for(&mut harness, "Viewer page 1");
+    for _ in 0..30 {
+        harness.step();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        harness.query_by_label("Next place to sign").is_none(),
+        "the bar stays closed"
     );
 }
 

@@ -23,6 +23,8 @@ pub struct FieldCache {
     pages: HashMap<(SourceId, u32), Option<Arc<Vec<Field>>>>,
     /// Fields shown for a page of a changed copy until its own are read.
     stand_ins: HashMap<(SourceId, u32), Arc<Vec<Field>>>,
+    /// A page read since the bar last looked has fields.
+    pub found: bool,
 }
 
 impl FieldCache {
@@ -34,6 +36,15 @@ impl FieldCache {
 
     pub fn has_form(&self, source: SourceId) -> bool {
         self.forms.contains(&source)
+    }
+
+    /// Whether a page of `pages` read so far has a field.
+    pub fn any_read(&self, pages: &[PageRef]) -> bool {
+        !self.pages.is_empty()
+            && pages.iter().any(|p| {
+                let read = self.pages.get(&(p.source, p.index));
+                read.is_some_and(|f| f.as_ref().is_some_and(|f| !f.is_empty()))
+            })
     }
 
     fn retain_sources(&mut self, used: &HashSet<SourceId>) {
@@ -98,6 +109,11 @@ impl Changes {
         self.saves.entry(tab).or_default().push(path);
     }
 
+    /// Whether a save of `tab` waits for its changes.
+    pub fn save_waits(&self, tab: u64) -> bool {
+        self.saves.contains_key(&tab)
+    }
+
     /// Forgets the changes of a closed tab. Returns how many saves waited for them.
     pub fn close_tab(&mut self, tab: u64) -> usize {
         self.queues.remove(&tab);
@@ -147,6 +163,7 @@ impl App {
         self.fields.stand_ins.remove(&key);
         match result {
             Ok(fields) => {
+                self.fields.found |= !fields.is_empty();
                 self.fields.pages.insert(key, Some(Arc::new(fields)));
             }
             // A page whose fields cannot be read is shown without them.
