@@ -6,6 +6,7 @@
 mod build;
 pub mod form;
 mod objects;
+mod park;
 mod print;
 pub mod spots;
 mod stamp;
@@ -138,16 +139,23 @@ pub struct Library {
     /// Windows' "downloaded from the internet" mark of the file each source came from, which a
     /// file saved from its pages gets too.
     marks: HashMap<SourceId, Vec<u8>>,
+    /// Sources that only undo can reach, kept in temporary files (`park.rs`).
+    parked: HashMap<SourceId, std::fs::File>,
+    /// Sources made by a change, the only ones that are parked.
+    copies: std::collections::HashSet<SourceId>,
 }
 
 impl Library {
     pub fn new() -> Result<Self, String> {
+        park::sweep_once();
         Ok(Self {
             pdfium: pdfium()?,
             docs: HashMap::new(),
             next_id: 1,
             print_copies: RefCell::default(),
             marks: HashMap::new(),
+            parked: HashMap::new(),
+            copies: std::collections::HashSet::new(),
         })
     }
 
@@ -200,6 +208,8 @@ impl Library {
         self.docs.remove(&id);
         self.print_copies.get_mut().remove(&id);
         self.marks.remove(&id);
+        self.parked.remove(&id);
+        self.copies.remove(&id);
     }
 
     fn source(&self, id: SourceId) -> Result<&PdfDocument<'static>, String> {

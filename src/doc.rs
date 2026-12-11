@@ -146,6 +146,16 @@ impl Document {
             .map(|p| p.source)
     }
 
+    /// The sources of the pages shown now and of those one undo or one redo away. The app does
+    /// not park these, so an undo or redo just made can be taken back without a file read.
+    pub fn sources_at_hand(&self) -> impl Iterator<Item = SourceId> + '_ {
+        std::iter::once(&self.pages)
+            .chain(self.undo.last())
+            .chain(self.redo.last())
+            .flatten()
+            .map(|p| p.source)
+    }
+
     /// Applies an edit as one undoable step. Returns the positions of the affected pages
     /// after the edit (empty for a delete), so the caller can select them. An edit that
     /// leaves the pages as they were, such as dropping pages where they started, is not

@@ -57,6 +57,7 @@ impl eframe::App for App {
         ui_dialogs::file_hover_overlay(&ctx, &p);
         self.apply_actions(&ctx);
         self.poll(&ctx);
+        self.park_sources();
         let title = match self.tab() {
             Some(tab) => format!("{} – Folio", tab.name),
             None => "Folio".into(),

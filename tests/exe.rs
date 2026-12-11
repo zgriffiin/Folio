@@ -194,6 +194,23 @@ fn a_folio_started_without_files_opens_a_window_of_its_own() {
     assert_eq!(first.windows(), ["Folio"], "the first window is still open, and empty");
 }
 
+/// A copy kept for undo that a power cut left in the temporary folder, holding what the user
+/// typed, is deleted when Folio starts next. Other files there stay.
+#[test]
+fn a_start_deletes_undo_copies_a_power_cut_left_behind() {
+    let group = Group::new("sweep");
+    let left = group.temp().join("folio-undo-4242-2-0.tmp");
+    let other = group.temp().join("notes.tmp");
+    std::fs::write(&left, b"%PDF-1.7 typed text").unwrap();
+    std::fs::write(&other, b"not Folio's").unwrap();
+    let mut folio = Folio::start(&group, &[]);
+    if !a_window_shows(std::slice::from_mut(&mut folio)) {
+        return;
+    }
+    wait_until("the left-behind copy to go", WINDOW_LIMIT, || !left.exists());
+    assert!(other.exists(), "another program's file stays");
+}
+
 /// The height of the inside of `window`, in pixels as this (not DPI aware) process sees them.
 fn client_height(window: HWND) -> i32 {
     let mut rect = RECT {

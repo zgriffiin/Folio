@@ -21,6 +21,10 @@ const DOWNLOADS: &str = "https://github.com/zgriffiin/Folio/releases/download/";
 /// The release pages; the tag is added at the end.
 const RELEASE_PAGES: &str = "https://github.com/zgriffiin/Folio/releases/tag/";
 
+/// The publisher's public key (`installer/release-key.pub`, as `minisign -G` writes it). Every
+/// `SHA256SUMS.txt` must be signed with the matching secret key before Folio trusts a checksum.
+const RELEASE_KEY: &str = include_str!("../installer/release-key.pub");
+
 /// The largest setup that is downloaded or checked.
 const MAX_SETUP: usize = 256 * 1024 * 1024;
 
@@ -43,6 +47,8 @@ pub struct Setup {
     pub url: String,
     /// The release's `SHA256SUMS.txt`.
     pub sums_url: String,
+    /// The publisher's signature of `SHA256SUMS.txt`, `SHA256SUMS.txt.minisig`.
+    pub sig_url: String,
     /// Installed for all users (in Program Files), not only for this Windows account.
     pub all_users: bool,
 }
@@ -184,12 +190,14 @@ pub fn newer_release(json: &str, current: &str, install: Install) -> Option<Foun
         let url = asset.get("browser_download_url")?.as_str()?;
         is_download_url(url).then(|| url.to_owned())
     };
-    // A release without a setup or checksums still gets a notice, with the release page link.
+    // A release without a setup, checksums or their signature still gets a notice, with the
+    // release page link: Folio never installs a setup that is not signed for.
     let setup = || {
         let name = format!("Folio-setup-{version}.exe");
         Some(Setup {
             url: asset_url(&name)?,
             sums_url: asset_url("SHA256SUMS.txt")?,
+            sig_url: asset_url("SHA256SUMS.txt.minisig")?,
             name,
             all_users: install == Install::AllUsers,
         })
@@ -199,6 +207,23 @@ pub fn newer_release(json: &str, current: &str, install: Install) -> Option<Foun
         page: format!("{RELEASE_PAGES}{tag}"),
         setup: if install == Install::Zip { None } else { setup() },
     })
+}
+
+/// Checks that `signature` (the text of a `.minisig` file) is the publisher's signature of
+/// `signed`, with the public key `key` (the text of a `.pub` file). Only the prehashed format
+/// that `minisign -S` writes counts, not the legacy one.
+pub fn verify_signature(key: &str, signed: &[u8], signature: &str) -> Result<(), String> {
+    let valid = minisign_verify::PublicKey::decode(key)
+        .and_then(|key| {
+            let signature = minisign_verify::Signature::decode(signature)?;
+            key.verify(signed, &signature, false)
+        })
+        .is_ok();
+    if valid {
+        Ok(())
+    } else {
+        Err("The update is not signed by Folio's publisher.".into())
+    }
 }
 
 /// The SHA-256 that a `SHA256SUMS.txt` lists for `name`. Lines read `<hex>  <name>` (a `*`

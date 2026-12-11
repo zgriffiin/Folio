@@ -7,6 +7,7 @@ mod forms;
 mod goto;
 pub(crate) mod mark_box;
 mod opening;
+mod park;
 mod prefs;
 mod print;
 mod recent;
@@ -177,6 +178,7 @@ pub struct App {
     owner_window: isize,
     /// The print job that runs now, if any.
     pub(crate) printing: Option<Printing>,
+    parking: park::Parking,
     /// The update check, its notice, and a downloaded update.
     pub(crate) updates: updates::Updates,
     /// Asks where to save a tab; `None` when the user cancels. Tests replace the dialog.
@@ -257,6 +259,7 @@ impl App {
             print_dialog: Box::new(crate::print::WindowsDialog),
             owner_window: print::owner_window(cc),
             printing: None,
+            parking: park::Parking::default(),
             updates: updates::Updates::new(updater),
             save_dialog: files::save_dialog,
             signers: signers::SignerBook::start(settings_path.as_deref(), &cc.egui_ctx),

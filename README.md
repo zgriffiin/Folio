@@ -9,7 +9,7 @@
 Open a PDF, read it, find what you need, and put its pages in order.<br>
 No account, no cloud, no ads, no waiting.
 
-[![Download for Windows](https://img.shields.io/badge/Download-Folio%201.1-015bf4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/zgriffiin/Folio/releases/latest)
+[![Download for Windows](https://img.shields.io/badge/Download-Folio%201.2-015bf4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/zgriffiin/Folio/releases/latest)
 
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![Written in Rust](https://img.shields.io/badge/Rust-1.95-b7410e?logo=rust&logoColor=white)
@@ -122,7 +122,7 @@ How Folio stays fast:
 
 ## Install
 
-1. Download **`Folio-setup-1.1.0.exe`** from the [latest release](https://github.com/zgriffiin/Folio/releases/latest).
+1. Download **`Folio-setup-1.2.0.exe`** from the [latest release](https://github.com/zgriffiin/Folio/releases/latest).
 2. Run it and choose to install for all users (needs admin rights) or for your Windows account only (no admin rights).
 3. On the last page, choose to open Windows Settings and click **Set default** to make Folio your PDF viewer. Windows does not let an app make itself the default.
 
@@ -132,7 +132,7 @@ Prefer no installer? Download the `.zip` from the same release, extract it, and 
 
 ### Updates
 
-To update Folio, run a newer setup. Or let Folio tell you about new versions: in Folio's Settings, turn on **Check for updates when Folio starts**. It is off until you turn it on. When it is on, Folio asks GitHub for the latest release each time it starts, in the background, and shows a notice when a newer version exists. **Update now** downloads the new setup, checks it against the release's `SHA256SUMS.txt`, asks about unsaved changes, then closes Folio and installs the update the same way (for all users or for your account), and starts Folio again. If other Folio windows are open, Folio asks you to close them first, because the setup would close them. You can cancel a download that is running. A copy from the `.zip` gets a link to the release page instead. If the check fails, Folio says nothing.
+To update Folio, run a newer setup. Or let Folio tell you about new versions: in Folio's Settings, turn on **Check for updates when Folio starts**. It is off until you turn it on. When it is on, Folio asks GitHub for the latest release each time it starts, in the background, and shows a notice when a newer version exists. **Update now** downloads the new setup, checks it against the release's `SHA256SUMS.txt`, whose signature (`SHA256SUMS.txt.minisig`) Folio first checks with the publisher's public key built into it (a release without that signature gets a link to its page, like a `.zip` copy), asks about unsaved changes, then closes Folio and installs the update the same way (for all users or for your account), and starts Folio again. If other Folio windows are open, Folio asks you to close them first, because the setup would close them. You can cancel a download that is running. A copy from the `.zip` gets a link to the release page instead. If the check fails, Folio says nothing.
 
 ## Build from source
 
@@ -145,7 +145,7 @@ cargo build --release
 
 Copy `deps\pdfium\bin\pdfium.dll` next to `target\release\folio.exe`. PDFium is licensed separately; its license is in `deps\pdfium\LICENSE`.
 
-To build the setup wizard, install Inno Setup 6 (`winget install --id JRSoftware.InnoSetup --scope user`) and run `powershell -NoProfile -File scripts/build-installer.ps1`. It writes `target\installer\Folio-setup-<version>.exe`.
+To build the setup wizard, install Inno Setup 6 (`winget install --id JRSoftware.InnoSetup --scope user`) and run `powershell -NoProfile -File scripts/build-installer.ps1`. It writes `target\installer\Folio-setup-<version>.exe`, and signs the list of checksums next to it, so it also needs minisign (`winget install jedisct1.minisign`) and the publisher's release key, which asks for its password. Its public half is `installer\release-key.pub`; the secret key stays out of the repository, at `$env:USERPROFILE\.minisign\folio-release.key` or wherever `$env:FOLIO_RELEASE_KEY` points. Attach `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig` to the release together with the setup.
 
 ### Quality gate
 

@@ -52,6 +52,10 @@ fn accepts_only_downloads_from_folios_releases() {
             true,
         ),
         (
+            "https://github.com/zgriffiin/Folio/releases/download/v1.1.0/SHA256SUMS.txt.minisig",
+            true,
+        ),
+        (
             "http://github.com/zgriffiin/Folio/releases/download/v1.1.0/Folio-setup-1.1.0.exe",
             false,
         ),
@@ -119,6 +123,7 @@ fn release_json(tag: &str, assets: &[(&str, &str)]) -> String {
 
 const SETUP_URL: &str = "https://github.com/zgriffiin/Folio/releases/download/v1.1.0/Folio-setup-1.1.0.exe";
 const SUMS_URL: &str = "https://github.com/zgriffiin/Folio/releases/download/v1.1.0/SHA256SUMS.txt";
+const SIG_URL: &str = "https://github.com/zgriffiin/Folio/releases/download/v1.1.0/SHA256SUMS.txt.minisig";
 const PAGE: &str = "https://github.com/zgriffiin/Folio/releases/tag/v1.1.0";
 
 #[test]
@@ -132,12 +137,14 @@ fn reads_the_latest_release() {
             ),
             ("Folio-setup-1.1.0.exe", SETUP_URL),
             ("SHA256SUMS.txt", SUMS_URL),
+            ("SHA256SUMS.txt.minisig", SIG_URL),
         ],
     );
     let setup = |all_users| Setup {
         name: "Folio-setup-1.1.0.exe".into(),
         url: SETUP_URL.into(),
         sums_url: SUMS_URL.into(),
+        sig_url: SIG_URL.into(),
         all_users,
     };
     let found = |setup| {
@@ -152,9 +159,22 @@ fn reads_the_latest_release() {
         &[
             ("Folio-setup-1.1.0.exe", "https://evil.example/Folio-setup-1.1.0.exe"),
             ("SHA256SUMS.txt", SUMS_URL),
+            ("SHA256SUMS.txt.minisig", SIG_URL),
         ],
     );
     let no_sums = release_json("v1.1.0", &[("Folio-setup-1.1.0.exe", SETUP_URL)]);
+    let no_signature = release_json(
+        "v1.1.0",
+        &[("Folio-setup-1.1.0.exe", SETUP_URL), ("SHA256SUMS.txt", SUMS_URL)],
+    );
+    let evil_signature = release_json(
+        "v1.1.0",
+        &[
+            ("Folio-setup-1.1.0.exe", SETUP_URL),
+            ("SHA256SUMS.txt", SUMS_URL),
+            ("SHA256SUMS.txt.minisig", "https://evil.example/SHA256SUMS.txt.minisig"),
+        ],
+    );
     let cases = [
         (full.as_str(), "1.0.0", Install::AllUsers, found(Some(setup(true)))),
         (&full, "1.0.0", Install::ThisUser, found(Some(setup(false)))),
@@ -164,6 +184,9 @@ fn reads_the_latest_release() {
         // A setup from anywhere else, or without checksums, is never offered; the page is.
         (&evil, "1.0.0", Install::AllUsers, found(None)),
         (&no_sums, "1.0.0", Install::ThisUser, found(None)),
+        // An unsigned release is never installed by Folio, either.
+        (&no_signature, "1.0.0", Install::AllUsers, found(None)),
+        (&evil_signature, "1.0.0", Install::AllUsers, found(None)),
         (&release_json("1.1.0/../x", &[]), "1.0.0", Install::Zip, None),
         (r#"{"tag_name": 110}"#, "1.0.0", Install::Zip, None),
         (r#"{"message": "API rate limit exceeded"}"#, "1.0.0", Install::Zip, None),
@@ -209,6 +232,71 @@ fn reads_checksums() {
     for (sums, expected) in cases {
         assert_eq!(checksum_for(&sums, name), expected, "{sums:?}");
     }
+}
+
+// Test keys A and B, made for these tests; their secret keys were thrown away. Signatures of
+// `SIGNED` (a line of a SHA256SUMS.txt) as `minisign -S` writes them, except `LEGACY_BY_A`,
+// which is a legacy (not prehashed) signature that old versions of minisign wrote.
+const KEY_A: &str = "untrusted comment: minisign public key: 832186D9BC491AF4\n\
+RWT0Gkm82YYhg0C2T7DciG5PTERAxA/LQb8EUDHE5bs3f5iuX/YIDnk0\n";
+const SIGNED: &str = "9a98fd47bdf295a16d75e525f429df3994f34d58e08e95fa5e4671682d890fb3  Folio-setup-1.1.0.exe\n";
+const OTHER: &str = "0000000000000000000000000000000000000000000000000000000000000000  Folio-setup-1.1.0.exe\n";
+const SIGNED_BY_A: &str = "untrusted comment: signature from minisign secret key\n\
+RUT0Gkm82YYhgzMH8n+k2utW4iSHsu6htjH/xFTgtyfKY5Q4g4E0UbKzbYx8qQR9LkiSTsR936UA0pEc85QA946Bnh8N+uk4JQs=\n\
+trusted comment: timestamp:1\tfile:SHA256SUMS.txt\tprehashed\n\
+UfG8jifWBAnNxCWG8WeJrJKPbUCDCvi2hTc0UAfaZh5gxkNJwSrWT9bNwvybdkwMU9guM6vkNFNVVhtlYoUyBg==\n";
+const OTHER_SIGNED_BY_A: &str = "untrusted comment: signature from minisign secret key\n\
+RUT0Gkm82YYhgwFaJuCecvn57CR2jg7c4LT6dATkW23dceX/4DQc+u9bPR6TaLAVrQeTPIDBVOuJ2A4oEBiYYfg/qvWH+5y4ogM=\n\
+trusted comment: timestamp:1\tfile:SHA256SUMS.txt\tprehashed\n\
+XpR7j7iUBecxC5RiOdPcvROQxp4UQzQ4jh5i20pTWKJovBKc4OjlenKhS4B4IRc0a0iC19PY7QRX1b012CuzDA==\n";
+const SIGNED_BY_B: &str = "untrusted comment: signature from minisign secret key\n\
+RUSQge+XW4OlIkVH586OOLogvSeKjJdMSodE/fWZbbTm+q7cFUAUZm8apAW+hOAyjlK5/05RtczPULqEVjZ6tK1/vpptAL+7nQo=\n\
+trusted comment: timestamp:1\tfile:SHA256SUMS.txt\tprehashed\n\
+wkM+7pA/KoRvCw4h9gJtHUuXwlqJjUr0RoMXUq0idNFO9Z2SpeZz5wzGsUlL74RMlV1u7EJbtcnuuRLCuAxsCA==\n";
+// Test key C is a post-quantum (SLH-DSA) key, the kind `minisign -G` makes since version 2; its
+// secret key was thrown away too. Its signature of `SIGNED` is about 10 KB.
+const KEY_C: &str = include_str!("testdata/slh-test.pub");
+const SIGNED_BY_C: &str = include_str!("testdata/slh-test.minisig");
+const LEGACY_BY_A: &str = "untrusted comment: signature from minisign secret key\n\
+RWT0Gkm82YYhg6bQ4pYJBkl0uIKOWCBjEcb76fllXAPXxzjthN5ZMB/H9H4VC5FCRwj7ZH3sZE4TIKEiDKQko7mbHSJIo/bBiAU=\n\
+trusted comment: timestamp:1\tfile:SHA256SUMS.txt\n\
+hkKvqxaQ+Ykn/M3dCCgyrc82gUp2TkKr43SVZ2RyuxwHilWBTAfNz/gMT2xogiwKomY3lfJ+inbSOzVZTuB9Bw==\n";
+
+#[test]
+fn accepts_only_the_publishers_signature() {
+    // (key, signed text, signature, accepted)
+    let cases = [
+        (KEY_A, SIGNED, SIGNED_BY_A, true),
+        (KEY_C, SIGNED, SIGNED_BY_C, true),
+        // The signature of other text, made by the same key.
+        (KEY_A, SIGNED, OTHER_SIGNED_BY_A, false),
+        (KEY_C, OTHER, SIGNED_BY_C, false),
+        // A signature of the right text by another key, of the same kind or the other.
+        (KEY_A, SIGNED, SIGNED_BY_B, false),
+        (KEY_A, SIGNED, SIGNED_BY_C, false),
+        (KEY_C, SIGNED, SIGNED_BY_A, false),
+        // The right key and text, but a signature in the old, not prehashed format.
+        (KEY_A, SIGNED, LEGACY_BY_A, false),
+        // The signature changed after it was made, or is not one.
+        (KEY_A, OTHER, SIGNED_BY_A, false),
+        (KEY_A, SIGNED, "", false),
+        (KEY_A, SIGNED, "garbage", false),
+        (
+            KEY_A,
+            SIGNED,
+            "untrusted comment: x\nnot base64\ntrusted comment: y\nnor this\n",
+            false,
+        ),
+    ];
+    for (key, text, signature, accepted) in cases {
+        let result = verify_signature(key, text.as_bytes(), signature);
+        assert_eq!(result.is_ok(), accepted, "{signature:?}");
+        if !accepted {
+            assert_eq!(result, Err("The update is not signed by Folio's publisher.".to_owned()));
+        }
+    }
+    // The key built into Folio is a key.
+    assert!(minisign_verify::PublicKey::decode(RELEASE_KEY).is_ok());
 }
 
 #[test]

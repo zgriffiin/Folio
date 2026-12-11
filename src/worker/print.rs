@@ -35,6 +35,11 @@ impl Job {
         }
     }
 
+    /// The page the next step prints, if any.
+    pub(super) fn next_page(&self) -> Option<PageRef> {
+        self.pages.get(self.next).copied()
+    }
+
     /// Prints the next page, or ends the job. `progress` gets the number of the page about to
     /// print and the page count. Returns how the job ended once it is over.
     pub(super) fn step(&mut self, library: &Library, progress: impl Fn(usize, usize)) -> Option<PrintEnd> {

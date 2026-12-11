@@ -192,6 +192,21 @@ fn sources_include_pages_reachable_through_undo() {
     assert_eq!(sources, vec![0, 7]);
 }
 
+/// Four swaps make copies 1 to 4 of source 0. With copy 2 shown, copies 1 and 3, one step away,
+/// are at hand, and copies 0 and 4 are not.
+#[test]
+fn sources_at_hand_are_those_one_step_away() {
+    let mut d = doc(1);
+    for to in 1..=4 {
+        d.apply(&Edit::Swap { from: to - 1, to }).unwrap();
+    }
+    d.undo();
+    d.undo();
+    let mut at_hand: Vec<_> = d.sources_at_hand().collect();
+    at_hand.sort_unstable();
+    assert_eq!(at_hand, vec![1, 2, 3]);
+}
+
 #[test]
 fn unsaved_documents_start_modified() {
     assert!(Document::unsaved(vec![PageRef::new(0, 0)]).is_modified());

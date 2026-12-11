@@ -215,6 +215,7 @@ pub fn newer_release(zip: bool) -> Found {
             name: "Folio-setup-99.0.0.exe".into(),
             url: format!("{download}Folio-setup-99.0.0.exe"),
             sums_url: format!("{download}SHA256SUMS.txt"),
+            sig_url: format!("{download}SHA256SUMS.txt.minisig"),
             all_users: true,
         }),
     }
