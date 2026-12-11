@@ -26,6 +26,8 @@ lopdf = { version = "=0.48.0", default-features = false }
 rfd = { version = "0.18", default-features = false }
 # Reads the release information in the update check (src/update.rs).
 serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
+# Checks the publisher's signature of a release's SHA256SUMS.txt (src/update.rs). No dependencies.
+minisign-verify = "=0.3.2"
 # pdfium_use_win32 asks for any `windows` 0.x. This pins the version that egui's accessibility
 # support already uses, so no second copy is built, and gives the printer HDC type it takes.
 windows = { version = "=0.62.2", default-features = false, features = ["Win32_Graphics_Gdi"] }

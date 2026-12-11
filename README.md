@@ -132,7 +132,7 @@ Prefer no installer? Download the `.zip` from the same release, extract it, and 
 
 ### Updates
 
-To update Folio, run a newer setup. Or let Folio tell you about new versions: in Folio's Settings, turn on **Check for updates when Folio starts**. It is off until you turn it on. When it is on, Folio asks GitHub for the latest release each time it starts, in the background, and shows a notice when a newer version exists. **Update now** downloads the new setup, checks it against the release's `SHA256SUMS.txt`, asks about unsaved changes, then closes Folio and installs the update the same way (for all users or for your account), and starts Folio again. If other Folio windows are open, Folio asks you to close them first, because the setup would close them. You can cancel a download that is running. A copy from the `.zip` gets a link to the release page instead. If the check fails, Folio says nothing.
+To update Folio, run a newer setup. Or let Folio tell you about new versions: in Folio's Settings, turn on **Check for updates when Folio starts**. It is off until you turn it on. When it is on, Folio asks GitHub for the latest release each time it starts, in the background, and shows a notice when a newer version exists. **Update now** downloads the new setup, checks it against the release's `SHA256SUMS.txt`, whose signature (`SHA256SUMS.txt.minisig`) Folio first checks with the publisher's public key built into it (a release without that signature gets a link to its page, like a `.zip` copy), asks about unsaved changes, then closes Folio and installs the update the same way (for all users or for your account), and starts Folio again. If other Folio windows are open, Folio asks you to close them first, because the setup would close them. You can cancel a download that is running. A copy from the `.zip` gets a link to the release page instead. If the check fails, Folio says nothing.
 
 ## Build from source
 
@@ -145,7 +145,7 @@ cargo build --release
 
 Copy `deps\pdfium\bin\pdfium.dll` next to `target\release\folio.exe`. PDFium is licensed separately; its license is in `deps\pdfium\LICENSE`.
 
-To build the setup wizard, install Inno Setup 6 (`winget install --id JRSoftware.InnoSetup --scope user`) and run `powershell -NoProfile -File scripts/build-installer.ps1`. It writes `target\installer\Folio-setup-<version>.exe`.
+To build the setup wizard, install Inno Setup 6 (`winget install --id JRSoftware.InnoSetup --scope user`) and run `powershell -NoProfile -File scripts/build-installer.ps1`. It writes `target\installer\Folio-setup-<version>.exe`, and signs the list of checksums next to it, so it also needs minisign (`winget install jedisct1.minisign`) and the publisher's release key, which asks for its password. Make the key once with `minisign -G -p installer\release-key.pub -s $env:USERPROFILE\.minisign\folio-release.key`, commit the new `installer\release-key.pub`, and keep the secret key out of the repository (the script reads it from `$env:FOLIO_RELEASE_KEY`, or from that path). Attach `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig` to the release together with the setup.
 
 ### Quality gate
 

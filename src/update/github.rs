@@ -1,8 +1,8 @@
 //! The real updater: Folio's releases on GitHub.
 
 use super::{
-    Download, Found, Install, MAX_SETUP, Setup, Updater, checksum_for, files, install_kind, is_download_url, net,
-    newer_release, processes, setup_arguments,
+    Download, Found, Install, MAX_SETUP, RELEASE_KEY, Setup, Updater, checksum_for, files, install_kind,
+    is_download_url, net, newer_release, processes, setup_arguments, verify_signature,
 };
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -13,6 +13,8 @@ const LATEST: &str = "https://api.github.com/repos/zgriffiin/Folio/releases/late
 /// about 7 MB.
 const MAX_ANSWER: usize = 1024 * 1024;
 const MAX_SUMS: usize = 64 * 1024;
+/// A signature is 200 bytes; one of minisign's post-quantum keys makes it about 10 KB.
+const MAX_SIGNATURE: usize = 32 * 1024;
 /// The most time the check, and the whole download of a setup, may take.
 const CHECK_TIME: Duration = Duration::from_secs(60);
 const DOWNLOAD_TIME: Duration = Duration::from_secs(5 * 60);
@@ -39,11 +41,17 @@ impl Updater for GitHub {
 
     fn download(&self, setup: &Setup) -> Result<Download, String> {
         let named = setup.url.rsplit('/').next() == Some(setup.name.as_str());
-        if !named || !is_download_url(&setup.url) || !is_download_url(&setup.sums_url) {
+        let from_releases = [&setup.url, &setup.sums_url, &setup.sig_url]
+            .into_iter()
+            .all(|url| is_download_url(url));
+        if !named || !from_releases {
             return Err("The update is not from Folio's releases.".into());
         }
         let deadline = Instant::now() + DOWNLOAD_TIME;
         let sums = net::get(&setup.sums_url, MAX_SUMS, deadline)?;
+        let signature = net::get(&setup.sig_url, MAX_SIGNATURE, deadline)?;
+        // No checksum is read before the publisher's signature of the list is checked.
+        verify_signature(RELEASE_KEY, &sums, &String::from_utf8_lossy(&signature))?;
         let expected = checksum_for(&String::from_utf8_lossy(&sums), &setup.name)
             .ok_or("The release does not list a checksum for the setup.")?;
         let bytes = net::get(&setup.url, MAX_SETUP, deadline)?;

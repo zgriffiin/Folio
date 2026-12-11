@@ -29,3 +29,19 @@ $files = @("Folio-setup-$version.exe", "Folio-$version-windows-x64.zip") | Where
 $lines = $files | ForEach-Object { '{0}  {1}' -f (Get-FileHash "$out\$_" -Algorithm SHA256).Hash.ToLowerInvariant(), $_ }
 [System.IO.File]::WriteAllText("$out\SHA256SUMS.txt", (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
 Write-Host "Wrote $out\SHA256SUMS.txt for: $($files -join ', ')"
+
+# SHA256SUMS.txt.minisig: "Update now" trusts the checksums only when this signature, made with the
+# publisher's secret key, matches the public key built into Folio (installer\release-key.pub). The
+# key is made once: minisign -G -p installer\release-key.pub -s $env:USERPROFILE\.minisign\folio-release.key
+$minisign = (Get-Command minisign -ErrorAction SilentlyContinue).Source
+if (-not $minisign) { throw 'minisign is not installed. Run: winget install jedisct1.minisign' }
+$secretKey = if ($env:FOLIO_RELEASE_KEY) { $env:FOLIO_RELEASE_KEY } else { "$env:USERPROFILE\.minisign\folio-release.key" }
+if (-not (Test-Path $secretKey)) {
+    throw "The release key is missing: $secretKey. Make it once with: minisign -G -p installer\release-key.pub -s `"$secretKey`" (or set FOLIO_RELEASE_KEY to its path)"
+}
+Remove-Item "$out\SHA256SUMS.txt.minisig" -ErrorAction SilentlyContinue
+& $minisign -S -s $secretKey -m "$out\SHA256SUMS.txt"
+if ($LASTEXITCODE) { throw 'minisign could not sign SHA256SUMS.txt' }
+& $minisign -V -p "$root\installer\release-key.pub" -m "$out\SHA256SUMS.txt"
+if ($LASTEXITCODE) { throw "The signature does not match installer\release-key.pub. Sign with the secret key that belongs to it (not a stand-in key) and try again." }
+Write-Host "Wrote $out\SHA256SUMS.txt.minisig. Attach SHA256SUMS.txt and SHA256SUMS.txt.minisig to the release next to the setup."
