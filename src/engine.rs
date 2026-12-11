@@ -147,6 +147,7 @@ pub struct Library {
 
 impl Library {
     pub fn new() -> Result<Self, String> {
+        park::sweep_once();
         Ok(Self {
             pdfium: pdfium()?,
             docs: HashMap::new(),

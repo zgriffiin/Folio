@@ -3,7 +3,8 @@
 //! Each filled-in field or added signature makes a whole copy of the PDF, and undo keeps every
 //! copy, so a large form could take gigabytes. A parked copy is written to a temporary file and
 //! unloaded; it is loaded again when anything needs it. Windows deletes the file when it is
-//! closed, also when Folio ends unexpectedly, so what the user typed is not left behind. Only
+//! closed, also when Folio ends unexpectedly. Only a power cut or a Windows crash leaves one
+//! behind, and the next start of Folio deletes it, so what the user typed does not stay. Only
 //! such copies are parked: a PDF the user opened stays loaded, so it never waits to be read.
 
 use super::{Library, describe};
@@ -16,11 +17,6 @@ impl Library {
     /// Writes source `id`, a copy made by a change, to a temporary file and unloads it. A
     /// source that cannot be written, or read back, stays loaded.
     pub fn park(&mut self, id: SourceId) {
-        static SWEPT: std::sync::Once = std::sync::Once::new();
-        // On a thread of its own: a temporary folder with many files must not delay drawing.
-        SWEPT.call_once(|| {
-            std::thread::spawn(|| sweep_left_behind(&std::env::temp_dir()));
-        });
         let Some(doc) = self.docs.get(&id).filter(|_| self.copies.contains(&id)) else {
             return;
         };
@@ -67,6 +63,15 @@ impl Library {
             .load_pdf_from_byte_vec(bytes, None)
             .map_err(|e| describe(&e))
     }
+}
+
+/// Starts `sweep_left_behind` once per run of Folio, when its first library starts, on a thread
+/// of its own: a temporary folder with many files must not delay the start or drawing.
+pub(super) fn sweep_once() {
+    static SWEPT: std::sync::Once = std::sync::Once::new();
+    SWEPT.call_once(|| {
+        std::thread::spawn(|| sweep_left_behind(&std::env::temp_dir()));
+    });
 }
 
 /// Deletes the files of parked copies that Folios left behind when Windows itself stopped, as in

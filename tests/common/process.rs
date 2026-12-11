@@ -42,6 +42,11 @@ impl Group {
         Self { name, settings }
     }
 
+    /// The temporary folder of this group's Folios, which is also their settings folder.
+    pub fn temp(&self) -> &Path {
+        &self.settings
+    }
+
     /// The file names in the recent files of this group, which Folios add when a file opens.
     pub fn recent_files(&self) -> Vec<String> {
         let text = std::fs::read_to_string(self.settings.join("Folio").join("settings.txt")).unwrap_or_default();
@@ -75,6 +80,8 @@ impl Folio {
             .args(files)
             .env(GROUP_VARIABLE, &group.name)
             .env("APPDATA", &group.settings)
+            .env("TEMP", &group.settings)
+            .env("TMP", &group.settings)
             .stderr(std::fs::File::create(&stderr).expect("a file for the error output"))
             .spawn()
             .expect("folio.exe starts");

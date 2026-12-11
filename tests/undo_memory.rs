@@ -158,12 +158,14 @@ fn press(harness: &mut Harness<'_, App>, key: Key, times: usize) {
     }
 }
 
-/// Undo and redo go back and forth through a copy that was moved out of memory. After three
-/// changes, the copy the first change made (source 2) is two undo steps away, so it is parked.
+/// Undo and redo go back and forth through a copy that was moved out of memory, and a save
+/// there keeps it. After three changes, the copy the first change made (source 2) is two undo
+/// steps away, so it is parked.
 #[test]
 fn undo_and_redo_reach_copies_moved_out_of_memory() {
     let _turn = my_turn();
-    let mut harness = start(vec![write_form("undo-memory-app")]);
+    let path = write_form("undo-memory-app");
+    let mut harness = start(vec![path.clone()]);
     wait_for(&mut harness, "Field name");
     // The field clicked, and whether it is on afterwards.
     for (field, on) in [("Field agree", true), ("Field choice 2", true), ("Field agree", false)] {
@@ -178,6 +180,14 @@ fn undo_and_redo_reach_copies_moved_out_of_memory() {
     wait_until(&mut harness, "the first change only", |h| {
         is_on(h, "Field agree") && is_on(h, "Field choice 1")
     });
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    wait_until(&mut harness, "the save", |h| {
+        h.query_by_label("form.pdf (unsaved changes)").is_none()
+    });
+    let mut lib = Library::new().unwrap();
+    let saved = lib.open(&path).unwrap().id;
+    let agree = lib.fields(saved, 0).unwrap().into_iter().find(|f| f.name == "agree");
+    assert!(agree.unwrap().on, "the saved file has the first change");
     press(&mut harness, Key::Z, 1);
     wait_until(&mut harness, "the form as it was opened", |h| {
         !is_on(h, "Field agree") && is_on(h, "Field choice 1")
