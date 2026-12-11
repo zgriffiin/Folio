@@ -253,6 +253,10 @@ const SIGNED_BY_B: &str = "untrusted comment: signature from minisign secret key
 RUSQge+XW4OlIkVH586OOLogvSeKjJdMSodE/fWZbbTm+q7cFUAUZm8apAW+hOAyjlK5/05RtczPULqEVjZ6tK1/vpptAL+7nQo=\n\
 trusted comment: timestamp:1\tfile:SHA256SUMS.txt\tprehashed\n\
 wkM+7pA/KoRvCw4h9gJtHUuXwlqJjUr0RoMXUq0idNFO9Z2SpeZz5wzGsUlL74RMlV1u7EJbtcnuuRLCuAxsCA==\n";
+// Test key C is a post-quantum (SLH-DSA) key, the kind `minisign -G` makes since version 2; its
+// secret key was thrown away too. Its signature of `SIGNED` is about 10 KB.
+const KEY_C: &str = include_str!("testdata/slh-test.pub");
+const SIGNED_BY_C: &str = include_str!("testdata/slh-test.minisig");
 const LEGACY_BY_A: &str = "untrusted comment: signature from minisign secret key\n\
 RWT0Gkm82YYhg6bQ4pYJBkl0uIKOWCBjEcb76fllXAPXxzjthN5ZMB/H9H4VC5FCRwj7ZH3sZE4TIKEiDKQko7mbHSJIo/bBiAU=\n\
 trusted comment: timestamp:1\tfile:SHA256SUMS.txt\n\
@@ -260,27 +264,32 @@ hkKvqxaQ+Ykn/M3dCCgyrc82gUp2TkKr43SVZ2RyuxwHilWBTAfNz/gMT2xogiwKomY3lfJ+inbSOzVZ
 
 #[test]
 fn accepts_only_the_publishers_signature() {
-    // (signed text, signature, accepted)
+    // (key, signed text, signature, accepted)
     let cases = [
-        (SIGNED, SIGNED_BY_A, true),
+        (KEY_A, SIGNED, SIGNED_BY_A, true),
+        (KEY_C, SIGNED, SIGNED_BY_C, true),
         // The signature of other text, made by the same key.
-        (SIGNED, OTHER_SIGNED_BY_A, false),
-        // A signature of the right text by another key.
-        (SIGNED, SIGNED_BY_B, false),
+        (KEY_A, SIGNED, OTHER_SIGNED_BY_A, false),
+        (KEY_C, OTHER, SIGNED_BY_C, false),
+        // A signature of the right text by another key, of the same kind or the other.
+        (KEY_A, SIGNED, SIGNED_BY_B, false),
+        (KEY_A, SIGNED, SIGNED_BY_C, false),
+        (KEY_C, SIGNED, SIGNED_BY_A, false),
         // The right key and text, but a signature in the old, not prehashed format.
-        (SIGNED, LEGACY_BY_A, false),
+        (KEY_A, SIGNED, LEGACY_BY_A, false),
         // The signature changed after it was made, or is not one.
-        (OTHER, SIGNED_BY_A, false),
-        (SIGNED, "", false),
-        (SIGNED, "garbage", false),
+        (KEY_A, OTHER, SIGNED_BY_A, false),
+        (KEY_A, SIGNED, "", false),
+        (KEY_A, SIGNED, "garbage", false),
         (
+            KEY_A,
             SIGNED,
             "untrusted comment: x\nnot base64\ntrusted comment: y\nnor this\n",
             false,
         ),
     ];
-    for (text, signature, accepted) in cases {
-        let result = verify_signature(KEY_A, text.as_bytes(), signature);
+    for (key, text, signature, accepted) in cases {
+        let result = verify_signature(key, text.as_bytes(), signature);
         assert_eq!(result.is_ok(), accepted, "{signature:?}");
         if !accepted {
             assert_eq!(result, Err("The update is not signed by Folio's publisher.".to_owned()));

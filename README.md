@@ -145,7 +145,7 @@ cargo build --release
 
 Copy `deps\pdfium\bin\pdfium.dll` next to `target\release\folio.exe`. PDFium is licensed separately; its license is in `deps\pdfium\LICENSE`.
 
-To build the setup wizard, install Inno Setup 6 (`winget install --id JRSoftware.InnoSetup --scope user`) and run `powershell -NoProfile -File scripts/build-installer.ps1`. It writes `target\installer\Folio-setup-<version>.exe`, and signs the list of checksums next to it, so it also needs minisign (`winget install jedisct1.minisign`) and the publisher's release key, which asks for its password. Make the key once with `minisign -G -p installer\release-key.pub -s $env:USERPROFILE\.minisign\folio-release.key`, commit the new `installer\release-key.pub`, and keep the secret key out of the repository (the script reads it from `$env:FOLIO_RELEASE_KEY`, or from that path). Attach `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig` to the release together with the setup.
+To build the setup wizard, install Inno Setup 6 (`winget install --id JRSoftware.InnoSetup --scope user`) and run `powershell -NoProfile -File scripts/build-installer.ps1`. It writes `target\installer\Folio-setup-<version>.exe`, and signs the list of checksums next to it, so it also needs minisign (`winget install jedisct1.minisign`) and the publisher's release key, which asks for its password. Its public half is `installer\release-key.pub`; the secret key stays out of the repository, at `$env:USERPROFILE\.minisign\folio-release.key` or wherever `$env:FOLIO_RELEASE_KEY` points. Attach `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig` to the release together with the setup.
 
 ### Quality gate
 
