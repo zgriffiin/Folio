@@ -147,6 +147,9 @@ fn a_failed_tick_stays_reported_after_another_tab_is_saved() {
     let broken = common::form::slow_form("tick-fails-save-all", true);
     let other = make_pdfs("tick-fails-save-all", &[("a.pdf", &[100.0, 110.0])]).remove(0);
     let mut harness = start(vec![other, broken]);
+    // Both files open first: a file that finishes opening becomes the active tab, so the large
+    // form opening late would take the rotation below meant for a.pdf.
+    wait_for(&mut harness, "broken.pdf");
     wait_for(&mut harness, "a.pdf");
     harness.get_by_label("a.pdf").click();
     harness.run_steps(2);
@@ -155,8 +158,6 @@ fn a_failed_tick_stays_reported_after_another_tab_is_saved() {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
     wait_for(&mut harness, "a.pdf (unsaved changes)");
 
-    // The large form may still be opening.
-    wait_for(&mut harness, "broken.pdf");
     harness.get_by_label("broken.pdf").click();
     wait_for(&mut harness, "Field agree");
     harness.get_by_label("Field agree").click();
