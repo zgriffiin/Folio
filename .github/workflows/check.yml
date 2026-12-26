@@ -11,15 +11,27 @@ on:
 permissions:
   contents: read
 
+# A new version of a pull request stops the check of the older one. Every other check runs to its end.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: windows-2025
     timeout-minutes: 30
+    env:
+      # Nobody debugs or builds again on the runner, and without what that needs the test programs link much faster.
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust
         # Pinned so a new Rust release with new lints cannot break the gate.
         run: rustup toolchain install 1.95.0 --profile minimal --component clippy,rustfmt && rustup default 1.95.0
+      - name: Reuse the compiled crates of an earlier run
+        # Only the dependencies in Cargo.lock. Folio itself is always compiled again.
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Gate
         # Windows PowerShell 5.1, the same shell AGENTS.md documents.
         shell: powershell
