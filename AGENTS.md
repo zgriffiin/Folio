@@ -18,7 +18,7 @@ Folio is a Windows-only PDF viewer and page editor in Rust: egui/eframe for the 
 ## Releases
 
 - `scripts/build-installer.ps1` builds the setup. It runs `scripts/third-party-licenses.ps1`, which writes `target/THIRD-PARTY-LICENSES.txt`: the licenses of PDFium, the Rust crates and the fonts, which must go with every copy.
-- The zip is made by hand. `Folio-<version>-windows-x64.zip` holds one folder, `Folio-<version>`, with `folio.exe` (release build), `pdfium.dll` (`deps/pdfium/bin`), `LICENSE.txt` (`LICENSE`), `PDFium-LICENSE.txt` (`deps/pdfium/LICENSE`) and `THIRD-PARTY-LICENSES.txt` (`target`). Put it in `target/installer` before you run `build-installer.ps1`, so that `SHA256SUMS.txt` lists it.
+- The zip is made by hand, after `cargo build --release` and `scripts/third-party-licenses.ps1`. `Folio-<version>-windows-x64.zip` holds one folder, `Folio-<version>`, with `folio.exe` (release build), `pdfium.dll` (`deps/pdfium/bin`), `LICENSE.txt` (`LICENSE`), `PDFium-LICENSE.txt` (`deps/pdfium/LICENSE`) and `THIRD-PARTY-LICENSES.txt` (`target`). Put it in `target/installer` before you run `build-installer.ps1`, so that `SHA256SUMS.txt` lists it.
 
 ## Design rules
 

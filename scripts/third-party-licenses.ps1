@@ -47,11 +47,13 @@ $texts = foreach ($crate in @('Rust-standard-library|MIT OR Apache-2.0|https://g
             $authors = "`r`nAuthors: " + ($Matches[1] -replace '["\r\n]' -replace ',\s*$').Trim()
         }
     }
-    if (-not $files) {
+    # Some packages contain no license text, or only a line that points to it.
+    if (-not ($files | Select-String -Pattern 'as[ -]is|without warrant' -List)) {
         $id = $standard.Keys | Where-Object { "$package $license".Contains($_) } | Select-Object -First 1
         if (-not $id) { throw "$package has no license text" }
-        $files = @(Get-Item $standard[$id] | Select-Object -First 1)
-        if (-not $files) { throw "The text of $id is missing" }
+        $text = Get-Item $standard[$id] | Select-Object -First 1
+        if (-not $text) { throw "The text of $id is missing" }
+        $files += $text
     }
     "$('=' * 80)`r`n$package`r`nLicense: $license$authors`r`n$source`r`n"
     foreach ($file in $files) { Read-License $file }
@@ -61,15 +63,19 @@ $texts = foreach ($crate in @('Rust-standard-library|MIT OR Apache-2.0|https://g
 $chromium = "$('=' * 80)`r`nCode from Chromium in the accesskit crates`r`nhttps://github.com/AccessKit/accesskit`r`n`r`n" +
     (Read-License (Get-Item installer\accesskit-LICENSE.chromium))
 
+# Two crates contain names from specifications of the W3C, whose license is only in their source.
+$w3c = "$('=' * 80)`r`nNames from specifications of the W3C in the winit and cursor-icon crates`r`n`r`n" +
+    (Read-License (Get-Item installer\w3c-LICENSE.txt))
+
 # FreeType and libjpeg-turbo ask for their sentence in the documentation of a program that uses them.
 $intro = @(
     'Folio contains the software and fonts below: PDFium and the libraries inside it in pdfium.dll, and'
     'the Rust standard library, Rust crates and fonts in folio.exe. Where a Rust package offers a choice'
-    'of licenses, Folio uses it under Apache-2.0, or else MIT.'
+    'of licenses, Folio uses it under Apache-2.0, or else the license whose text is below.'
     ''
     'Portions of this software are copyright (c) The FreeType Project (www.freetype.org). All rights reserved.'
     'This software is based in part on the work of the Independent JPEG Group.'
 ) -join "`r`n"
 New-Item -ItemType Directory target -Force | Out-Null
-[IO.File]::WriteAllText("$root\target\THIRD-PARTY-LICENSES.txt", "$intro`r`n`r`n" + ((@($pdfium) + @($texts) + $chromium) -join "`r`n"))
+[IO.File]::WriteAllText("$root\target\THIRD-PARTY-LICENSES.txt", "$intro`r`n`r`n" + ((@($pdfium) + @($texts) + $chromium + $w3c) -join "`r`n"))
 Write-Host "Wrote $root\target\THIRD-PARTY-LICENSES.txt"
