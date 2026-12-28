@@ -9,14 +9,14 @@
 Open a PDF, read it, find what you need, and put its pages in order.<br>
 No account, no cloud, no ads, no waiting.
 
-[![Download for Windows](https://img.shields.io/badge/Download-Folio%201.3-015bf4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/zgriffiin/Folio/releases/latest)
+[![Download for Windows](https://img.shields.io/badge/Download-Folio%201.4-015bf4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/zgriffiin/Folio/releases/latest)
 
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![Written in Rust](https://img.shields.io/badge/Rust-1.95-b7410e?logo=rust&logoColor=white)
 ![Rendering by PDFium](https://img.shields.io/badge/rendering-PDFium-4285F4)
 ![MIT license](https://img.shields.io/badge/license-MIT-2e9d6a)
 
-<img src="docs/screenshot.png" alt="Folio with two PDFs open in tabs, page thumbnails on the left and the first page on the right" width="900">
+<img src="docs/screenshot.png" alt="Folio with two PDFs open in tabs, page thumbnails on the left, and a page with a highlight, a drawing and an open note on the right" width="900">
 
 </div>
 
@@ -133,7 +133,7 @@ How Folio stays fast:
 
 ## Install
 
-1. Download **`Folio-setup-1.3.0.exe`** from the [latest release](https://github.com/zgriffiin/Folio/releases/latest).
+1. Download **`Folio-setup-1.4.0.exe`** from the [latest release](https://github.com/zgriffiin/Folio/releases/latest).
 2. Run it and choose to install for all users (needs admin rights) or for your Windows account only (no admin rights).
 3. On the last page, choose to open Windows Settings and click **Set default** to make Folio your PDF viewer. Windows does not let an app make itself the default.
 
