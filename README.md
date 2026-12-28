@@ -145,7 +145,7 @@ powershell -NoProfile -File scripts/get-pdfium.ps1   # fetches the pinned, check
 cargo build --release
 ```
 
-Copy `deps\pdfium\bin\pdfium.dll` next to `target\release\folio.exe`. PDFium is licensed separately; its license is in `deps\pdfium\LICENSE`.
+Copy `deps\pdfium\bin\pdfium.dll` next to `target\release\folio.exe`. PDFium and the libraries inside it are licensed separately; their licenses are in `deps\pdfium\licenses`. `powershell -NoProfile -File scripts/third-party-licenses.ps1` writes them, with those of the Rust crates and fonts in `folio.exe`, to `target\THIRD-PARTY-LICENSES.txt`, which goes with every copy of Folio.
 
 To build the setup wizard, install Inno Setup 6 (`winget install --id JRSoftware.InnoSetup --scope user`) and run `powershell -NoProfile -File scripts/build-installer.ps1`. It writes `target\installer\Folio-setup-<version>.exe`, and signs the list of checksums next to it, so it also needs minisign (`winget install jedisct1.minisign`) and the publisher's release key, which asks for its password. Its public half is `installer\release-key.pub`; the secret key stays out of the repository, at `$env:USERPROFILE\.minisign\folio-release.key` or wherever `$env:FOLIO_RELEASE_KEY` points. Attach `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig` to the release together with the setup.
 
@@ -164,4 +164,4 @@ The [issues](https://github.com/zgriffiin/Folio/issues) track the work in each s
 
 ## License
 
-Folio is released under the [MIT license](LICENSE). It renders PDFs with [PDFium](https://pdfium.googlesource.com/pdfium/), which has its own license (included with every download).
+Folio is released under the [MIT license](LICENSE). It renders PDFs with [PDFium](https://pdfium.googlesource.com/pdfium/). PDFium, the libraries inside it, and the Rust crates and fonts in `folio.exe` have their own licenses, which come with the setup and the `.zip` in `THIRD-PARTY-LICENSES.txt`.

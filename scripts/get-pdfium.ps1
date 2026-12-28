@@ -11,10 +11,10 @@ $target = Join-Path $root 'deps\pdfium'
 $marker = Join-Path $target '.folio-verified'
 $verified = "$tag $sha256"
 
-if ((Test-Path $marker) -and "$(Get-Content $marker -Raw)".Trim() -eq $verified -and (Test-Path "$target\bin\pdfium.dll")) {
+if ((Test-Path $marker) -and "$(Get-Content $marker -Raw)".Trim() -eq $verified -and (Test-Path "$target\bin\pdfium.dll") -and (Test-Path "$target\licenses\pdfium.txt")) {
     Write-Host "Verified PDFium $tag already present"; exit 0
 }
-if (Test-Path $target) { throw "$target is not the verified pinned release; delete it, then run this script again" }
+if (Test-Path $target) { throw "$target is not a complete copy of the pinned release (a copy from before the licenses were added lacks its licenses folder); delete it, then run this script again" }
 
 # In CI, a token avoids GitHub's limit on anonymous API requests.
 $headers = @{}
@@ -37,7 +37,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "$asset download failed" }
     if ((Get-FileHash "$staging\$asset" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha256) { throw "$asset checksum mismatch" }
     New-Item -ItemType Directory "$staging\out" | Out-Null
-    & $tar -xzf "$staging\$asset" -C "$staging\out" bin/pdfium.dll LICENSE
+    & $tar -xzf "$staging\$asset" -C "$staging\out" bin/pdfium.dll LICENSE licenses
     if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
     Move-Item "$staging\out" $target
     Set-Content $marker $verified

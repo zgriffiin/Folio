@@ -15,6 +15,11 @@ Folio is a Windows-only PDF viewer and page editor in Rust: egui/eframe for the 
 - `cargo test` runs the page-model unit tests (`src/doc.rs`), property tests that run random edit, undo and redo sequences (`tests/doc_props.rs`, fixed seed), engine tests against real PDFium (`tests/engine.rs`), and end-to-end UI tests (`tests/app.rs`, egui_kittest). End-to-end tests find widgets by their accessible label, so give every interactive widget a `widget_info` label.
 - A test or manual run that starts `folio.exe` sets `APPDATA` to a scratch folder, and the process tests (`tests/exe.rs`, helpers in `tests/common/process.rs`) also use a test `FOLIO_INSTANCE_GROUP`, so the user's recent files and running Folio are never touched.
 
+## Releases
+
+- `scripts/build-installer.ps1` builds the setup. It runs `scripts/third-party-licenses.ps1`, which writes `target/THIRD-PARTY-LICENSES.txt`: the licenses of PDFium, the Rust crates and the fonts, which must go with every copy.
+- The zip is made by hand, after `cargo build --release` and `scripts/third-party-licenses.ps1`. `Folio-<version>-windows-x64.zip` holds one folder, `Folio-<version>`, with `folio.exe` (release build), `pdfium.dll` (`deps/pdfium/bin`), `LICENSE.txt` (`LICENSE`), `PDFium-LICENSE.txt` (`deps/pdfium/LICENSE`) and `THIRD-PARTY-LICENSES.txt` (`target`). Put it in `target/installer` before you run `build-installer.ps1`, so that `SHA256SUMS.txt` lists it.
+
 ## Design rules
 
 - Every change to a document goes through `doc::Edit` and `Document::apply`. Buttons, shortcuts, and drag and drop all use it, so undo and validation work the same everywhere. Do not change a page list directly.

@@ -44,6 +44,7 @@ Source: "target\release\folio.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "deps\pdfium\bin\pdfium.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 Source: "deps\pdfium\LICENSE"; DestDir: "{app}"; DestName: "PDFium-LICENSE.txt"
+Source: "target\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"
 
 [Icons]
 Name: "{autoprograms}\Folio"; Filename: "{app}\folio.exe"

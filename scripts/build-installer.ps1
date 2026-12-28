@@ -26,6 +26,8 @@ if (-not (Test-Path $secretKey)) {
 cargo build --release
 if ($LASTEXITCODE) { throw 'cargo build --release failed' }
 
+& "$PSScriptRoot\third-party-licenses.ps1"
+
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
 & $iscc /Qp "/DAppVersion=$version" installer\folio.iss
 if ($LASTEXITCODE) { throw 'Inno Setup could not build the installer' }
