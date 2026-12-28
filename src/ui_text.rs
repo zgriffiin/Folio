@@ -292,6 +292,7 @@ fn menu(app: &mut App, resp: &Response) {
         let items = [
             ("Copy (Ctrl+C)", has_text, Action::CopyText(true)),
             ("Copy with original line breaks", has_text, Action::CopyText(false)),
+            ("Highlight", has_text, Action::HighlightText),
             ("Select all text (Ctrl+A)", true, Action::SelectAllText),
         ];
         for (label, enabled, action) in items {

@@ -5,6 +5,7 @@
 
 mod build;
 pub mod form;
+pub mod markup;
 mod objects;
 mod park;
 mod print;
@@ -13,6 +14,7 @@ mod stamp;
 mod text;
 
 pub use form::{Change, Field, FieldKind, Fill, FillValue};
+pub use markup::{Markup, MarkupChange, MarkupKind, NewMarkup, Shape};
 pub use spots::{Spot, SpotKind, fit};
 pub use stamp::Stamp;
 

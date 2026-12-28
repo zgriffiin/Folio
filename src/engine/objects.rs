@@ -4,6 +4,7 @@ mod combine;
 mod copy;
 mod fill;
 mod fonts;
+mod markup;
 mod places;
 mod resources;
 mod tags;
@@ -12,6 +13,7 @@ mod tidy;
 pub(super) use combine::Copied;
 pub(super) use fill::fill;
 use lopdf::{Dictionary, Document, Object, ObjectId};
+pub(super) use markup::{MarkupEdit, NewAnnotation, change_markups};
 use std::collections::HashSet;
 pub(super) use tidy::Removed;
 
@@ -91,6 +93,22 @@ fn finished(bytes: &[u8], in_place: &[bool], removed: Option<&Removed>, copied: 
         tidy::without_removed_pages(&mut doc, in_place, removed)?;
     }
     save(&mut doc)
+}
+
+/// The pages of a PDF in which PDFium found `count` pages.
+fn pages_of(doc: &Document, count: usize) -> Result<Vec<ObjectId>, String> {
+    let pages: Vec<ObjectId> = doc.page_iter().collect();
+    // A damaged page list can be read in two ways; then a page number could name another page.
+    if pages.len() != count {
+        return Err("The PDF's list of pages is damaged, so the page cannot be changed.".into());
+    }
+    Ok(pages)
+}
+
+/// The zero-based page `index` of `pages`.
+fn page_at(pages: &[ObjectId], index: u32) -> Result<ObjectId, String> {
+    let page = pages.get(index as usize).copied();
+    page.ok_or_else(|| "The page is no longer in the PDF.".to_string())
 }
 
 /// The references in a page's list of annotations, `list`.

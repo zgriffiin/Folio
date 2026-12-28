@@ -101,8 +101,10 @@ fn pages(app: &mut App, ui: &mut Ui, p: &Palette) {
         let origin = ui.min_rect().min.to_vec2();
         draw_pages(app, ui, &rects, viewport, origin, ppp);
         crate::ui_text::text_layer(app, ui, &rects, origin, viewport, p);
+        crate::ui_markup::markup_layer(app, ui, &rects, origin, viewport, p);
         crate::ui_form::form_layer(app, ui, &rects, origin, viewport, p);
         crate::ui_sign::sign_layer(app, ui, &rects, origin, viewport, p);
+        crate::ui_markup::tool_layer(app, ui, &rects, origin, viewport, p);
         current_page(&rects, viewport, content.y)
     });
     // Where the view is: an offset past the end of the content is pulled back to it.

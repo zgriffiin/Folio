@@ -78,6 +78,7 @@ impl App {
 
     /// `Err(None)` means the user cancelled the file dialog; `Err(Some(_))` explains a problem.
     fn start_save(&mut self, id: u64, choose_path: bool) -> Result<(), Option<String>> {
+        self.finish_markup();
         let tab = self.tabs.iter().find(|t| t.id == id).ok_or(None)?;
         let path = match (&tab.path, choose_path) {
             (Some(path), false) => path.clone(),
@@ -124,6 +125,7 @@ impl App {
         };
         self.tabs.remove(index);
         self.signing.signed.close_tab(id);
+        self.marking.close_tab(id);
         // Saves that waited for the tab's changes will not run now.
         let waiting = self.changes.close_tab(id);
         self.forget_waiting_saves(id, waiting);
@@ -141,6 +143,7 @@ impl App {
         self.texts.retain_sources(&used);
         self.retain_field_sources(&used);
         self.retain_spot_sources(&used);
+        self.retain_markup_sources(&used);
         self.signing.signed.retain_sources(&used);
         let unused: Vec<SourceId> = self.sizes.keys().filter(|id| !used.contains(id)).copied().collect();
         if unused.is_empty() {
@@ -223,6 +226,9 @@ impl App {
     /// Closes the window once every save and the print job have finished. Unless `discard` is
     /// set, it asks again if a document still has unsaved changes at that point.
     pub(crate) fn quit(&mut self, ctx: &egui::Context, discard: bool) {
+        if !discard {
+            self.finish_markup();
+        }
         if self.work_running() {
             self.quit_after_saves = Some(discard);
             return;

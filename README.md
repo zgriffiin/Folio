@@ -89,6 +89,14 @@ How Folio stays fast:
 - A drawn signature stays sharp at any zoom and in print. A save keeps the form fillable.
 - It is not a certificate-based digital signature.
 
+### Mark up
+
+- **Highlight text:** select it, then right-click and choose **Highlight**. Or open the **Mark up** bar, choose **Highlight** and drag over the text.
+- **Notes:** choose **Note**, click the place on the page, and type the note.
+- **Drawings:** choose **Draw** and draw on the page. Each line you draw is one drawing.
+- Click a highlight, a note or a drawing to read its comment, change it, or delete it. This also works for the ones made in other PDF programs.
+- Highlights, notes and drawings are saved as standard PDF comments, so other PDF programs show them too. They print with the page, and Undo takes each one back.
+
 ### Save safely
 
 - Ctrl+S saves and Ctrl+Shift+S saves as. Folio writes a new temporary file first and then swaps it into place, so a failed save never damages the original. The file keeps its permissions and its "downloaded from the internet" mark.
@@ -120,6 +128,7 @@ How Folio stays fast:
 | Undo / redo | Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z |
 | Next / previous form field | Tab / Shift+Tab |
 | Place the signature, or drop it | Enter / Escape |
+| Put away the Highlight, Note or Draw tool | Escape |
 | Clear the selection, close search | Escape |
 
 ## Install
@@ -156,7 +165,7 @@ To build the setup wizard, install Inno Setup 6 (`winget install --id JRSoftware
 ## Roadmap
 
 1. ✅ View, organize and print pages (this version).
-2. ✅ Form filling and signatures. Highlights, notes and ink are still to come.
+2. ✅ Form filling and signatures, highlights, notes and drawings.
 
 Not planned: exporting pages as images, an AI assistant, and OCR.
 

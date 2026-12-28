@@ -15,7 +15,7 @@ pub use print::PrintEnd;
 use background::Background;
 
 use crate::doc::{PageRef, SourceId};
-use crate::engine::{Change, Field, Library, Opened, PageSize, Spot};
+use crate::engine::{Change, Field, Library, Markup, Opened, PageSize, Spot};
 use crate::print::Printer;
 use crate::text::PageText;
 use eframe::egui::ColorImage;
@@ -49,6 +49,11 @@ pub enum Command {
     },
     /// Read the form fields of a page.
     Fields {
+        source: SourceId,
+        index: u32,
+    },
+    /// Read the highlights, notes and drawings of a page.
+    Markups {
         source: SourceId,
         index: u32,
     },
@@ -137,6 +142,11 @@ pub enum Reply {
         source: SourceId,
         index: u32,
         result: Result<Vec<Spot>, String>,
+    },
+    Markups {
+        source: SourceId,
+        index: u32,
+        result: Result<Vec<Markup>, String>,
     },
     /// The changed copy of source `from` that tab `tab` asked for.
     Changed {
@@ -310,6 +320,7 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
         Command::Text { .. }
         | Command::Fields { .. }
         | Command::Spots { .. }
+        | Command::Markups { .. }
         | Command::Print { .. }
         | Command::Park(_)
         | Command::Wake => return,

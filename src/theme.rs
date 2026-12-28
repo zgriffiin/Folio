@@ -36,6 +36,8 @@ pub mod icon {
     pub const SETTINGS: &str = "\u{E713}";
     /// A pen, for Fill & Sign in the toolbar on the left.
     pub const FILL_SIGN: &str = "\u{E70F}";
+    /// A marker pen, for Mark up in the toolbar on the left.
+    pub const MARK_UP: &str = "\u{E7E6}";
 }
 
 #[derive(Clone, Copy)]

@@ -4,7 +4,7 @@
 //! which may have widgets on several pages. PDFium's API sets values only on the widget, so the
 //! field is found and set here.
 
-use super::{MAX_DEPTH, annots, failed, form_mut, resolve, save};
+use super::{MAX_DEPTH, annots, failed, form_mut, page_at, pages_of, resolve, save};
 use crate::engine::form::{Fill, FillValue};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use std::collections::{HashMap, HashSet};
@@ -15,13 +15,7 @@ use std::collections::{HashMap, HashSet};
 pub(in crate::engine) fn fill(bytes: &[u8], fill: &Fill, count: usize) -> Result<(Vec<u8>, Vec<u32>), String> {
     let mut doc = Document::load_mem(bytes).map_err(failed)?;
     let pages = doc.get_pages();
-    // A damaged page list can be read in two ways; then a page number could name another page.
-    if pages.len() != count {
-        return Err("The PDF's list of pages is damaged, so its fields cannot be filled in.".into());
-    }
-    let page = *pages
-        .get(&(fill.index + 1))
-        .ok_or("The page is no longer in the PDF.")?;
+    let page = page_at(&pages_of(&doc, count)?, fill.index)?;
     let widget = widget(&doc, page, fill.annot)?;
     let field = owner(&doc, widget)?;
     let widgets = widgets(&doc, field);

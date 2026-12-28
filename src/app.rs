@@ -1,11 +1,14 @@
 //! App state and the actions the UI asks for. Drawing lives in the `ui_*` modules.
 
+mod action;
 mod blank;
 mod files;
 mod form_edit;
 mod forms;
 mod goto;
 pub(crate) mod mark_box;
+mod markup;
+mod markup_cache;
 pub(crate) mod messages;
 mod opening;
 mod park;
@@ -25,16 +28,18 @@ mod text;
 mod text_cache;
 mod updates;
 
-use crate::doc::{Document, Edit, PageRef, SourceId};
+use crate::doc::{Document, PageRef, SourceId};
 use crate::engine::PageSize;
-use crate::settings::{self, OpenZoom, Settings, TabsAt, ToolbarAt};
+use crate::settings::{self, Settings};
 use crate::textures::Textures;
 use crate::theme;
 use crate::update::{GitHub, Offline, Updater};
 use crate::worker::Worker;
+pub use action::Action;
 use eframe::egui;
 pub use form_edit::Editing;
 pub use goto::GoTo;
+pub use markup::{About, Comment, MarkupTool, NO_TEXT};
 pub use print::Printing;
 pub use search::{PAGES_PER_FRAME, Search};
 pub use signed::PlaceKey;
@@ -46,65 +51,6 @@ use std::sync::Arc;
 use std::time::Instant;
 pub use tabs::{LastView, PageDrag, Pin, Tab, Zoom};
 pub use updates::Notice;
-
-pub enum Action {
-    OpenDialog,
-    Open(Vec<PathBuf>),
-    Save,
-    SaveAs,
-    CloseTab(u64),
-    Activate(usize),
-    CycleTab(isize),
-    Edit(Edit),
-    Undo,
-    Redo,
-    Drop {
-        from: u64,
-        pages: Vec<usize>,
-        to: u64,
-        at: usize,
-    },
-    CopyToNewTab,
-    /// Insert a blank page after (`true`) or before the selected pages.
-    InsertBlank(bool),
-    /// Open the box for typing a page number.
-    OpenGoTo,
-    SetZoom(Zoom),
-    ZoomBy(f32),
-    SetTabsAt(TabsAt),
-    SetToolbarAt(ToolbarAt),
-    SetOpenZoom(OpenZoom),
-    OpenSettings,
-    CloseSettings,
-    /// Copy the selected text; `true` joins lines that wrapped inside a paragraph.
-    CopyText(bool),
-    SelectAllText,
-    ClearTextSelection,
-    OpenSearch,
-    CloseSearch,
-    /// Go to the next (`true`) or the previous match.
-    SearchGo(bool),
-    /// Open the print dialog for the active tab.
-    Print,
-    CancelPrint,
-    SetUpdateCheck(bool),
-    /// Download the update, then close Folio and run the setup.
-    UpdateNow,
-    /// Stop the download that "Update now" started.
-    CancelUpdate,
-    DismissUpdate,
-    /// Open the page of the newer release in the browser.
-    OpenReleasePage,
-    /// Go to the next (`true`) or the previous form field.
-    NextField(bool),
-    /// Open the Signatures window, to manage the signers kept on this PC.
-    OpenSigners,
-    /// Show or hide the Fill & Sign bar.
-    ToggleFillSign,
-    /// Put the signature or initials being placed on its page.
-    PlaceMark,
-    CancelPlacing,
-}
 
 pub enum Closing {
     Tab(u64),
@@ -144,6 +90,8 @@ pub struct App {
     changes: forms::Changes,
     /// The Fill & Sign bar, the signer chosen, and the mark being placed.
     pub(crate) signing: signing::Signing,
+    /// The Mark up bar, its tool, and the drawing or comment being made.
+    pub(crate) marking: markup::Marking,
     /// The open editor and list of choices of a form field, and where Tab goes next.
     pub(crate) form: form_edit::FormUi,
     /// Tints the form fields a user can fill in. Not saved.
@@ -239,6 +187,7 @@ impl App {
             fields: forms::FieldCache::default(),
             changes: forms::Changes::default(),
             signing: signing::Signing::default(),
+            marking: markup::Marking::default(),
             form: form_edit::FormUi::default(),
             highlight_fields: true,
             goto: None,
@@ -301,6 +250,7 @@ impl App {
             || !self.changes.is_empty()
             || !self.saving.is_empty()
             || self.pending_copy.is_some()
+            || self.marking.is_waiting()
             || self.tab().and_then(|t| t.search.as_ref()).is_some_and(Search::busy)
     }
 
@@ -337,7 +287,7 @@ impl App {
             Action::Edit(edit) => {
                 self.edit(&edit);
             }
-            Action::Undo => self.history(Document::undo),
+            Action::Undo => self.undo(),
             Action::Redo => self.history(Document::redo),
             Action::Drop { from, pages, to, at } => self.drop_pages(from, &pages, to, at),
             Action::CopyToNewTab => self.copy_to_new_tab(),
@@ -367,6 +317,9 @@ impl App {
             Action::ToggleFillSign => self.toggle_fill_sign(),
             Action::PlaceMark => self.place_mark(),
             Action::CancelPlacing => self.cancel_placing(),
+            Action::ToggleMarkup => self.toggle_markup(),
+            Action::HighlightText => self.highlight_selection(),
+            Action::ChooseMarkupTool(tool) => self.choose_markup_tool(tool),
             Action::ClearTextSelection => {
                 if let Some(tab) = self.tab_mut() {
                     tab.text_selection = None;

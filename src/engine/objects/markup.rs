@@ -1,0 +1,173 @@
+//! Adding, changing and deleting the annotations that hold highlights, notes and ink.
+
+use super::{annots, failed, page_at, pages_of, resolve, save};
+use eframe::egui::Rect;
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
+use std::collections::HashSet;
+use windows_sys::Win32::System::SystemInformation::GetSystemTime;
+
+/// An annotation to add, in the space of its page.
+pub(in crate::engine) struct NewAnnotation {
+    /// The zero-based page.
+    pub page: u32,
+    pub rect: Rect,
+    /// What is special to its kind.
+    pub entries: Dictionary,
+    /// Its look: the drawing, and what the drawing uses.
+    pub resources: Dictionary,
+    pub content: String,
+    /// The comment.
+    pub text: String,
+}
+
+/// A change to the annotations of a PDF. `annot` is a position in the page's list of them.
+pub(in crate::engine) enum MarkupEdit<'a> {
+    Add(Vec<NewAnnotation>),
+    SetText { page: u32, annot: u32, text: &'a str },
+    Delete { page: u32, annot: u32 },
+}
+
+const GONE: &str = "It is no longer on the page.";
+
+/// Makes the change in a PDF of `count` pages. Returns the new PDF.
+pub(in crate::engine) fn change_markups(bytes: &[u8], edit: MarkupEdit<'_>, count: usize) -> Result<Vec<u8>, String> {
+    let mut doc = Document::load_mem(bytes).map_err(failed)?;
+    let pages = pages_of(&doc, count)?;
+    match edit {
+        MarkupEdit::Add(list) => {
+            for new in list {
+                let page = page_at(&pages, new.page)?;
+                add(&mut doc, page, new)?;
+            }
+        }
+        MarkupEdit::SetText { page, annot, text } => {
+            set_text(&mut doc, page_at(&pages, page)?, annot as usize, text)?;
+        }
+        MarkupEdit::Delete { page, annot } => delete(&mut doc, page_at(&pages, page)?, annot as usize)?,
+    }
+    save(&mut doc)
+}
+
+/// The page's own copy of its list of annotations. Pages may share one list.
+fn list(doc: &Document, page: ObjectId) -> Vec<Object> {
+    let list = doc.get_dictionary(page).ok().and_then(|p| p.get(b"Annots").ok());
+    let list = list.and_then(|l| resolve(doc, l)).and_then(|l| l.as_array().ok());
+    list.cloned().unwrap_or_default()
+}
+
+fn set_list(doc: &mut Document, page: ObjectId, list: Vec<Object>) -> Result<(), String> {
+    let page = doc.get_dictionary_mut(page).map_err(failed)?;
+    if list.is_empty() {
+        page.remove(b"Annots");
+    } else {
+        page.set("Annots", list);
+    }
+    Ok(())
+}
+
+/// Adds an annotation at the end of its page's list, so the others keep their positions.
+fn add(doc: &mut Document, page: ObjectId, new: NewAnnotation) -> Result<(), String> {
+    let r = new.rect;
+    let rect: Vec<Object> = [r.min.x, r.min.y, r.max.x, r.max.y]
+        .map(|v| Object::Real(f64::from(v)))
+        .to_vec();
+    // The look is drawn in the space of the page, so its box is the annotation's rectangle.
+    let look = dictionary! {
+        "Type" => "XObject", "Subtype" => "Form", "BBox" => rect.clone(), "Resources" => new.resources,
+    };
+    let look = doc.add_object(Stream::new(look, new.content.into_bytes()));
+    let mut annotation = new.entries;
+    annotation.set("Type", "Annot");
+    annotation.set("Rect", rect);
+    // Print it too.
+    annotation.set("F", 4);
+    annotation.set("AP", dictionary! { "N" => look });
+    annotation.set("CreationDate", now());
+    comment(&mut annotation, &new.text);
+    let id = doc.add_object(annotation);
+    let mut list = list(doc, page);
+    list.push(id.into());
+    set_list(doc, page, list)
+}
+
+/// Puts the comment `text` in an annotation, and the time of the change.
+fn comment(annotation: &mut Dictionary, text: &str) {
+    // The same comment with formatting, which programs would show instead.
+    annotation.remove(b"RC");
+    if text.is_empty() {
+        annotation.remove(b"Contents");
+    } else {
+        annotation.set("Contents", lopdf::text_string(text));
+    }
+    annotation.set("M", now());
+}
+
+fn set_text(doc: &mut Document, page: ObjectId, annot: usize, text: &str) -> Result<(), String> {
+    let mut list = list(doc, page);
+    match list.get_mut(annot).ok_or(GONE)? {
+        Object::Reference(id) => {
+            comment(doc.get_dictionary_mut(*id).map_err(failed)?, text);
+            Ok(())
+        }
+        // An annotation written in the list itself.
+        Object::Dictionary(annotation) => {
+            comment(annotation, text);
+            set_list(doc, page, list)
+        }
+        _ => Err(GONE.into()),
+    }
+}
+
+/// Deletes an annotation, its window (`Popup`) and the replies to it.
+fn delete(doc: &mut Document, page: ObjectId, annot: usize) -> Result<(), String> {
+    let mut list = list(doc, page);
+    if annot >= list.len() {
+        return Err(GONE.into());
+    }
+    let mut gone: HashSet<ObjectId> = list.remove(annot).as_reference().ok().into_iter().collect();
+    let on_page = annots(doc, Some(&Object::Array(list.clone())));
+    // A reply can have replies of its own.
+    loop {
+        let more: Vec<ObjectId> = on_page
+            .iter()
+            .copied()
+            .filter(|id| !gone.contains(id) && belongs(doc, *id, &gone))
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        gone.extend(more);
+    }
+    list.retain(|a| a.as_reference().map_or(true, |id| !gone.contains(&id)));
+    // The tags of the PDF can still name a deleted annotation, which would keep it in the file.
+    for id in gone {
+        doc.objects.insert(id, Object::Null);
+    }
+    set_list(doc, page, list)
+}
+
+/// Whether annotation `id` is a reply to, or the window of, one of `gone`.
+fn belongs(doc: &Document, id: ObjectId, gone: &HashSet<ObjectId>) -> bool {
+    let Ok(dict) = doc.get_dictionary(id) else { return false };
+    let is_popup = dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Popup");
+    let names = |key: &[u8]| {
+        let target = dict.get(key).and_then(Object::as_reference);
+        target.is_ok_and(|t| gone.contains(&t))
+    };
+    names(b"IRT") || is_popup && names(b"Parent")
+}
+
+/// The time now, as a PDF writes it.
+fn now() -> Object {
+    // SAFETY: the call only fills in the structure it is given.
+    let t = unsafe {
+        let mut t = std::mem::zeroed();
+        GetSystemTime(&raw mut t);
+        t
+    };
+    let text = format!(
+        "D:{:04}{:02}{:02}{:02}{:02}{:02}Z",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+    );
+    Object::string_literal(text)
+}

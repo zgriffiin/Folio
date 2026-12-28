@@ -126,9 +126,10 @@ impl App {
         });
     }
 
-    /// Closes the editor, and fills the field in when `commit` and the text changed. The field
-    /// is in the editor's own tab, which may no longer be the active one.
+    /// Closes the editor, and fills the field in when `commit` and the text changed. A drawing or
+    /// comment that is being made goes into the PDF. The field is in the editor's own tab, which may no longer be the active one.
     pub(crate) fn finish_editing(&mut self, commit: bool) {
+        self.finish_markup();
         let Some(editing) = self.form.editing.take() else {
             return;
         };

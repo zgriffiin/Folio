@@ -6,8 +6,8 @@ use crate::engine::Library;
 use std::collections::VecDeque;
 use std::sync::mpsc::Sender;
 
-/// Work that waits until no page is waiting to be drawn: text, field and place-to-sign reads,
-/// then a print job.
+/// Work that waits until no page is waiting to be drawn: reads of text, fields, places to sign
+/// and markups, then a print job.
 #[derive(Default)]
 pub(super) struct Background {
     /// One read at a time, the newest first: after a long scroll, the pages in view were
@@ -21,7 +21,9 @@ pub(super) struct Background {
 impl Background {
     pub(super) fn take(&mut self, library: &mut Library, command: Command, replies: &Sender<Reply>, notify: &dyn Fn()) {
         match command {
-            Command::Text { .. } | Command::Fields { .. } | Command::Spots { .. } => self.texts.push_back(command),
+            Command::Text { .. } | Command::Fields { .. } | Command::Spots { .. } | Command::Markups { .. } => {
+                self.texts.push_back(command);
+            }
             Command::Print { pages, printer, cancel } => self.print = Some(print::Job::new(pages, printer, cancel)),
             Command::Park(ids) => self.parks.extend(ids),
             _ => handle(library, command, replies, notify),
@@ -52,9 +54,13 @@ impl Background {
     }
 }
 
-/// Reads the text, the form fields or the places to sign of a page.
+/// Reads the text, the form fields, the places to sign or the markups of a page.
 fn read_page(library: &mut Library, command: Command) -> Option<Reply> {
-    if let Command::Text { source, .. } | Command::Fields { source, .. } | Command::Spots { source, .. } = command {
+    if let Command::Text { source, .. }
+    | Command::Fields { source, .. }
+    | Command::Spots { source, .. }
+    | Command::Markups { source, .. } = command
+    {
         library.wake([source]);
     }
     let library = &*library;
@@ -73,6 +79,11 @@ fn read_page(library: &mut Library, command: Command) -> Option<Reply> {
             source,
             index,
             result: library.spots(source, index),
+        },
+        Command::Markups { source, index } => Reply::Markups {
+            source,
+            index,
+            result: library.markups(source, index),
         },
         _ => return None,
     })

@@ -7,8 +7,8 @@
 
 use super::signed::PlaceKey;
 use super::{App, Closing};
-use crate::doc::{Edit, PageRef, SourceId};
-use crate::engine::{Change, Field, FieldKind, Fill, FillValue, Opened};
+use crate::doc::{Document, Edit, PageRef, SourceId};
+use crate::engine::{Change, Field, FieldKind, Fill, FillValue, MarkupChange, Opened};
 use crate::worker::Command;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -62,6 +62,11 @@ impl FieldCache {
         let read = self.pages.iter().filter(|((s, _), _)| *s == from);
         carried.extend(read.filter_map(|((_, i), f)| Some(((to, *i), f.clone()?))));
         self.stand_ins.extend(carried);
+        // Deleting a markup gives the fields after it new positions in the page's list, so that
+        // page has no fields until they are read again.
+        if let Some(Change::Markup(MarkupChange::Delete { index, .. })) = made {
+            self.stand_ins.remove(&(to, *index));
+        }
         if let Some(Change::Fill(fill)) = made
             && let Some(fields) = self.stand_ins.get_mut(&(to, fill.index))
         {
@@ -93,6 +98,8 @@ pub struct Changes {
     queues: HashMap<u64, VecDeque<(SourceId, Change, Option<PlaceKey>)>>,
     /// Saves that wait for the tab's changes, by tab: the paths, in order.
     saves: HashMap<u64, Vec<PathBuf>>,
+    /// How many times to undo once the tab's changes are made, by tab.
+    undos: HashMap<u64, usize>,
 }
 
 impl Changes {
@@ -102,6 +109,26 @@ impl Changes {
 
     pub fn has(&self, tab: u64) -> bool {
         self.queues.contains_key(&tab)
+    }
+
+    /// The changes to source `source` that are not made yet, in order.
+    pub fn waiting(&self, source: SourceId) -> impl Iterator<Item = &Change> {
+        let all = self.queues.values().flatten();
+        all.filter(move |(s, _, _)| *s == source).map(|(_, change, _)| change)
+    }
+
+    /// Keeps an undo until the tab's changes are made, when a markup is among them. False, and the
+    /// undo is to be done now, when none is.
+    pub fn undo_later(&mut self, tab: u64) -> bool {
+        let is_markup = |change: &Change| matches!(change, Change::Markup(_));
+        let waits = self
+            .queues
+            .get(&tab)
+            .is_some_and(|q| q.iter().any(|(_, c, _)| is_markup(c)));
+        if waits {
+            *self.undos.entry(tab).or_default() += 1;
+        }
+        waits
     }
 
     /// Keeps a save of `tab` to `path` until the tab's changes are made.
@@ -117,6 +144,7 @@ impl Changes {
     /// Forgets the changes of a closed tab. Returns how many saves waited for them.
     pub fn close_tab(&mut self, tab: u64) -> usize {
         self.queues.remove(&tab);
+        self.undos.remove(&tab);
         self.saves.remove(&tab).map_or(0, |saves| saves.len())
     }
 }
@@ -125,6 +153,12 @@ impl App {
     /// The fields of a page, or `None` while the worker reads them or when the page has none.
     pub(crate) fn fields(&mut self, page: PageRef) -> Option<Arc<Vec<Field>>> {
         if !self.fields.has_form(page.source) {
+            return None;
+        }
+        // As in `FieldCache::carry`: the positions change when the markup is deleted.
+        let deletes =
+            |c: &Change| matches!(c, Change::Markup(MarkupChange::Delete { index, .. }) if *index == page.index);
+        if self.changes.waiting(page.source).any(deletes) {
             return None;
         }
         let key = (page.source, page.index);
@@ -147,8 +181,7 @@ impl App {
     /// on the new value at once: a quick second click on a check box takes the tick off again.
     /// The source's own fields stay as they are, for undo.
     fn with_waiting_fills(&self, page: PageRef, mut fields: Arc<Vec<Field>>) -> Arc<Vec<Field>> {
-        let waiting = self.changes.queues.values().flatten();
-        for (_, change, _) in waiting.filter(|(source, _, _)| *source == page.source) {
+        for change in self.changes.waiting(page.source) {
             if let Change::Fill(fill) = change
                 && fill.index == page.index
             {
@@ -206,6 +239,9 @@ impl App {
         }
         if self.changes.queues.get(&tab).is_some_and(VecDeque::is_empty) {
             self.changes.queues.remove(&tab);
+            for _ in 0..self.changes.undos.remove(&tab).unwrap_or(0) {
+                self.history_of(tab, Document::undo);
+            }
             self.send_waiting_saves(tab);
             self.print_waiting(tab);
         } else {
@@ -230,6 +266,7 @@ impl App {
         if !self.tabs.iter().any(|t| t.id == tab) {
             return;
         }
+        self.changes.undos.remove(&tab);
         let waiting = self.changes.saves.remove(&tab).map_or(0, |paths| paths.len());
         self.forget_waiting_saves(tab, waiting);
         self.print_after_changes.take_if(|t| *t == tab);
@@ -305,6 +342,7 @@ impl App {
         self.fields.carry(from, to, made);
         self.signing.spots.carry(from, to);
         self.signing.signed.swapped(tab, from, to, signs);
+        self.markups_swapped(tab, (from, to), made);
         for (source, _, _) in self.changes.queues.get_mut(&tab).into_iter().flatten() {
             if *source == from {
                 *source = to;

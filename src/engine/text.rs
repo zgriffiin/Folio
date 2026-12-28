@@ -39,6 +39,11 @@ impl ToShown {
         self.origin + self.x * x.value + self.y * y.value
     }
 
+    /// [`Self::point`] for plain numbers.
+    pub(super) fn at(&self, x: f32, y: f32) -> Pos2 {
+        self.point(PdfPoints::new(x), PdfPoints::new(y))
+    }
+
     /// The opposite of [`Self::point`]: page space from points from the top-left as shown.
     pub(super) fn to_page(&self, p: Pos2) -> (f32, f32) {
         let d = p - self.origin;

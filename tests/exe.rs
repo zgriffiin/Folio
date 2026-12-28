@@ -148,7 +148,17 @@ fn loaded_modules(pid: u32) -> Vec<String> {
     // SAFETY: the snapshot is checked before use and closed at the end; `entry` has its size set
     // as the calls ask, and each name is read up to its NUL within the array.
     unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+        // Windows asks to try again when the list changes while it is read.
+        let snapshot = (0..50)
+            .map(|_| {
+                let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+                if snapshot == INVALID_HANDLE_VALUE {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                snapshot
+            })
+            .find(|&snapshot| snapshot != INVALID_HANDLE_VALUE)
+            .unwrap_or(INVALID_HANDLE_VALUE);
         assert!(snapshot != INVALID_HANDLE_VALUE, "the modules of Folio can be listed");
         let mut entry: MODULEENTRY32W = std::mem::zeroed();
         entry.dwSize = size_of::<MODULEENTRY32W>() as u32;

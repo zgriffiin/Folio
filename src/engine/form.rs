@@ -68,6 +68,7 @@ pub enum FillValue {
 pub enum Change {
     Fill(Fill),
     Stamp(super::stamp::Stamp),
+    Markup(super::markup::MarkupChange),
 }
 
 impl Library {
@@ -76,6 +77,7 @@ impl Library {
         let opened = match change {
             Change::Fill(fill) => self.fill(source, fill),
             Change::Stamp(stamp) => self.stamp(source, stamp),
+            Change::Markup(change) => self.change_markups(source, change),
         }?;
         self.pass_mark(source, opened.id);
         self.copies.insert(opened.id);

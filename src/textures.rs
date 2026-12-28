@@ -118,6 +118,11 @@ impl Textures {
         }
     }
 
+    /// Whether `page` has a render of its own, not only one from before a change.
+    pub fn is_fresh(&self, page: PageRef) -> bool {
+        self.entries.iter().any(|(k, e)| k.page == page && !e.stale)
+    }
+
     /// Shows the renders of source `from` for the pages of `to`, a changed copy of it, until
     /// `to` is rendered. The copies share the textures, so they count no bytes.
     pub fn carry(&mut self, from: crate::doc::SourceId, to: crate::doc::SourceId) {

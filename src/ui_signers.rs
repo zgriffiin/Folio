@@ -296,7 +296,7 @@ pub(crate) fn paint_strokes(painter: &Painter, rect: Rect, strokes: &Strokes, in
 }
 
 /// A line with a round pen: round ends and joins come from a dot at every point.
-fn paint_line(painter: &Painter, points: &[Pos2], width: f32, ink: Color32) {
+pub(crate) fn paint_line(painter: &Painter, points: &[Pos2], width: f32, ink: Color32) {
     if points.len() > 1 {
         painter.add(Shape::line(points.to_vec(), Stroke::new(width, ink)));
     }

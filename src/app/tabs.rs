@@ -134,6 +134,7 @@ impl App {
 
     /// Applies an edit to the tab at `index`. Returns false and shows why when it is rejected.
     pub(super) fn edit_tab(&mut self, index: usize, edit: &Edit) -> bool {
+        self.finish_markup();
         let Some(tab) = self.tabs.get_mut(index) else {
             return false;
         };
@@ -153,9 +154,17 @@ impl App {
     }
 
     pub(super) fn history(&mut self, step: fn(&mut Document) -> bool) {
+        if let Some(tab) = self.tab().map(|t| t.id) {
+            self.history_of(tab, step);
+        }
+    }
+
+    /// `history` for the tab `tab`, which need not be the active one.
+    pub(super) fn history_of(&mut self, tab: u64, step: fn(&mut Document) -> bool) {
+        self.finish_markup();
         self.form.reset();
         self.signing.stop();
-        if let Some(tab) = self.tab_mut()
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab)
             && step(&mut tab.doc)
         {
             tab.selection.clear();

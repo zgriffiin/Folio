@@ -23,9 +23,14 @@ enum Item {
     BlankPage {
         enabled: bool,
     },
-    /// The button that shows the Fill & Sign bar; `open` while it is shown.
-    FillSign {
+    /// A button that shows a bar, `open` while it is shown. With `text`, the toolbar on top shows
+    /// the name instead of the icon.
+    Bar {
+        name: &'static str,
+        icon: &'static str,
+        text: bool,
         open: bool,
+        action: Action,
     },
     /// The number of the current page and how many pages there are. It opens the box for typing
     /// a page number.
@@ -44,9 +49,11 @@ fn tool(icon: &'static str, label: impl Into<String>, enabled: bool, action: Act
     }
 }
 
-/// Save, print, undo, redo, the tools that act on selected pages, and the Fill & Sign button.
-/// `can_print` is false while a print job runs; `fill_sign` is true while the bar is open.
-fn edit_tools(tab: &Tab, can_print: bool, fill_sign: bool) -> Vec<Item> {
+/// Save, print, undo, redo, the tools that act on selected pages, and the buttons of the
+/// Fill & Sign and Mark up bars.
+fn edit_tools(app: &App, tab: &Tab) -> Vec<Item> {
+    // A line just drawn can be taken back before the drawing is in the PDF.
+    let can_undo = tab.doc.can_undo() || app.marking.has_lines();
     let selected = tab.selected();
     let has_selection = !selected.is_empty();
     // Buttons that act on selected pages say why they are unavailable.
@@ -66,9 +73,9 @@ fn edit_tools(tab: &Tab, can_print: bool, fill_sign: bool) -> Vec<Item> {
     };
     vec![
         tool(icon::SAVE, "Save (Ctrl+S). Save as: Ctrl+Shift+S", true, Action::Save),
-        tool(icon::PRINT, "Print (Ctrl+P)", can_print, Action::Print),
+        tool(icon::PRINT, "Print (Ctrl+P)", app.can_print(), Action::Print),
         Item::Separator,
-        tool(icon::UNDO, "Undo (Ctrl+Z)", tab.doc.can_undo(), Action::Undo),
+        tool(icon::UNDO, "Undo (Ctrl+Z)", can_undo, Action::Undo),
         tool(icon::REDO, "Redo (Ctrl+Y)", tab.doc.can_redo(), Action::Redo),
         Item::Separator,
         page_tool(icon::ROTATE_LEFT, "Rotate left 90° (Ctrl+Shift+R)", rotate(-1)),
@@ -85,7 +92,20 @@ fn edit_tools(tab: &Tab, can_print: bool, fill_sign: bool) -> Vec<Item> {
         ),
         Item::BlankPage { enabled: has_selection },
         Item::Separator,
-        Item::FillSign { open: fill_sign },
+        Item::Bar {
+            name: "Fill & Sign",
+            icon: icon::FILL_SIGN,
+            text: true,
+            open: app.signing.open,
+            action: Action::ToggleFillSign,
+        },
+        Item::Bar {
+            name: "Mark up",
+            icon: icon::MARK_UP,
+            text: false,
+            open: app.marking.open,
+            action: Action::ToggleMarkup,
+        },
     ]
 }
 
@@ -155,14 +175,20 @@ fn draw(ui: &mut Ui, p: &Palette, items: impl Iterator<Item = Item>, actions: &m
             }
             Item::Separator => separator(ui, p),
             Item::BlankPage { enabled } => blank_page_menu(ui, enabled, actions),
-            Item::FillSign { open } => {
-                let clicked = if vertical {
-                    icon_toggle(ui, icon::FILL_SIGN, "Fill & Sign", open).clicked()
+            Item::Bar {
+                name,
+                icon,
+                text,
+                open,
+                action,
+            } => {
+                let button = if text && !vertical {
+                    toggle_button(ui, name, open)
                 } else {
-                    toggle_button(ui, "Fill & Sign", open).clicked()
+                    icon_toggle(ui, icon, name, open)
                 };
-                if clicked {
-                    actions.push(Action::ToggleFillSign);
+                if button.clicked() {
+                    actions.push(action);
                 }
             }
             Item::Page(page, count) => {
@@ -222,7 +248,7 @@ pub fn header(app: &mut App, ui: &mut Ui, p: &Palette) {
         }
         return;
     }
-    let (edit, view) = (edit_tools(tab, app.can_print(), app.signing.open), view_tools(app, tab));
+    let (edit, view) = (edit_tools(app, tab), view_tools(app, tab));
     let mut actions = Vec::new();
     egui::Panel::top("header").frame(bar_frame(p)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -307,7 +333,7 @@ pub fn left_strip(app: &mut App, ui: &mut Ui, p: &Palette) {
     if app.settings.toolbar_at != ToolbarAt::Left {
         return;
     }
-    let mut tools = edit_tools(tab, app.can_print(), app.signing.open);
+    let mut tools = edit_tools(app, tab);
     tools.extend([Item::Separator, settings_tool()]);
     let mut foot = vec![Item::Separator];
     foot.extend(page_items(app, tab));

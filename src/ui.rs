@@ -5,8 +5,8 @@ use crate::settings::TabsAt;
 use crate::theme::{self, Palette, icon};
 use crate::widgets::{self, Kind};
 use crate::{
-    ui_dialogs, ui_goto, ui_header, ui_keys, ui_messages, ui_recent, ui_settings, ui_sign_bar, ui_signers, ui_tabs,
-    ui_thumbs, ui_update, ui_viewer,
+    ui_dialogs, ui_goto, ui_header, ui_keys, ui_markup_bar, ui_messages, ui_recent, ui_settings, ui_sign_bar,
+    ui_signers, ui_tabs, ui_thumbs, ui_update, ui_viewer,
 };
 use eframe::egui::{self, Frame, RichText, Ui, ViewportCommand};
 
@@ -34,9 +34,11 @@ impl eframe::App for App {
         let p = theme::palette(ui);
         let ctx = ui.ctx().clone();
         self.sync_signing();
+        self.sync_markup();
         ui_header::header(self, ui, &p);
         ui_header::left_strip(self, ui, &p);
         ui_sign_bar::bar(self, ui, &p);
+        ui_markup_bar::bar(self, ui, &p);
         if self.tabs.is_empty() {
             ui_messages::message_bar(self, ui, &p);
             welcome(self, ui, &p);
