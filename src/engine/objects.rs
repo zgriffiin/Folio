@@ -6,6 +6,7 @@ mod fill;
 mod fonts;
 mod markup;
 mod places;
+mod rename;
 mod resources;
 mod tags;
 mod tidy;
@@ -47,7 +48,7 @@ pub(super) fn arranged_base(bytes: Vec<u8>, kept: &HashSet<u32>) -> (Vec<u8>, Re
     let Ok(mut doc) = Document::load_mem(&bytes) else {
         return (bytes, Removed::default());
     };
-    let pages = (0..).zip(doc.page_iter());
+    let pages = (0..).zip(page_ids(&doc));
     let gone: Vec<ObjectId> = pages.filter(|(i, _)| !kept.contains(i)).map(|(_, page)| page).collect();
     let owned = give_own_entries(&mut doc).and_then(|()| save(&mut doc));
     let list = |page: &ObjectId| annots(&doc, doc.get_dictionary(*page).ok().and_then(|p| p.get(b"Annots").ok()));
@@ -82,7 +83,7 @@ pub(super) fn finish(
 fn finished(bytes: &[u8], in_place: &[bool], removed: Option<&Removed>, copied: &[Copied]) -> Result<Vec<u8>, String> {
     let mut doc = Document::load_mem(bytes).map_err(failed)?;
     // When PDFium and lopdf read different numbers of pages, they disagree on which pages are kept.
-    if doc.page_iter().collect::<HashSet<_>>().len() != in_place.len() {
+    if page_ids(&doc).into_iter().collect::<HashSet<_>>().len() != in_place.len() {
         return Err(failed("its list of pages is damaged."));
     }
     for form in copied {
@@ -95,9 +96,60 @@ fn finished(bytes: &[u8], in_place: &[bool], removed: Option<&Removed>, copied: 
     save(&mut doc)
 }
 
+/// The pages of a PDF, in order. Like PDFium, it takes everything in the page list that has no
+/// `Kids` for a page, whatever type it says it has, so both give a page the same number.
+fn page_ids(doc: &Document) -> Vec<ObjectId> {
+    let top = doc
+        .catalog()
+        .and_then(|c| c.get(b"Pages"))
+        .and_then(Object::as_reference);
+    let mut waiting: Vec<ObjectId> = top.into_iter().collect();
+    let mut seen = HashSet::new();
+    let mut pages = Vec::new();
+    while let Some(id) = waiting.pop() {
+        // A page that is missing counts, so a damaged page list does not pass for a shorter one.
+        match doc.get_dictionary(id).and_then(|dict| dict.get(b"Kids")) {
+            Err(_) => pages.push(id),
+            // A damaged page list can loop.
+            Ok(kids) if seen.insert(id) => {
+                let kids = resolve(doc, kids).and_then(|k| k.as_array().ok());
+                let kids = kids.into_iter().flatten().rev();
+                waiting.extend(kids.filter_map(|kid| kid.as_reference().ok()));
+            }
+            Ok(_) => {}
+        }
+    }
+    pages
+}
+
+/// Counts the copies made of lists that several objects share. Each of them gets a copy of its own
+/// when it changes, so a small crafted PDF could otherwise ask for more memory than there is.
+#[derive(Default)]
+struct Copies {
+    seen: HashSet<ObjectId>,
+    copied: usize,
+}
+
+impl Copies {
+    /// Counts a copy of `list`, when it is an object that was copied before. An error when the
+    /// copies are too many.
+    fn count(&mut self, doc: &Document, list: &Object) -> Result<(), String> {
+        let Ok((Some(id), list)) = doc.dereference(list) else {
+            return Ok(());
+        };
+        if !self.seen.insert(id) {
+            self.copied += size(list);
+        }
+        match self.copied {
+            ..=MAX_COPIED => Ok(()),
+            _ => Err(failed("its parts share too much.")),
+        }
+    }
+}
+
 /// The pages of a PDF in which PDFium found `count` pages.
 fn pages_of(doc: &Document, count: usize) -> Result<Vec<ObjectId>, String> {
-    let pages: Vec<ObjectId> = doc.page_iter().collect();
+    let pages = page_ids(doc);
     // A damaged page list can be read in two ways; then a page number could name another page.
     if pages.len() != count {
         return Err("The PDF's list of pages is damaged, so the page cannot be changed.".into());
@@ -120,7 +172,7 @@ fn annots(doc: &Document, list: Option<&Object>) -> Vec<ObjectId> {
 
 /// The work of `own_page_entries`, on a PDF already read.
 fn give_own_entries(doc: &mut Document) -> Result<(), String> {
-    let pages: Vec<ObjectId> = doc.page_iter().collect();
+    let pages = page_ids(doc);
     let mut copied = 0;
     for page in pages {
         let inherited: Vec<(&[u8], Object)> = INHERITED

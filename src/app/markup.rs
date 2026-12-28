@@ -9,11 +9,7 @@ use super::App;
 use super::markup_cache::MarkupCache;
 use crate::doc::{Document, PageRef, SourceId};
 use crate::engine::{Change, Markup, MarkupChange, MarkupKind, NewMarkup, Shape};
-use crate::text::turn::turn_rect;
 use eframe::egui::{Pos2, Rect};
-
-/// What a highlight on a scanned page answers.
-pub const NO_TEXT: &str = "There is no text to highlight here. Draw on the page instead.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkupTool {
@@ -45,6 +41,16 @@ pub struct Comment {
     pub fresh: bool,
 }
 
+impl Comment {
+    /// The position of the page of a markup that exists, and its place in the page's list.
+    pub fn place(&self) -> Option<(usize, u32)> {
+        match self.about {
+            About::New { .. } => None,
+            About::Existing { annot, .. } => Some((self.position, annot)),
+        }
+    }
+}
+
 /// Lines drawn on a page and not in the PDF yet.
 struct Drawing {
     page: PageRef,
@@ -59,9 +65,12 @@ pub struct Marking {
     /// The tab the comment box and the drawing belong to.
     tab: Option<u64>,
     pub comment: Option<Comment>,
+    /// The markup to give the keyboard: its page's position, and its place in the page's list. Its
+    /// comment box was closed with the keyboard.
+    pub refocus: Option<(usize, u32)>,
     drawing: Option<Drawing>,
     /// The tab whose selected text is highlighted once its pages are read.
-    highlight: Option<u64>,
+    pub(super) highlight: Option<u64>,
     /// The pointer was selecting text in the last frame.
     pub selecting: bool,
     /// The pointer is drawing a line.
@@ -94,7 +103,7 @@ impl Marking {
     }
 
     /// The pages of `from` in tab `tab` are now those of `to`, its changed copy.
-    fn swapped(&mut self, tab: u64, from: SourceId, to: SourceId) {
+    pub(super) fn swapped(&mut self, tab: u64, from: SourceId, to: SourceId) {
         if self.tab != Some(tab) {
             return;
         }
@@ -122,6 +131,7 @@ impl App {
             self.finish_markup();
             self.marking.tab = tab;
             self.marking.selecting = false;
+            self.marking.refocus = None;
             self.marking.pen_down = false;
         }
         self.resume_highlight();
@@ -156,55 +166,8 @@ impl App {
         self.marking.comment.is_some()
     }
 
-    /// Highlights the selected text of the active tab once its pages are read.
-    pub(crate) fn highlight_selection(&mut self) {
-        self.marking.highlight = self.tab().map(|t| t.id);
-        self.resume_highlight();
-    }
-
-    fn resume_highlight(&mut self) {
-        let Some(wanted) = self.marking.highlight else { return };
-        let tab = self.tab().filter(|t| t.id == wanted);
-        let selected =
-            tab.and_then(|t| Some((t.text_selection.clone()?, t.doc.pages().to_vec(), t.waiting.is_empty())));
-        let Some((selection, pages, settled)) = selected else {
-            // Another tab is shown, or an edit cleared the selection.
-            self.marking.highlight = None;
-            return;
-        };
-        if !settled {
-            return;
-        }
-        let last = selection.end.page.min(pages.len().saturating_sub(1));
-        let read: Vec<_> = (selection.start.page..=last)
-            .map(|i| (i, self.page_text(pages[i])))
-            .collect();
-        let mut found: Vec<(SourceId, NewMarkup)> = Vec::new();
-        for (i, text) in read {
-            // Every page is asked for before the first that is not read stops this.
-            let Some(text) = text else { return };
-            let Some(range) = selection.on_page(i, text.chars.len()) else {
-                continue;
-            };
-            let bands = text.band_iter(&range);
-            let boxes: Vec<Rect> = bands.map(|b| turn_rect(b, text.size, text.turns)).collect();
-            if !boxes.is_empty() {
-                let shape = Shape::Highlight(boxes);
-                found.push((pages[i].source, new(pages[i], shape, String::new())));
-            }
-        }
-        self.marking.highlight = None;
-        if let Some(tab) = self.tab_mut() {
-            tab.text_selection = None;
-        }
-        if found.is_empty() {
-            self.tell(NO_TEXT, false);
-        }
-        self.add_markups(wanted, found);
-    }
-
     /// Adds `found` to the PDFs they are on, with one change for each PDF.
-    fn add_markups(&mut self, tab: u64, mut found: Vec<(SourceId, NewMarkup)>) {
+    pub(super) fn add_markups(&mut self, tab: u64, mut found: Vec<(SourceId, NewMarkup)>) {
         while let Some(source) = found.first().map(|(s, _)| *s) {
             let (here, rest): (Vec<_>, Vec<_>) = found.into_iter().partition(|(s, _)| *s == source);
             let list = here.into_iter().map(|(_, new)| new).collect();
@@ -257,9 +220,10 @@ impl App {
     /// waits until the markup is in the PDF, so it takes back that one and not an earlier change.
     pub(super) fn undo(&mut self) {
         // A highlight that still waits for the text of its pages is not made at all.
-        if self.undo_line() || self.marking.highlight.take().is_some() {
+        if self.undo_line() || self.drop_highlight() {
             return;
         }
+        self.finish_markup();
         match self.tab().map(|t| t.id) {
             Some(tab) if self.changes.undo_later(tab) => {}
             _ => self.history(Document::undo),
@@ -374,7 +338,7 @@ impl App {
     }
 }
 
-fn new(page: PageRef, shape: Shape, text: String) -> NewMarkup {
+pub(super) fn new(page: PageRef, shape: Shape, text: String) -> NewMarkup {
     NewMarkup {
         index: page.index,
         shape,

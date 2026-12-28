@@ -6,14 +6,16 @@
 
 use super::copy::Copier;
 use super::fonts::Fonts;
-use super::{MAX_DEPTH, failed, form_mut, resolve};
+use super::rename::Names;
+use super::{MAX_DEPTH, failed, form_mut, page_ids, pages_of, resolve};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// Pages copied in from another form: the form's bytes, and for each page its position in the new
-/// PDF and its zero-based position in the form.
+/// Pages copied in from another form: the form's bytes, how many pages PDFium finds in it, and for
+/// each page its position in the new PDF and its zero-based position in the form.
 pub(in crate::engine) struct Copied {
     pub bytes: Vec<u8>,
+    pub count: usize,
     pub pages: Vec<(usize, u32)>,
 }
 
@@ -21,16 +23,18 @@ pub(in crate::engine) struct Copied {
 /// widgets are not found again stay as they look.
 pub(super) fn add_fields(doc: &mut Document, copied: &Copied) -> Result<(), String> {
     let from = Document::load_mem(&copied.bytes).map_err(failed)?;
-    let (pages, widgets) = matching(&from, doc, &copied.pages);
+    let old_pages = pages_of(&from, copied.count)?;
+    let (pages, widgets) = matching((&from, &old_pages), doc, &copied.pages);
     let form = form(&from).ok_or_else(|| failed("its form is damaged."))?;
     let tree = Tree::of(&from, form, &widgets);
     if tree.roots.is_empty() {
         return Ok(());
     }
+    let last = doc.max_id;
     let ids: HashMap<ObjectId, ObjectId> = tree.kids.keys().map(|&id| (id, doc.new_object_id())).collect();
     let mut copier = Copier::new(&from, ids.clone().into_iter().chain(pages).collect());
     let mut fonts = Fonts::default();
-    let mut names = root_names(doc);
+    let mut names = Names::new(root_names(doc));
     for (&id, kids) in &tree.kids {
         let Ok(mut field) = from.get_dictionary(id).cloned() else {
             continue;
@@ -52,6 +56,7 @@ pub(super) fn add_fields(doc: &mut Document, copied: &Copied) -> Result<(), Stri
         doc.objects.insert(ids[&id], field.into());
     }
     copier.finish(doc);
+    names.follow(doc, last);
     for widget in widgets.iter().filter(|w| ids.contains_key(&w.id)) {
         put(doc, widget, ids[&widget.id]);
     }
@@ -78,8 +83,12 @@ struct Widget {
 
 /// The pages of `from` in `doc`, and their widgets. `places` holds each page's position in `doc`
 /// and in `from`.
-fn matching(from: &Document, doc: &Document, places: &[(usize, u32)]) -> (HashMap<ObjectId, ObjectId>, Vec<Widget>) {
-    let (new_pages, old_pages): (Vec<_>, Vec<_>) = (doc.page_iter().collect(), from.page_iter().collect());
+fn matching(
+    (from, old_pages): (&Document, &[ObjectId]),
+    doc: &Document,
+    places: &[(usize, u32)],
+) -> (HashMap<ObjectId, ObjectId>, Vec<Widget>) {
+    let new_pages = page_ids(doc);
     let mut pages = HashMap::new();
     let mut widgets = Vec::new();
     for &(position, index) in places {
@@ -189,20 +198,14 @@ fn name(doc: &Document, field: &Dictionary) -> Option<String> {
 
 /// Makes `field` stand at the top of another form: with what it takes from its own form, and with
 /// a name that is not in `names`, because fields with one name are one field.
-fn as_root(field: &mut Dictionary, from: &Document, form: &Dictionary, names: &mut HashSet<String>) {
+fn as_root(field: &mut Dictionary, from: &Document, form: &Dictionary, names: &mut Names) {
     for key in [b"DA".as_slice(), b"Q"] {
         if let (false, Ok(value)) = (field.has(key), form.get(key)) {
             field.set(key, value.clone());
         }
     }
     let Some(own) = name(from, field) else { return };
-    let mut free = own.clone();
-    let mut n = 2;
-    while !names.insert(free.clone()) {
-        free = format!("{own}_{n}");
-        n += 1;
-    }
-    if free != own {
+    if let Some(free) = names.free(own) {
         field.set("T", lopdf::text_string(&free));
     }
 }

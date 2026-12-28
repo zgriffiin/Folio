@@ -1,7 +1,7 @@
 //! Copying objects of one PDF into another, with everything they refer to, except pages and form
 //! fields that are not copied: those would bring in what the user left out.
 
-use super::{is_annotation, is_field};
+use super::{is_annotation, is_field, page_ids};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use std::collections::{HashMap, HashSet};
 
@@ -20,7 +20,7 @@ impl<'a> Copier<'a> {
         Self {
             from,
             known,
-            pages: from.page_iter().collect(),
+            pages: page_ids(from).into_iter().collect(),
             waiting: Vec::new(),
         }
     }
@@ -47,12 +47,14 @@ impl<'a> Copier<'a> {
     }
 
     fn reference(&mut self, doc: &mut Document, id: ObjectId) -> Object {
+        // The object at the end of a chain of references says whether it is a page.
+        let chain = Object::Reference(id);
+        let Ok((Some(id), object)) = self.from.dereference(&chain) else {
+            return Object::Null;
+        };
         if let Some(&new) = self.known.get(&id) {
             return new.into();
         }
-        let Ok(object) = self.from.get_object(id) else {
-            return Object::Null;
-        };
         if self.pages.contains(&id) || object.as_dict().is_ok_and(is_left_out) {
             return Object::Null;
         }

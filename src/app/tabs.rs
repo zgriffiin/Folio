@@ -1,11 +1,12 @@
 //! Tabs: what a tab holds, adding and switching tabs, applying edits to the active tab, and zoom.
 
+use super::changes::PageCopy;
 use super::{App, Search, plural};
 use crate::doc::{Document, Edit, PageRef};
 use crate::settings::OpenZoom;
 use crate::text::{TextSelection, Waiting};
 use eframe::egui::Vec2;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -140,8 +141,10 @@ impl App {
         };
         match tab.doc.apply(edit) {
             Ok(affected) => {
-                self.form.reset();
-                self.signing.stop();
+                if index == self.active {
+                    self.form.reset();
+                    self.signing.stop();
+                }
                 select_after_edit(tab, affected);
                 tab.text_selection = None;
                 true
@@ -154,22 +157,37 @@ impl App {
     }
 
     pub(super) fn history(&mut self, step: fn(&mut Document) -> bool) {
+        self.form.reset();
+        self.signing.stop();
         if let Some(tab) = self.tab().map(|t| t.id) {
             self.history_of(tab, step);
         }
     }
 
-    /// `history` for the tab `tab`, which need not be the active one.
-    pub(super) fn history_of(&mut self, tab: u64, step: fn(&mut Document) -> bool) {
-        self.finish_markup();
-        self.form.reset();
-        self.signing.stop();
-        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab)
-            && step(&mut tab.doc)
-        {
-            tab.selection.clear();
-            tab.text_selection = None;
-            tab.anchor = None;
+    /// `history` for the tab `tab`, which need not be the active one. What is being typed or drawn
+    /// meanwhile stays, unless it is on a page list that changed.
+    pub(super) fn history_of(&mut self, id: u64, step: fn(&mut Document) -> bool) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        let before = tab.doc.pages().to_vec();
+        if !step(&mut tab.doc) {
+            return;
+        }
+        tab.selection.clear();
+        tab.text_selection = None;
+        tab.anchor = None;
+        let after = tab.doc.pages();
+        let in_place = |(a, b): (&PageRef, &PageRef)| (a.index, a.turns) == (b.index, b.turns);
+        if before.len() == after.len() && before.iter().zip(after).all(in_place) {
+            // The pages are those of another copy of their PDF.
+            let swaps: BTreeMap<_, _> = before.iter().zip(after).map(|(a, b)| (a.source, b.source)).collect();
+            for (from, to) in swaps {
+                self.marking.swapped(id, from, to);
+            }
+        } else if self.tab().is_some_and(|t| t.id == id) {
+            self.form.reset();
+            self.signing.stop();
         }
     }
 
@@ -178,6 +196,8 @@ impl App {
         let Some(target) = self.tabs.iter().position(|t| t.id == to) else {
             return;
         };
+        // What is typed or drawn on the pages goes with them.
+        self.finish_editing(true);
         self.active = target;
         if from == to {
             self.edit(&Edit::Move {
@@ -189,12 +209,23 @@ impl App {
         let Some(source) = self.tabs.iter().find(|t| t.id == from) else {
             return;
         };
-        let copied: Vec<PageRef> = pages
-            .iter()
-            .filter_map(|&i| source.doc.pages().get(i).copied())
-            .collect();
-        let count = copied.len();
-        if !self.edit(&Edit::Insert { pages: copied, at }) {
+        let pages = pages.iter().filter_map(|&i| source.doc.pages().get(i).copied());
+        let pages = pages.collect();
+        let to = Some((to, at));
+        self.copy_pages(PageCopy { from, pages, to });
+    }
+
+    /// Puts copied pages where they go.
+    pub(super) fn put_copy(&mut self, copy: PageCopy) {
+        let Some((to, at)) = copy.to else {
+            let name = format!("Untitled {}", self.next_tab);
+            return self.add_tab(None, name, Document::unsaved(copy.pages));
+        };
+        let Some(target) = self.tabs.iter().position(|t| t.id == to) else {
+            return;
+        };
+        let (count, pages) = (copy.pages.len(), copy.pages);
+        if !self.edit_tab(target, &Edit::Insert { pages, at }) {
             return;
         }
         let name = self.tabs[target].name.clone();
@@ -208,6 +239,7 @@ impl App {
     }
 
     pub(super) fn copy_to_new_tab(&mut self) {
+        self.finish_editing(true);
         let Some(tab) = self.tab() else { return };
         let pages: Vec<PageRef> = tab
             .selection
@@ -218,8 +250,8 @@ impl App {
             self.tell("Select the pages to copy first.", false);
             return;
         }
-        let name = format!("Untitled {}", self.next_tab);
-        self.add_tab(None, name, Document::unsaved(pages));
+        let from = tab.id;
+        self.copy_pages(PageCopy { from, pages, to: None });
     }
 
     pub(super) fn set_zoom(&mut self, zoom: Zoom) {

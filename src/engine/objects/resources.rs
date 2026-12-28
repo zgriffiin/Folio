@@ -2,7 +2,7 @@
 //! kept page can still refer to everything a removed page drew, and a save would keep it. Each kept
 //! page that shares with a removed one gets a list of its own, with what the kept pages use.
 
-use super::resolve;
+use super::{Copies, failed, resolve};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use std::collections::{HashMap, HashSet};
 
@@ -16,6 +16,9 @@ const PARTS: [&[u8]; 7] = [
     b"ColorSpace",
     b"Properties",
 ];
+
+/// The color spaces that a page uses without naming them.
+const DEFAULTS: [&[u8]; 3] = [b"DefaultGray", b"DefaultRGB", b"DefaultCMYK"];
 
 /// The most bytes of page content that are read in one save. A small crafted PDF could otherwise
 /// unpack to more than there is memory for. Past it, the pages keep their lists as they are.
@@ -75,9 +78,9 @@ enum Holder {
 
 /// Takes out of the kept pages' resources what `removed`, the resources of removed pages, also list
 /// and no kept page of the same list uses. A page whose content cannot be read keeps its list.
-pub(super) fn drop_unused(doc: &mut Document, pages: &[ObjectId], removed: &HashSet<ObjectId>) {
+pub(super) fn drop_unused(doc: &mut Document, pages: &[ObjectId], removed: &HashSet<ObjectId>) -> Result<(), String> {
     if removed.is_empty() {
-        return;
+        return Ok(());
     }
     let mut holders: HashMap<Holder, Vec<ObjectId>> = HashMap::new();
     for &page in pages {
@@ -89,20 +92,19 @@ pub(super) fn drop_unused(doc: &mut Document, pages: &[ObjectId], removed: &Hash
     }
     holders.retain(|_, pages| shares(doc, pages[0], removed));
     if holders.is_empty() {
-        return;
+        return Ok(());
     }
     let mut left = MAX_READ;
     let Some(anywhere) = names_without_resources(doc, &mut left) else {
-        return;
+        return Ok(());
     };
     let mut lists = Vec::new();
+    let mut copies = Copies::default();
     for pages in holders.into_values() {
         let mut used = anywhere.clone();
-        if pages
-            .iter()
-            .all(|&page| read_names(doc, page, &mut left, &mut used).is_some())
-            && let Some(list) = shortened(doc, pages[0], removed, &used)
-        {
+        let mut read = pages.iter().map(|&page| read_names(doc, page, &mut left, &mut used));
+        if read.all(|page| page.is_some()) {
+            let list = shortened(doc, pages[0], (removed, &used), &mut copies)?;
             lists.push((pages, list));
         }
     }
@@ -116,6 +118,7 @@ pub(super) fn drop_unused(doc: &mut Document, pages: &[ObjectId], removed: &Hash
             }
         }
     }
+    Ok(())
 }
 
 /// Whether the resources of `page` list something that `removed` does.
@@ -127,19 +130,22 @@ fn shares(doc: &Document, page: ObjectId, removed: &HashSet<ObjectId>) -> bool {
 fn shortened(
     doc: &Document,
     page: ObjectId,
-    removed: &HashSet<ObjectId>,
-    used: &HashSet<Vec<u8>>,
-) -> Option<Dictionary> {
-    let mut list = resolve(doc, resources_of(doc, page)?)?.as_dict().ok()?.clone();
+    (removed, used): (&HashSet<ObjectId>, &HashSet<Vec<u8>>),
+    copies: &mut Copies,
+) -> Result<Dictionary, String> {
+    let list = resources_of(doc, page).and_then(|r| resolve(doc, r)?.as_dict().ok());
+    let mut list = list.ok_or_else(|| failed("a page is damaged."))?.clone();
     for part in PARTS {
-        let Some(things) = list.get(part).ok().and_then(|p| resolve(doc, p)?.as_dict().ok()) else {
+        let Ok(things) = list.get(part) else { continue };
+        copies.count(doc, things)?;
+        let Some(things) = resolve(doc, things).and_then(|p| p.as_dict().ok()) else {
             continue;
         };
         let stays = |(name, thing): &(&Vec<u8>, &Object)| {
             let mut shared = false;
             references(thing, &mut |id| shared |= removed.contains(&id));
-            // A page uses its default colors without naming them.
-            !shared || used.contains(*name) || name.starts_with(b"Default")
+            let default = part == b"ColorSpace" && DEFAULTS.contains(&name.as_slice());
+            !shared || used.contains(*name) || default
         };
         let things: Dictionary = things
             .iter()
@@ -148,7 +154,7 @@ fn shortened(
             .collect();
         list.set(part, things);
     }
-    Some(list)
+    Ok(list)
 }
 
 /// The names in the drawings of `doc` that have no resources of their own: they use the page's, so
@@ -163,7 +169,7 @@ fn names_without_resources(doc: &Document, left: &mut usize) -> Option<HashSet<V
             Object::Stream(Stream { dict, .. })
                 if !dict.has(b"Resources") && (is(dict, b"Subtype", b"Form") || dict.has(b"PatternType")) =>
             {
-                read_stream(object, left, &mut names)?;
+                read_stream(doc, object, left, &mut names)?;
             }
             // A font whose letters are drawings.
             Object::Dictionary(font) if is(font, b"Subtype", b"Type3") && !font.has(b"Resources") => {
@@ -172,7 +178,7 @@ fn names_without_resources(doc: &Document, left: &mut usize) -> Option<HashSet<V
                     .ok()
                     .and_then(|c| resolve(doc, c)?.as_dict().ok());
                 for (_, letter) in letters.into_iter().flat_map(Dictionary::iter) {
-                    read_stream(resolve(doc, letter)?, left, &mut names)?;
+                    read_stream(doc, resolve(doc, letter)?, left, &mut names)?;
                 }
             }
             _ => {}
@@ -189,20 +195,54 @@ fn read_names(doc: &Document, page: ObjectId, left: &mut usize, names: &mut Hash
     match resolve(doc, contents)? {
         Object::Array(list) => list
             .iter()
-            .try_for_each(|part| read_stream(resolve(doc, part)?, left, names)),
-        content => read_stream(content, left, names),
+            .try_for_each(|part| read_stream(doc, resolve(doc, part)?, left, names)),
+        content => read_stream(doc, content, left, names),
     }
 }
 
-fn read_stream(object: &Object, left: &mut usize, names: &mut HashSet<Vec<u8>>) -> Option<()> {
-    let content = object
-        .as_stream()
-        .ok()?
-        .get_plain_content_with_limit(MAX_CONTENT.min(*left))
-        .ok()?;
+fn read_stream(doc: &Document, object: &Object, left: &mut usize, names: &mut HashSet<Vec<u8>>) -> Option<()> {
+    let stream = object.as_stream().ok()?;
+    // lopdf takes a stream whose way of packing is not written in place for one that is not packed.
+    let packing = [b"Filter".as_slice(), b"DecodeParms"];
+    let resolved = packing.into_iter().filter_map(|key| {
+        let value = stream.dict.get(key).ok()?;
+        let refers = |value: &Object| {
+            let mut refers = false;
+            references(value, &mut |_| refers = true);
+            refers
+        };
+        refers(value).then(|| (key, in_place(doc, value).filter(|value| !refers(value))))
+    });
+    let resolved: Vec<(&[u8], Option<Object>)> = resolved.collect();
+    let mut own = None;
+    for (key, value) in resolved {
+        own.get_or_insert_with(|| stream.clone()).dict.set(key, value?);
+    }
+    let stream = own.as_ref().unwrap_or(stream);
+    if stream.dict.has(b"Filter") && stream.filters().is_err() {
+        return None;
+    }
+    let content = stream.get_plain_content_with_limit(MAX_CONTENT.min(*left)).ok()?;
     *left -= content.len();
     names.extend(names_in(&content));
     Some(())
+}
+
+/// `value` with the objects it refers to written in it, two levels deep, as a list of filters or
+/// of their settings is.
+fn in_place(doc: &Document, value: &Object) -> Option<Object> {
+    let value = resolve(doc, value)?;
+    Some(match value {
+        Object::Array(list) => {
+            let list = list.iter().map(|item| resolve(doc, item).cloned());
+            Object::Array(list.collect::<Option<_>>()?)
+        }
+        Object::Dictionary(dict) => {
+            let entries = dict.iter().map(|(k, v)| Some((k.clone(), resolve(doc, v)?.clone())));
+            Object::Dictionary(entries.collect::<Option<_>>()?)
+        }
+        other => other.clone(),
+    })
 }
 
 /// Every name written in `content`, whatever it is for. Bytes of a picture in the content can look

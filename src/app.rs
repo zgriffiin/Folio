@@ -2,10 +2,12 @@
 
 mod action;
 mod blank;
+mod changes;
 mod files;
 mod form_edit;
 mod forms;
 mod goto;
+mod highlight;
 pub(crate) mod mark_box;
 mod markup;
 mod markup_cache;
@@ -28,7 +30,7 @@ mod text;
 mod text_cache;
 mod updates;
 
-use crate::doc::{Document, PageRef, SourceId};
+use crate::doc::{PageRef, SourceId};
 use crate::engine::PageSize;
 use crate::settings::{self, Settings};
 use crate::textures::Textures;
@@ -39,7 +41,8 @@ pub use action::Action;
 use eframe::egui;
 pub use form_edit::Editing;
 pub use goto::GoTo;
-pub use markup::{About, Comment, MarkupTool, NO_TEXT};
+pub use highlight::NO_TEXT;
+pub use markup::{About, Comment, MarkupTool};
 pub use print::Printing;
 pub use search::{PAGES_PER_FRAME, Search};
 pub use signed::PlaceKey;
@@ -87,7 +90,7 @@ pub struct App {
     /// Form fields of pages, read by the worker.
     pub(crate) fields: forms::FieldCache,
     /// Changed copies of source PDFs the worker is making.
-    changes: forms::Changes,
+    changes: changes::Changes,
     /// The Fill & Sign bar, the signer chosen, and the mark being placed.
     pub(crate) signing: signing::Signing,
     /// The Mark up bar, its tool, and the drawing or comment being made.
@@ -185,7 +188,7 @@ impl App {
             inbox: None,
             blanking: 0,
             fields: forms::FieldCache::default(),
-            changes: forms::Changes::default(),
+            changes: changes::Changes::default(),
             signing: signing::Signing::default(),
             marking: markup::Marking::default(),
             form: form_edit::FormUi::default(),
@@ -288,7 +291,7 @@ impl App {
                 self.edit(&edit);
             }
             Action::Undo => self.undo(),
-            Action::Redo => self.history(Document::redo),
+            Action::Redo => self.redo(),
             Action::Drop { from, pages, to, at } => self.drop_pages(from, &pages, to, at),
             Action::CopyToNewTab => self.copy_to_new_tab(),
             Action::InsertBlank(after) => self.insert_blank(after),

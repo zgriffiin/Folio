@@ -131,6 +131,72 @@ fn copied_fields_keep_their_font_and_their_place_in_the_calculation() {
     assert_eq!(order.as_array().unwrap().len(), 1, "only the city field came along");
 }
 
+/// A button that clears its form names the fields it clears. When a field gets another name because
+/// the first form has that one, the button clears its own field, not the first form's.
+#[test]
+fn a_button_that_clears_fields_follows_their_new_names() {
+    let other = raw_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] >> >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [4 0 R 5 0 R] >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /F 4 /P 3 0 R /Rect [72 700 300 724] >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (clear) /F 4 /P 3 0 R /Rect [72 650 300 674] \
+          /A 6 0 R >>",
+        b"<< /S /Hide /T (name) /Next << /S /ResetForm /Fields [(name) (name.part) (other)] >> >>",
+    ]);
+    let mut lib = Library::new().unwrap();
+    let a = lib.open_bytes(form_pdf()).unwrap().id;
+    let b = lib.open_bytes(other).unwrap().id;
+    let bytes = lib
+        .build(&[PageRef::new(a, 0), PageRef::new(a, 1), PageRef::new(b, 0)])
+        .unwrap();
+    let doc = Document::load_mem(&bytes).unwrap();
+    let kind = |object: &&Object| {
+        object
+            .as_dict()
+            .is_ok_and(|d| d.get(b"S").and_then(Object::as_name).is_ok_and(|s| s == b"Hide"))
+    };
+    let hide = doc.objects.values().find(kind).unwrap().as_dict().unwrap();
+    let text = |object: &Object| lopdf::decode_text_string(object).unwrap();
+    assert_eq!(text(hide.get(b"T").unwrap()), "name_2");
+    let reset = hide.get(b"Next").unwrap().as_dict().unwrap();
+    let fields = reset.get(b"Fields").unwrap().as_array().unwrap();
+    let fields: Vec<String> = fields.iter().map(text).collect();
+    assert_eq!(fields, ["name_2", "name_2.part", "other"]);
+}
+
+/// A part of the second form's page list does not say what it is, which is read in two ways. Each
+/// page still gets its own fields.
+#[test]
+fn pages_of_an_unusual_page_list_keep_their_own_fields() {
+    let mut lib = Library::new().unwrap();
+    let a = lib.open_bytes(form_pdf()).unwrap().id;
+    let field = |name: &str, page: u32| {
+        format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T ({name}) /V ({name}) /F 4 /P {page} 0 R /Rect [72 700 300 724] >>"
+        )
+    };
+    let fields = [field("one", 4), field("two", 5), field("three", 6)];
+    let b = raw_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [7 0 R 8 0 R 9 0 R] >> >>",
+        b"<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 3 /MediaBox [0 0 612 792] >>",
+        b"<< /Parent 2 0 R /Kids [4 0 R 5 0 R] /Count 2 >>",
+        b"<< /Type /Page /Parent 3 0 R /Annots [7 0 R] >>",
+        b"<< /Type /Page /Parent 3 0 R /Annots [8 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [9 0 R] >>",
+        fields[0].as_bytes(),
+        fields[1].as_bytes(),
+        fields[2].as_bytes(),
+    ]);
+    let b = lib.open_bytes(b).unwrap().id;
+    for (index, name) in (0..).zip(["one", "two", "three"]) {
+        let pages = [PageRef::new(a, 0), PageRef::new(a, 1), PageRef::new(b, index)];
+        let saved = lib.build(&pages).unwrap();
+        let saved = lib.open_bytes(saved).unwrap().id;
+        assert_eq!(names(&lib, saved, 2), [name]);
+    }
+}
+
 /// A radio button group, a check box, a list, and a field on two pages keep working when their form
 /// is not the one with the most pages; a page that shows twice has its fields once.
 #[test]

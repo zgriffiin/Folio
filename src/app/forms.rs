@@ -7,11 +7,10 @@
 
 use super::signed::PlaceKey;
 use super::{App, Closing};
-use crate::doc::{Document, Edit, PageRef, SourceId};
+use crate::doc::{Edit, PageRef, SourceId};
 use crate::engine::{Change, Field, FieldKind, Fill, FillValue, MarkupChange, Opened};
 use crate::worker::Command;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The fields of a page of a source PDF.
@@ -89,63 +88,6 @@ fn filled(fields: &mut Arc<Vec<Field>>, fill: &Fill) {
             FillValue::On(true) if field.kind == FieldKind::Radio => field.on = false,
             FillValue::On(_) => {}
         }
-    }
-}
-
-/// Changes waiting for the worker, by tab: the front one is being made.
-#[derive(Default)]
-pub struct Changes {
-    queues: HashMap<u64, VecDeque<(SourceId, Change, Option<PlaceKey>)>>,
-    /// Saves that wait for the tab's changes, by tab: the paths, in order.
-    saves: HashMap<u64, Vec<PathBuf>>,
-    /// How many times to undo once the tab's changes are made, by tab.
-    undos: HashMap<u64, usize>,
-}
-
-impl Changes {
-    pub fn is_empty(&self) -> bool {
-        self.queues.is_empty()
-    }
-
-    pub fn has(&self, tab: u64) -> bool {
-        self.queues.contains_key(&tab)
-    }
-
-    /// The changes to source `source` that are not made yet, in order.
-    pub fn waiting(&self, source: SourceId) -> impl Iterator<Item = &Change> {
-        let all = self.queues.values().flatten();
-        all.filter(move |(s, _, _)| *s == source).map(|(_, change, _)| change)
-    }
-
-    /// Keeps an undo until the tab's changes are made, when a markup is among them. False, and the
-    /// undo is to be done now, when none is.
-    pub fn undo_later(&mut self, tab: u64) -> bool {
-        let is_markup = |change: &Change| matches!(change, Change::Markup(_));
-        let waits = self
-            .queues
-            .get(&tab)
-            .is_some_and(|q| q.iter().any(|(_, c, _)| is_markup(c)));
-        if waits {
-            *self.undos.entry(tab).or_default() += 1;
-        }
-        waits
-    }
-
-    /// Keeps a save of `tab` to `path` until the tab's changes are made.
-    pub fn save_later(&mut self, tab: u64, path: PathBuf) {
-        self.saves.entry(tab).or_default().push(path);
-    }
-
-    /// Whether a save of `tab` waits for its changes.
-    pub fn save_waits(&self, tab: u64) -> bool {
-        self.saves.contains_key(&tab)
-    }
-
-    /// Forgets the changes of a closed tab. Returns how many saves waited for them.
-    pub fn close_tab(&mut self, tab: u64) -> usize {
-        self.queues.remove(&tab);
-        self.undos.remove(&tab);
-        self.saves.remove(&tab).map_or(0, |saves| saves.len())
     }
 }
 
@@ -239,22 +181,11 @@ impl App {
         }
         if self.changes.queues.get(&tab).is_some_and(VecDeque::is_empty) {
             self.changes.queues.remove(&tab);
-            for _ in 0..self.changes.undos.remove(&tab).unwrap_or(0) {
-                self.history_of(tab, Document::undo);
-            }
-            self.send_waiting_saves(tab);
-            self.print_waiting(tab);
+            self.changes_made(tab);
         } else {
             self.send_change(tab);
         }
         self.release_unused_sources();
-    }
-
-    /// Starts the print that waited for the changes of tab `tab`, if that tab is still shown.
-    fn print_waiting(&mut self, tab: u64) {
-        if self.print_after_changes.take_if(|t| *t == tab).is_some() && self.tab().is_some_and(|t| t.id == tab) {
-            self.print();
-        }
     }
 
     /// A change to tab `tab` could not be made. The saves and the print that waited for it do not
@@ -294,31 +225,6 @@ impl App {
         }
     }
 
-    /// Starts the saves that waited for the tab's changes, with the pages as they are now.
-    fn send_waiting_saves(&mut self, tab: u64) {
-        let Some(paths) = self.changes.saves.remove(&tab) else {
-            return;
-        };
-        let Some(pages) = self.tabs.iter().find(|t| t.id == tab).map(|t| t.doc.pages().to_vec()) else {
-            return;
-        };
-        // The waiting saves are the last in the tab's queue of saves.
-        let queue = self.saving.entry(tab).or_default();
-        let first = queue.len().saturating_sub(paths.len());
-        for entry in queue.iter_mut().skip(first) {
-            entry.clone_from(&pages);
-        }
-        for path in paths {
-            let pages = pages.clone();
-            self.worker.send(Command::Save { tab, pages, path });
-        }
-    }
-
-    /// True when the tab has changes that are not saved, or that are still being made.
-    pub(crate) fn unsaved(&self, tab: &super::tabs::Tab) -> bool {
-        tab.doc.is_modified() || self.changes.has(tab.id)
-    }
-
     /// `made` is the change that made the copy.
     fn swap_in(
         &mut self,
@@ -343,6 +249,7 @@ impl App {
         self.signing.spots.carry(from, to);
         self.signing.signed.swapped(tab, from, to, signs);
         self.markups_swapped(tab, (from, to), made);
+        self.changes.copies_swapped(tab, from, to);
         for (source, _, _) in self.changes.queues.get_mut(&tab).into_iter().flatten() {
             if *source == from {
                 *source = to;

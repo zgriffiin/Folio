@@ -8,10 +8,10 @@ use crate::engine::markup::{HIGHLIGHT, INK, INK_WIDTH, NOTE, NOTE_SIDE};
 use crate::engine::{Markup, MarkupKind, Shape};
 use crate::text::turn::{turn, turn_rect, turned_size, unturn};
 use crate::theme::Palette;
-use crate::{ui_comment, ui_signers};
+use crate::{ui_comment, ui_signers, ui_text};
 use eframe::egui::{
-    Color32, CornerRadius, CursorIcon, Event, Painter, PointerButton, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Ui,
-    Vec2, WidgetInfo, vec2,
+    Color32, CornerRadius, CursorIcon, Event, Painter, PointerButton, Pos2, Rect, Response, Role, Sense, Stroke,
+    StrokeKind, Ui, Vec2, WidgetInfo, vec2,
 };
 
 /// A click this close to a line or a box, in screen points, counts as on it.
@@ -78,15 +78,25 @@ pub fn markup_layer(app: &mut App, ui: &mut Ui, rects: &[Rect], origin: Vec2, vi
         paint_ink(ui.painter(), &on, app.drawn_lines(on.page));
         let Some(markups) = app.markups(on.page) else { continue };
         for markup in markups.iter() {
-            if existing(ui, &on, markup, p) {
+            let Some(resp) = existing(ui, &on, markup, p) else {
+                continue;
+            };
+            if app.marking.refocus == Some((on.position, markup.annot)) {
+                app.marking.refocus = None;
+                resp.request_focus();
+            }
+            // The markup lies over the text, whose menu this is.
+            ui_text::menu(app, &resp);
+            if resp.clicked() {
                 app.open_markup(on.position, on.page, markup);
             }
         }
     }
 }
 
-/// A markup of the PDF, which the page's picture shows. True when it was clicked.
-fn existing(ui: &Ui, on: &Shown, markup: &Markup, p: &Palette) -> bool {
+/// A markup of the PDF, which the page's picture shows. `None` when the pointer is for what is
+/// under it.
+fn existing(ui: &Ui, on: &Shown, markup: &Markup, p: &Palette) -> Option<Response> {
     let rect = on.to_screen(markup.rect).expand(SLACK / 2.0);
     // Inside a drawn circle, but not on its line, the pointer is for what is under it.
     let beside = ui
@@ -104,7 +114,7 @@ fn existing(ui: &Ui, on: &Shown, markup: &Markup, p: &Palette) -> bool {
     };
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, label.as_str()));
     if beside {
-        return false;
+        return None;
     }
     let focused = resp.has_focus();
     if focused || resp.hovered() {
@@ -113,11 +123,11 @@ fn existing(ui: &Ui, on: &Shown, markup: &Markup, p: &Palette) -> bool {
             .rect_stroke(rect, CornerRadius::same(3), stroke, StrokeKind::Outside);
     }
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    if markup.text.is_empty() {
-        resp.clicked()
+    Some(if markup.text.is_empty() {
+        resp
     } else {
-        resp.on_hover_text(&markup.text).clicked()
-    }
+        resp.on_hover_text(&markup.text)
+    })
 }
 
 /// What the user calls a markup.
@@ -140,6 +150,9 @@ pub fn tool_layer(app: &mut App, ui: &mut Ui, rects: &[Rect], origin: Vec2, view
             .any(|s| (s.page.source, s.page.index) == (d.source, d.index))
     }) {
         app.finish_markup();
+    }
+    if ui.input(|i| i.pointer.any_pressed()) {
+        app.marking.refocus = None;
     }
     let selecting = std::mem::replace(&mut app.marking.selecting, app.selecting_text);
     match app.marking.tool {

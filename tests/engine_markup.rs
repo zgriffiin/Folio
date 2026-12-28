@@ -166,7 +166,8 @@ fn markups_show_on_the_page_as_drawn() {
     }
 }
 
-/// Two pages that share one list of annotations: a highlight with a comment, its window, a reply
+/// Two pages that share one list of annotations: a highlight with a comment, its window, which names another
+/// annotation as after some saves, a reply
 /// to it, a reply to that one, and a link. The tags name the highlight too.
 fn commented_pdf() -> Vec<u8> {
     let look = stream(
@@ -181,7 +182,7 @@ fn commented_pdf() -> Vec<u8> {
         b"[6 0 R 7 0 R 8 0 R 9 0 R 10 0 R]",
         b"<< /Type /Annot /Subtype /Highlight /Rect [50 300 150 320] /QuadPoints [50 320 150 320 50 300 150 300] \
           /Contents (Private remark) /RC (<p>Private remark</p>) /Popup 7 0 R /AP << /N 12 0 R >> >>",
-        b"<< /Type /Annot /Subtype /Popup /Rect [200 300 280 380] /Parent 6 0 R >>",
+        b"<< /Type /Annot /Subtype /Popup /Rect [200 300 280 380] /Parent 10 0 R >>",
         b"<< /Type /Annot /Subtype /Text /Rect [50 300 70 320] /Contents (First reply) /IRT 6 0 R >>",
         b"<< /Type /Annot /Subtype /Text /Rect [50 300 70 320] /Contents (Second reply) /IRT 8 0 R >>",
         b"<< /Type /Annot /Subtype /Link /Rect [10 10 50 50] /Contents (Kept link) >>",
@@ -210,9 +211,19 @@ fn a_comment_of_another_program_can_be_changed_and_deleted() {
     };
     let changed = change(&mut lib, source, set);
     assert_eq!(texts(&lib, changed, 0), ["Seen"]);
+    assert_eq!(
+        texts(&lib, changed, 1),
+        ["Private remark"],
+        "the other page keeps its own"
+    );
 
     let only_first = change(&mut lib, source, MarkupChange::Delete { index: 0, annot: 0 });
     assert!(texts(&lib, only_first, 0).is_empty());
+    assert_eq!(
+        texts(&lib, only_first, 1),
+        ["Private remark"],
+        "the other page keeps its own"
+    );
 
     // A PDF with one page, so nothing else can name what was deleted.
     let single = String::from_utf8_lossy(&commented_pdf()).replace("[3 0 R 4 0 R] /Count 2", "[3 0 R]       /Count 1");

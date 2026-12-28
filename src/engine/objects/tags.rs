@@ -2,7 +2,7 @@
 //! of the kept pages stay, and the others go, with the text they hold.
 
 use super::places::{flatten, name_tree};
-use super::{MAX_DEPTH, failed, resolve};
+use super::{Copies, MAX_DEPTH, failed, resolve};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use std::collections::{HashMap, HashSet};
 
@@ -29,15 +29,20 @@ pub(super) fn keep_tags(doc: &mut Document, kept: &Kept<'_>) -> Result<(), Strin
         kept,
         seen: HashSet::from([root]),
         tags: HashMap::new(),
+        copies: Copies::default(),
+        too_many: None,
     };
     let (kids, _) = cut.kids(&dict, None, MAX_DEPTH);
+    if let Some(error) = cut.too_many {
+        return Err(error);
+    }
     let tags = cut.tags;
     if kids.is_empty() {
         return drop_tags(doc);
     }
     let mut dict = dict;
     dict.set("K", kids);
-    let ids = dict.get(b"IDTree").map(|ids| flatten(doc, ids)).unwrap_or_default();
+    let ids = dict.get(b"IDTree").map_or(Ok(Vec::new()), |ids| flatten(doc, ids))?;
     dict.remove(b"IDTree");
     let stays = |tag: &Object| {
         tag.as_reference()
@@ -52,7 +57,7 @@ pub(super) fn keep_tags(doc: &mut Document, kept: &Kept<'_>) -> Result<(), Strin
             written_in_place => doc.add_object(written_in_place),
         };
         dict.set("ParentTree", parents);
-        keep_parents(doc, parents, &stays);
+        keep_parents(doc, parents, &stays)?;
     }
     doc.objects.insert(root, dict.into());
     // A tag that goes is emptied, because a kept tag or a named place can still refer to it.
@@ -77,6 +82,9 @@ struct Cut<'a> {
     seen: HashSet<ObjectId>,
     /// The tags as they will be; `None` for one that goes.
     tags: HashMap<ObjectId, Option<Dictionary>>,
+    /// The lists of content copied so far, and why no more may be.
+    copies: Copies,
+    too_many: Option<String>,
 }
 
 impl Cut<'_> {
@@ -84,6 +92,14 @@ impl Cut<'_> {
     /// under it goes.
     fn kids(&mut self, tag: &Dictionary, page: Option<ObjectId>, depth: usize) -> (Vec<Object>, bool) {
         let doc = self.doc;
+        if let Ok(kids) = tag.get(b"K")
+            && let Err(error) = self.copies.count(doc, kids)
+        {
+            self.too_many = Some(error);
+        }
+        if self.too_many.is_some() {
+            return (Vec::new(), true);
+        }
         let kids = tag.get(b"K").ok().and_then(|k| Some((k, resolve(doc, k)?)));
         let kids: Vec<&Object> = match kids {
             Some((_, Object::Array(list))) => list.iter().collect(),
@@ -171,7 +187,8 @@ fn page_of(dict: &Dictionary) -> Option<ObjectId> {
 
 /// Takes the tags that go out of the tree `parents`, which leads from a page's content back to its
 /// tags. The place of each tag in a list is its number on the page, so a tag that goes leaves a gap.
-fn keep_parents(doc: &mut Document, parents: ObjectId, stays: &dyn Fn(&Object) -> bool) {
+fn keep_parents(doc: &mut Document, parents: ObjectId, stays: &dyn Fn(&Object) -> bool) -> Result<(), String> {
+    let mut copies = Copies::default();
     let mut seen = HashSet::new();
     let mut waiting = vec![Object::Reference(parents)];
     while let Some(node) = waiting.pop() {
@@ -180,6 +197,9 @@ fn keep_parents(doc: &mut Document, parents: ObjectId, stays: &dyn Fn(&Object) -
             continue;
         }
         let Ok(node) = doc.get_dictionary(id) else { continue };
+        for key in [b"Kids".as_slice(), b"Nums"] {
+            node.get(key).map_or(Ok(()), |list| copies.count(doc, list))?;
+        }
         let list = |key: &[u8]| {
             node.get(key)
                 .ok()
@@ -206,6 +226,7 @@ fn keep_parents(doc: &mut Document, parents: ObjectId, stays: &dyn Fn(&Object) -
             node.set("Nums", numbers);
         }
     }
+    Ok(())
 }
 
 fn leave_gaps(list: &mut [Object], stays: &dyn Fn(&Object) -> bool) {

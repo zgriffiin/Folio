@@ -5,7 +5,7 @@
 
 use super::places::Places;
 use super::tags::{Kept, keep_tags};
-use super::{MAX_DEPTH, annots, failed, form_mut, is_annotation, is_field, resolve, resources};
+use super::{MAX_DEPTH, annots, failed, form_mut, is_annotation, is_field, page_ids, resolve, resources};
 use lopdf::{Document, Object, ObjectId};
 use std::collections::{HashMap, HashSet};
 
@@ -22,7 +22,7 @@ pub(in crate::engine) struct Removed {
 /// their comments, tags, bookmarks, named places, and pictures. `in_place` tells which pages were
 /// in the PDF from the start; the others came from other PDFs.
 pub(super) fn without_removed_pages(doc: &mut Document, in_place: &[bool], removed: &Removed) -> Result<(), String> {
-    let pages: Vec<ObjectId> = doc.page_iter().collect();
+    let pages = page_ids(doc);
     let kept: HashSet<ObjectId> = pages.iter().copied().collect();
     // A widget is on a removed page when that page listed it, or when the page it names is not in
     // the list; the page it names is optional, and can be wrong. A widget in the annotations of a
@@ -45,7 +45,7 @@ pub(super) fn without_removed_pages(doc: &mut Document, in_place: &[bool], remov
         }
     }
     drop_articles(doc, &pages)?;
-    let places = Places::read(doc, &kept);
+    let places = Places::read(doc, &kept)?;
     clean_links(doc, &pages, in_place, &places, &shown);
     places.keep_guides(doc)?;
     let kept = Kept {
@@ -54,8 +54,7 @@ pub(super) fn without_removed_pages(doc: &mut Document, in_place: &[bool], remov
         removed: &removed.annots,
     };
     keep_tags(doc, &kept)?;
-    resources::drop_unused(doc, &pages, &removed.resources);
-    Ok(())
+    resources::drop_unused(doc, &pages, &removed.resources)
 }
 
 /// Takes out the article threads, which the kept pages' beads also lead to.
@@ -79,11 +78,15 @@ fn clean_links(
     places: &Places<'_>,
     shown: &HashSet<ObjectId>,
 ) {
+    let mut cleaned = HashSet::new();
     for (i, &page) in pages.iter().enumerate() {
         let own = in_place.get(i) != Some(&false);
         let list = doc.get_dictionary(page).ok().and_then(|p| p.get(b"Annots").ok());
         for id in annots(doc, list).into_iter().chain([page]) {
-            clean(doc, id, own, places, shown);
+            // Pages may share one list.
+            if cleaned.insert(id) {
+                clean(doc, id, own, places, shown);
+            }
         }
     }
     if let Ok(catalog) = doc.catalog()

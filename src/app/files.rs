@@ -86,8 +86,8 @@ impl App {
         };
         let pages = tab.doc.pages().to_vec();
         self.saving.entry(id).or_default().push_back(pages.clone());
-        if self.changes.has(id) {
-            // A field or signature is still being put in; the save waits for it.
+        if self.changing(id) {
+            // A field, signature or markup is still being put in; the save waits for it.
             self.changes.save_later(id, path);
         } else {
             self.worker.send(Command::Save { tab: id, pages, path });

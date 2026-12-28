@@ -38,7 +38,7 @@ fn kept_pages_do_not_hold_on_to_pieces_of_a_removed_page() {
         b"<< /Type /Annot /Subtype /Link /Rect [40 10 60 30] /A << /S /Thread /D 14 0 R /Next << /S /URI /URI (x) >> >> >>",
         b"<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (PAGE-TWO-COMMENT) >>",
         b"<< /Type /Annot /Subtype /Popup /Rect [10 10 30 30] /Contents (PAGE-TWO-POPUP) >>",
-        b"<< /XObject << /Mine 13 0 R /Theirs 18 0 R >> >>",
+        b"<< /XObject << /Mine 13 0 R /Theirs 18 0 R /DefaultPhoto 19 0 R >> >>",
         &stream("", b"q /Mine Do Q"),
         &stream("", b"q /Theirs Do Q"),
         &shared,
@@ -48,9 +48,10 @@ fn kept_pages_do_not_hold_on_to_pieces_of_a_removed_page() {
         b"<< /Type /Annot /Subtype /Movie /Rect [70 10 90 30] /T (PAGE-TWO-MOVIE) >>",
         b"<< /Type /Annot /Subtype /Link /Rect [100 10 120 30] /A << /S /Movie /Annotation 16 0 R >> >>",
         &secret,
+        &stream(form, b"0 g 0 0 100 100 re f % PAGE-TWO-DEFAULT"),
     ]);
     let file = saved(pdf, &[0]);
-    for gone in ["COMMENT", "POPUP", "THREAD", "DRAWING", "MOVIE"].map(|w| format!("PAGE-TWO-{w}")) {
+    for gone in ["COMMENT", "POPUP", "THREAD", "DRAWING", "MOVIE", "DEFAULT"].map(|w| format!("PAGE-TWO-{w}")) {
         assert!(!contains(&file, gone.as_bytes()), "{gone} is not in the file");
     }
     for kept in ["MY-REPLY", "IN-PLACE", "PAGE-ONE-DRAWING"] {
@@ -75,10 +76,18 @@ fn a_kept_page_keeps_every_picture_it_draws() {
     );
     // Draws `/Inner`, which only the page's resources name.
     let outer = stream("/Type /XObject /Subtype /Form /BBox [0 0 100 100]", b"/Inner Do");
-    // (the page's content, whether it shows the drawing)
-    let cases: [(&[u8], bool); 3] = [(b"/Outer Do", true), (b"/In#6eer Do", true), (b"q Q", false)];
-    for (content, drawn) in cases {
-        let content = stream("", content);
+    // (how the page's content is packed, the content, whether it shows the drawing)
+    let packed = b"2f4f7574657220446f>"; // "/Outer Do"
+    let cases: [(&str, &[u8], bool); 6] = [
+        ("", b"/Outer Do", true),
+        ("", b"/In#6eer Do", true),
+        ("", b"q Q", false),
+        ("/Filter /ASCIIHexDecode", packed, true),
+        ("/Filter 9 0 R", packed, true),
+        ("/Filter [9 0 R]", packed, true),
+    ];
+    for (packing, content, drawn) in cases {
+        let content = stream(packing, content);
         let pdf = raw_pdf(&[
             b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] >> >>",
             b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] /Resources 5 0 R >>",
@@ -88,11 +97,12 @@ fn a_kept_page_keeps_every_picture_it_draws() {
             &content,
             &outer,
             &black,
+            b"/ASCIIHexDecode",
         ]);
         let mut lib = Library::new().unwrap();
         let id = lib.open_bytes(saved(pdf, &[0])).unwrap().id;
         let place = Rect::from_min_max(pos2(40.0, 740.0), pos2(50.0, 750.0));
-        assert_eq!(has_ink(&lib, PageRef::new(id, 0), place), drawn);
+        assert_eq!(has_ink(&lib, PageRef::new(id, 0), place), drawn, "{packing}");
     }
 }
 
@@ -236,6 +246,76 @@ fn tags_of_kept_pages_stay() {
     assert_eq!(kinds, [b"Figure".as_slice(), b"P"]);
     assert_eq!(file.at(kids[0], "Alt").as_str().unwrap(), b"Picture two");
     assert_eq!(file.at(kids[1], "K").as_array().unwrap(), &[Object::Integer(1)]);
+}
+
+/// A bookmark to a site or another file has nothing to do with the page that goes, and stays. Of
+/// the actions of a page, only the one that leads to the removed page goes.
+#[test]
+fn what_leads_out_of_the_pdf_stays() {
+    let bytes = saved(
+        raw_pdf(&[
+            b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] >> /Outlines 5 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+            b"<< /Type /Page /Parent 2 0 R /AA << /O << /S /URI /URI (OPENS) >> /C << /S /GoTo /D [4 0 R /Fit] >> >> >>",
+            b"<< /Type /Page /Parent 2 0 R >>",
+            b"<< /First 6 0 R /Last 8 0 R /Count 3 >>",
+            b"<< /Title (Site) /Parent 5 0 R /Next 7 0 R /A << /S /URI /URI (x) >> >>",
+            b"<< /Title (PAGE-TWO) /Parent 5 0 R /Prev 6 0 R /Next 8 0 R /Dest [4 0 R /Fit] >>",
+            b"<< /Title (File) /Parent 5 0 R /Prev 7 0 R /A << /S /GoToR /F (b.pdf) /D [0 /Fit] >> >>",
+        ]),
+        &[0],
+    );
+    for (text, stays) in [
+        ("Site", true),
+        ("File", true),
+        ("PAGE-TWO", false),
+        ("OPENS", true),
+        ("/GoTo\n", false),
+    ] {
+        assert_eq!(contains(&bytes, text.as_bytes()), stays, "{text}");
+    }
+}
+
+/// Many tags, or many parts of a tree of names, that share one long list would each get a copy of
+/// it. A small file could so take all memory; the save stops instead.
+#[test]
+fn a_save_does_not_copy_a_shared_list_without_end() {
+    let refs = |n: usize| (0..n).map(|i| format!("{} 0 R ", i + 9)).collect::<String>();
+    let tags = "0 ".repeat(20_000);
+    let names = "(a) 8 0 R ".repeat(20_000);
+    let cases = [
+        (
+            "/StructTreeRoot 5 0 R",
+            format!("<< /K [{}] >>", refs(400)),
+            tags,
+            "<< /S /P /Pg 3 0 R /K 7 0 R >>",
+        ),
+        (
+            "/Names << /Dests 6 0 R >>",
+            format!("<< /Kids [{}] >>", refs(400)),
+            names,
+            "<< /Names 7 0 R >>",
+        ),
+    ];
+    for (guide, top, shared, part) in cases {
+        let catalog = format!("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] >> {guide} >>");
+        let shared = format!("[{shared}]");
+        let mut objects: Vec<&[u8]> = vec![
+            catalog.as_bytes(),
+            b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+            b"<< /Type /Page /Parent 2 0 R >>",
+            b"<< /Type /Page /Parent 2 0 R >>",
+            top.as_bytes(),
+            top.as_bytes(),
+            shared.as_bytes(),
+            b"[3 0 R /Fit]",
+        ];
+        objects.extend(vec![part.as_bytes(); 400]);
+        let mut lib = Library::new().unwrap();
+        let id = lib.open_bytes(raw_pdf(&objects)).unwrap().id;
+        let error = lib.build(&[PageRef::new(id, 0)]).unwrap_err();
+        assert!(error.contains("share too much"), "{guide}: {error}");
+    }
 }
 
 /// Without any bookmark, named place or tag of a kept page, none is left.

@@ -41,9 +41,9 @@ pub(in crate::engine) fn change_markups(bytes: &[u8], edit: MarkupEdit<'_>, coun
             }
         }
         MarkupEdit::SetText { page, annot, text } => {
-            set_text(&mut doc, page_at(&pages, page)?, annot as usize, text)?;
+            set_text(&mut doc, (&pages, page_at(&pages, page)?), annot as usize, text)?;
         }
-        MarkupEdit::Delete { page, annot } => delete(&mut doc, page_at(&pages, page)?, annot as usize)?,
+        MarkupEdit::Delete { page, annot } => delete(&mut doc, (&pages, page_at(&pages, page)?), annot as usize)?,
     }
     save(&mut doc)
 }
@@ -102,9 +102,31 @@ fn comment(annotation: &mut Dictionary, text: &str) {
     annotation.set("M", now());
 }
 
-fn set_text(doc: &mut Document, page: ObjectId, annot: usize, text: &str) -> Result<(), String> {
+/// The annotations on the pages other than `page`. Pages of an unusual PDF can share annotations,
+/// and a change is for one page.
+fn elsewhere(doc: &Document, pages: &[ObjectId], page: ObjectId) -> HashSet<ObjectId> {
+    let others = pages.iter().filter(|&&other| other != page);
+    let lists = others.filter_map(|&other| doc.get_dictionary(other).ok()?.get(b"Annots").ok());
+    // Pages may share one list, so each is read once.
+    let mut seen = HashSet::new();
+    let lists = lists.filter(|list| list.as_reference().map_or(true, |id| seen.insert(id)));
+    lists.flat_map(|list| annots(doc, Some(list))).collect()
+}
+
+fn set_text(
+    doc: &mut Document,
+    (pages, page): (&[ObjectId], ObjectId),
+    annot: usize,
+    text: &str,
+) -> Result<(), String> {
     let mut list = list(doc, page);
     match list.get_mut(annot).ok_or(GONE)? {
+        Object::Reference(id) if elsewhere(doc, pages, page).contains(id) => {
+            let mut own = doc.get_dictionary(*id).map_err(failed)?.clone();
+            comment(&mut own, text);
+            *id = doc.add_object(own);
+            set_list(doc, page, list)
+        }
         Object::Reference(id) => {
             comment(doc.get_dictionary_mut(*id).map_err(failed)?, text);
             Ok(())
@@ -119,7 +141,7 @@ fn set_text(doc: &mut Document, page: ObjectId, annot: usize, text: &str) -> Res
 }
 
 /// Deletes an annotation, its window (`Popup`) and the replies to it.
-fn delete(doc: &mut Document, page: ObjectId, annot: usize) -> Result<(), String> {
+fn delete(doc: &mut Document, (pages, page): (&[ObjectId], ObjectId), annot: usize) -> Result<(), String> {
     let mut list = list(doc, page);
     if annot >= list.len() {
         return Err(GONE.into());
@@ -128,10 +150,11 @@ fn delete(doc: &mut Document, page: ObjectId, annot: usize) -> Result<(), String
     let on_page = annots(doc, Some(&Object::Array(list.clone())));
     // A reply can have replies of its own.
     loop {
+        let windows = windows(doc, &gone);
         let more: Vec<ObjectId> = on_page
             .iter()
             .copied()
-            .filter(|id| !gone.contains(id) && belongs(doc, *id, &gone))
+            .filter(|id| !gone.contains(id) && (windows.contains(id) || belongs(doc, *id, &gone)))
             .collect();
         if more.is_empty() {
             break;
@@ -140,21 +163,38 @@ fn delete(doc: &mut Document, page: ObjectId, annot: usize) -> Result<(), String
     }
     list.retain(|a| a.as_reference().map_or(true, |id| !gone.contains(&id)));
     // The tags of the PDF can still name a deleted annotation, which would keep it in the file.
-    for id in gone {
+    let elsewhere = elsewhere(doc, pages, page);
+    for id in gone.difference(&elsewhere).copied() {
         doc.objects.insert(id, Object::Null);
     }
     set_list(doc, page, list)
 }
 
+/// The windows that the annotations `gone` name. A window names its annotation too, but not
+/// always the right one after a save by another program.
+fn windows(doc: &Document, gone: &HashSet<ObjectId>) -> HashSet<ObjectId> {
+    let dicts = gone.iter().filter_map(|id| doc.get_dictionary(*id).ok());
+    let windows = dicts.filter_map(|dict| dict.get(b"Popup").and_then(Object::as_reference).ok());
+    windows.filter(|id| kind_is(doc, *id, b"Popup")).collect()
+}
+
+fn kind_is(doc: &Document, id: ObjectId, kind: &[u8]) -> bool {
+    let dict = doc.get_dictionary(id);
+    dict.is_ok_and(|d| {
+        d.get(b"Subtype")
+            .and_then(Object::as_name)
+            .is_ok_and(|name| name == kind)
+    })
+}
+
 /// Whether annotation `id` is a reply to, or the window of, one of `gone`.
 fn belongs(doc: &Document, id: ObjectId, gone: &HashSet<ObjectId>) -> bool {
     let Ok(dict) = doc.get_dictionary(id) else { return false };
-    let is_popup = dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Popup");
     let names = |key: &[u8]| {
         let target = dict.get(key).and_then(Object::as_reference);
         target.is_ok_and(|t| gone.contains(&t))
     };
-    names(b"IRT") || is_popup && names(b"Parent")
+    names(b"IRT") || kind_is(doc, id, b"Popup") && names(b"Parent")
 }
 
 /// The time now, as a PDF writes it.

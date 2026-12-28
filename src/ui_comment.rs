@@ -3,15 +3,15 @@
 //! Like the editor of a form field, it keeps its text when the user goes on to something else,
 //! and Escape closes it without the change.
 
-use crate::app::{About, App};
+use crate::app::{About, App, Comment};
 use crate::engine::MarkupKind;
 use crate::theme::{self, Palette};
 use crate::ui_dialogs::dialog_frame;
 use crate::ui_markup::{Shown, kind_name};
 use crate::widgets::{Kind, button};
 use eframe::egui::{
-    Align, Area, CornerRadius, Id, Key, Layout, Margin, Order, Pos2, Rect, RectAlign, RichText, Role, ScrollArea,
-    Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2,
+    Align, Area, CornerRadius, Id, Key, Layout, Margin, Order, Popup, Pos2, Rect, RectAlign, RichText, Role,
+    ScrollArea, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2,
 };
 
 const WIDTH: f32 = 280.0;
@@ -50,7 +50,10 @@ pub fn comment_box(app: &mut App, ui: &Ui, shown: &[Shown], view: Rect, p: &Pale
         Stroke::new(2.0, p.accent),
         StrokeKind::Outside,
     );
-    let room = view.shrink(8.0);
+    // It may lie over the lists beside the pages: in a narrow window the pages are narrower.
+    let room = ui.ctx().content_rect().shrink(8.0);
+    let on_view = mark.intersect(view);
+    let mark = if on_view.is_positive() { on_view } else { mark };
     let mut did = None;
     let id = Id::unique("comment-box");
     let area = Area::new(id)
@@ -70,8 +73,15 @@ pub fn comment_box(app: &mut App, ui: &Ui, shown: &[Shown], view: Rect, p: &Pale
     if outside && !fresh {
         did = Some(Did::Finish);
     }
-    if ui.input(|i| i.key_pressed(Key::Escape)) {
+    // Escape can also be for a dialog, a menu or the settings that are open over the box.
+    let covered = app.dialog_open() || app.settings_window.open || Popup::is_any_open(ui.ctx());
+    if !covered && ui.input(|i| i.key_pressed(Key::Escape)) {
         did = Some(Did::Cancel);
+    }
+    if matches!(did, Some(Did::Finish | Did::Cancel))
+        && ui.input(|i| !i.pointer.any_pressed() && !i.pointer.any_released())
+    {
+        app.marking.refocus = app.marking.comment.as_ref().and_then(Comment::place);
     }
     match did {
         Some(Did::Finish) => app.finish_markup(),
@@ -96,7 +106,6 @@ fn beside(ui: &Ui, id: Id, mark: Rect, room: Rect) -> Pos2 {
         RectAlign::RIGHT_START,
         RectAlign::LEFT_START,
     ];
-    let mark = mark.intersect(room);
     let side = RectAlign::find_best_align(sides.into_iter(), room, mark, GAP, size).unwrap_or_default();
     side.align_rect(&mark, size, GAP).min
 }

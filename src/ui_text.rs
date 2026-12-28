@@ -282,7 +282,8 @@ fn paint(app: &App, ui: &Ui, placed: &[(usize, Placed)], p: &Palette) {
     }
 }
 
-fn menu(app: &mut App, resp: &Response) {
+/// The menu of the text of a page, which a right click opens.
+pub fn menu(app: &mut App, resp: &Response) {
     let has_text = app
         .tab()
         .and_then(|t| t.text_selection.as_ref())

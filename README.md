@@ -93,7 +93,7 @@ How Folio stays fast:
 
 - **Highlight text:** select it, then right-click and choose **Highlight**. Or open the **Mark up** bar, choose **Highlight** and drag over the text.
 - **Notes:** choose **Note**, click the place on the page, and type the note.
-- **Drawings:** choose **Draw** and draw on the page. Each line you draw is one drawing.
+- **Drawings:** choose **Draw** and draw on the page. Lines you draw on a page one after another make one drawing.
 - Click a highlight, a note or a drawing to read its comment, change it, or delete it. This also works for the ones made in other PDF programs.
 - Highlights, notes and drawings are saved as standard PDF comments, so other PDF programs show them too. They print with the page, and Undo takes each one back.
 

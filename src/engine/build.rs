@@ -60,8 +60,10 @@ impl Library {
             }
         }
         let copied = forms.into_iter().filter_map(|(source, pages)| {
-            let bytes = self.docs.get(&source)?.save_to_bytes().ok()?;
-            Some(objects::Copied { bytes, pages })
+            let doc = self.docs.get(&source)?;
+            let bytes = doc.save_to_bytes().ok()?;
+            let count = doc.pages().len() as usize;
+            Some(objects::Copied { bytes, count, pages })
         });
         copied.collect()
     }

@@ -2,7 +2,7 @@
 //! ones that lead to a kept page stay and work, and the others go, because they can hold the
 //! removed pages' words.
 
-use super::{MAX_DEPTH, failed, resolve};
+use super::{Copies, MAX_DEPTH, failed, resolve};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use std::collections::{HashMap, HashSet};
 
@@ -14,19 +14,19 @@ pub(super) struct Places<'a> {
 
 impl<'a> Places<'a> {
     /// Reads the named places of `doc`, whose pages are `pages`.
-    pub(super) fn read(doc: &Document, pages: &'a HashSet<ObjectId>) -> Self {
+    pub(super) fn read(doc: &Document, pages: &'a HashSet<ObjectId>) -> Result<Self, String> {
         let mut places = Self {
             pages,
             named: HashMap::new(),
         };
         let old = old_names(doc).into_iter().flat_map(Dictionary::iter);
         let old = old.map(|(name, place)| (name.clone(), place.clone()));
-        let tree = tree_root(doc).map(|root| flatten(doc, root)).unwrap_or_default();
+        let tree = tree_root(doc).map_or(Ok(Vec::new()), |root| flatten(doc, root))?;
         for (name, place) in old.chain(tree) {
             let kept = places.leads(doc, &place, true) == Some(true);
             *places.named.entry(name).or_default() |= kept;
         }
-        places
+        Ok(places)
     }
 
     /// Whether the destination `to` leads to one of the pages; `None` when it is a name that the
@@ -102,8 +102,13 @@ impl<'a> Places<'a> {
             }
         }
         let more = dict.get(b"AA").ok().and_then(|aa| resolve(doc, aa)?.as_dict().ok());
-        if more.is_some_and(|aa| aa.iter().any(|(_, action)| self.has_dead(doc, action, own))) {
-            out.get_or_insert_with(|| dict.clone()).remove(b"AA");
+        let live = more.map(|aa| {
+            let live = aa.iter().filter(|(_, action)| !self.has_dead(doc, action, own));
+            live.map(|(event, action)| (event.clone(), action.clone()))
+                .collect::<Dictionary>()
+        });
+        if let Some(live) = live.filter(|live| more.is_some_and(|aa| live.len() < aa.len())) {
+            out.get_or_insert_with(|| dict.clone()).set("AA", live);
         }
         out
     }
@@ -120,7 +125,7 @@ impl<'a> Places<'a> {
             let kept = names.iter().filter(|(_, place)| stays(place));
             kept.map(|(name, place)| (name.clone(), place.clone())).collect()
         });
-        let mut tree = tree_root(doc).map(|root| flatten(doc, root)).unwrap_or_default();
+        let mut tree = tree_root(doc).map_or(Ok(Vec::new()), |root| flatten(doc, root))?;
         tree.retain(|(_, place)| stays(place));
         let catalog = doc.catalog_mut().map_err(failed)?;
         set_or_remove(catalog, b"Dests", old.filter(|names| !names.is_empty()));
@@ -135,7 +140,7 @@ impl<'a> Places<'a> {
         Ok(())
     }
 
-    /// Keeps the bookmarks that lead to one of the pages, and the ones above them.
+    /// Keeps the bookmarks that lead to one of the pages or out of the PDF, and the ones above them.
     fn keep_bookmarks(&self, doc: &mut Document) -> Result<(), String> {
         let root = doc.catalog().map_err(failed)?.get(b"Outlines");
         let root = root.and_then(Object::as_reference).ok();
@@ -174,6 +179,7 @@ impl<'a> Places<'a> {
                 _ => self.bookmarks(doc, item, seen, depth - 1),
             };
             let leads = destination(doc, item).is_some_and(|to| self.leads(doc, to, true) == Some(true));
+            let leads = leads || leads_out(doc, item);
             if leads || !under.is_empty() {
                 let open = item.get(b"Count").and_then(Object::as_i64).is_ok_and(|n| n > 0);
                 kept.push(Bookmark { id, leads, open, under });
@@ -222,14 +228,21 @@ impl<'a> Places<'a> {
 /// A bookmark to keep.
 struct Bookmark {
     id: ObjectId,
-    /// It leads to a page itself; or else it stays only for the ones under it.
+    /// It leads somewhere itself; or else it stays only for the ones under it.
     leads: bool,
     /// The ones under it show.
     open: bool,
     under: Vec<Bookmark>,
 }
 
-/// Where a bookmark leads.
+/// Whether a bookmark leads to a site or to another file.
+fn leads_out(doc: &Document, item: &Dictionary) -> bool {
+    let action = item.get(b"A").ok().and_then(|a| resolve(doc, a)?.as_dict().ok());
+    let kind = action.and_then(|a| a.get(b"S").and_then(Object::as_name).ok());
+    !item.has(b"Dest") && matches!(kind, Some(b"URI" | b"GoToR" | b"Launch"))
+}
+
+/// Where a bookmark leads in the PDF.
 fn destination<'a>(doc: &'a Document, item: &'a Dictionary) -> Option<&'a Object> {
     if let Ok(to) = item.get(b"Dest") {
         return Some(to);
@@ -260,7 +273,8 @@ fn tree_root(doc: &Document) -> Option<&Object> {
 }
 
 /// The names in a tree of names, with their values.
-pub(super) fn flatten(doc: &Document, root: &Object) -> Vec<(Vec<u8>, Object)> {
+pub(super) fn flatten(doc: &Document, root: &Object) -> Result<Vec<(Vec<u8>, Object)>, String> {
+    let mut copies = Copies::default();
     let mut found = Vec::new();
     let mut seen = HashSet::new();
     let mut waiting = vec![root];
@@ -274,13 +288,16 @@ pub(super) fn flatten(doc: &Document, root: &Object) -> Vec<(Vec<u8>, Object)> {
         };
         let list = |key| node.get(key).ok().and_then(|l| resolve(doc, l)?.as_array().ok());
         waiting.extend(list(b"Kids").into_iter().flatten());
+        if let Ok(names) = node.get(b"Names") {
+            copies.count(doc, names)?;
+        }
         for pair in list(b"Names").into_iter().flat_map(|names| names.chunks_exact(2)) {
             if let Some(Ok(name)) = resolve(doc, &pair[0]).map(Object::as_str) {
                 found.push((name.to_vec(), pair[1].clone()));
             }
         }
     }
-    found
+    Ok(found)
 }
 
 /// A tree of the names in `list`, in one level; `None` when there are none.
