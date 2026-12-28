@@ -90,7 +90,7 @@ fn files_open_at_fit_page_or_at_the_default_zoom_chosen_in_settings() {
 
 /// Issue #37: no bar runs along the foot of the window, so the pages reach it. With the toolbar
 /// on the left and the tabs on the right, no row runs along the top either: the tools stack
-/// down the left side, and the page number and zoom float in the bottom-right corner.
+/// down the left side.
 #[test]
 fn the_pages_get_the_window_height_and_the_toolbar_can_go_on_the_left() {
     // Tall pages, so "Fit page" is set by the height of the view.
@@ -121,16 +121,6 @@ fn the_pages_get_the_window_height_and_the_toolbar_can_go_on_the_left() {
         save.left() < 20.0 && save.top() < 30.0,
         "the tools are on the left: {save:?}"
     );
-    for corner in ["Page 1 of 2", "Zoom in (Ctrl+Plus)"] {
-        let rect = harness.get_by_label(corner).rect();
-        // The page area ends where the list of tabs on the right begins.
-        let in_corner = rect.left() > window.center().x && rect.bottom() > window.bottom() - 60.0;
-        assert!(
-            in_corner,
-            "{corner} is in the bottom-right corner of the pages: {rect:?}"
-        );
-    }
-
     // Fill & Sign is an icon in the strip, and still opens its bar.
     harness.get_by_label("Fill & Sign").click();
     wait_for(&mut harness, "Close Fill & Sign");

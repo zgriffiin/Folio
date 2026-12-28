@@ -1,7 +1,8 @@
-//! Short messages shown over the bottom of the page area: what just happened, and problems.
+//! Short messages: what just happened, and problems.
 //!
-//! A message that is not a problem goes after a few seconds, and a newer one replaces it. A
-//! problem stays until the user dismisses it, so a later message such as "Saved" never hides it
+//! A note, which is a message that is not a problem, floats over the bottom of the page area. It
+//! goes after a few seconds, and a newer one replaces it. A problem shows in the bar above the
+//! pages (#48) and stays until the user dismisses it, so a later message such as "Saved" never hides it
 //! (#41). Problems stack, so a second problem does not hide the first one either.
 
 use std::time::{Duration, Instant};
@@ -40,20 +41,25 @@ impl Messages {
         self.problems.push(message);
     }
 
-    /// Drops a message that is not a problem once its time is up.
+    /// Drops the note once its time is up.
     pub fn expire(&mut self, now: Instant) {
         self.note.take_if(|n| now.duration_since(n.at) > NOTE_TIME);
     }
 
-    /// The messages to show, top to bottom: the problems, oldest first, then the other message.
-    pub fn shown(&self) -> Vec<Message> {
-        self.problems.iter().chain(&self.note).cloned().collect()
+    /// The problems, oldest first.
+    pub fn problems(&self) -> &[Message] {
+        &self.problems
     }
 
-    /// Takes away the message with this text.
-    pub fn dismiss(&mut self, text: &str) {
-        self.problems.retain(|p| p.text != text);
-        self.note.take_if(|n| n.text == text);
+    pub fn note(&self) -> Option<&Message> {
+        self.note.as_ref()
+    }
+
+    /// Takes away the problem at `index`.
+    pub fn dismiss(&mut self, index: usize) {
+        if index < self.problems.len() {
+            self.problems.remove(index);
+        }
     }
 }
 
@@ -62,7 +68,8 @@ mod tests {
     use super::*;
 
     fn texts(messages: &Messages) -> Vec<String> {
-        messages.shown().into_iter().map(|n| n.text).collect()
+        let shown = messages.problems().iter().chain(messages.note());
+        shown.map(|n| n.text.clone()).collect()
     }
 
     #[test]
@@ -90,12 +97,12 @@ mod tests {
         messages.expire(later);
         assert_eq!(texts(&messages).len(), 2, "only the problems stay");
 
-        messages.dismiss("Could not change the page.");
+        messages.dismiss(1);
         assert_eq!(
             texts(&messages),
             ["Could not change the page, so the file was not saved."]
         );
-        messages.dismiss("Could not change the page, so the file was not saved.");
+        messages.dismiss(0);
         assert!(texts(&messages).is_empty());
     }
 

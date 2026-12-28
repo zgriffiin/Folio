@@ -58,7 +58,7 @@ fn toolbar_position(ui: &mut Ui, p: &Palette, current: ToolbarAt, actions: &mut 
         }
     }
     ui.label(
-        RichText::new("On the left, the pages use the full height of the window, and the page number and zoom float in the bottom-right corner.")
+        RichText::new("On the left, the pages use the full height of the window, and the page number and zoom are at the foot of the toolbar.")
             .size(12.0)
             .color(p.text_weak),
     );

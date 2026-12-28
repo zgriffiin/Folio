@@ -225,7 +225,6 @@ impl App {
     pub(crate) fn quit(&mut self, ctx: &egui::Context, discard: bool) {
         if self.work_running() {
             self.quit_after_saves = Some(discard);
-            self.tell(self.quit_wait_text(), false);
             return;
         }
         self.quit_after_saves = None;
