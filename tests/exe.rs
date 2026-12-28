@@ -62,6 +62,20 @@ fn folio_exe_has_the_folio_name_and_icon() {
     assert!(icons >= 1, "folio.exe has no icon");
 }
 
+/// Issue #53: Windows does not come with the Microsoft Visual C++ runtime, so folio.exe and
+/// pdfium.dll must not need its files. A program names the files it needs in plain text.
+#[test]
+fn folio_starts_without_the_visual_cpp_runtime() {
+    let pdfium = Path::new(env!("CARGO_MANIFEST_DIR")).join("deps/pdfium/bin/pdfium.dll");
+    for file in [Path::new(env!("CARGO_BIN_EXE_folio")), &pdfium] {
+        let program = std::fs::read(file).unwrap().to_ascii_lowercase();
+        for needed in ["vcruntime", "msvcp", "ucrtbase"] {
+            let found = program.windows(needed.len()).any(|w| w == needed.as_bytes());
+            assert!(!found, "{} needs {needed}", file.display());
+        }
+    }
+}
+
 #[test]
 fn only_the_error_exit_for_a_failed_opengl_window_is_told_from_a_crash() {
     let file = r"C:\Users\x\.cargo\registry\src\index\eframe-0.37.0\src\native\glow_integration.rs";

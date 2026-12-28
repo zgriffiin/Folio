@@ -1,0 +1,4 @@
+# Builds the Microsoft Visual C++ runtime into folio.exe. Windows does not come with it, so Folio
+# would not start on a PC where no other program installed it (#53).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
