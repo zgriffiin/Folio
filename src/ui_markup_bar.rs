@@ -1,8 +1,8 @@
 //! The Mark up bar under the header: the tools, and what to do with the chosen one.
 
 use crate::app::{Action, App, MarkupTool};
-use crate::theme::{Palette, icon};
-use crate::widgets::{icon_button, toggle_button};
+use crate::theme::Palette;
+use crate::widgets::{closable_row, toggle_button};
 use eframe::egui::{self, Frame, Margin, RichText, Stroke, Ui};
 
 pub fn bar(app: &mut App, ui: &mut Ui, p: &Palette) {
@@ -19,7 +19,7 @@ pub fn bar(app: &mut App, ui: &mut Ui, p: &Palette) {
                 .stroke(Stroke::new(1.0, p.border)),
         )
         .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
+            let closed = closable_row(ui, "Close Mark up", |ui| {
                 let tools = [
                     ("Highlight", MarkupTool::Highlight),
                     ("Note", MarkupTool::Note),
@@ -33,10 +33,10 @@ pub fn bar(app: &mut App, ui: &mut Ui, p: &Palette) {
                 }
                 ui.add_space(8.0);
                 ui.label(RichText::new(hint(chosen)).color(p.text_weak));
-                if icon_button(ui, icon::CLOSE, "Close Mark up", true).clicked() {
-                    action = Some(Action::ToggleMarkup);
-                }
             });
+            if closed {
+                action = Some(Action::ToggleMarkup);
+            }
         });
     app.actions.extend(action);
 }
@@ -46,6 +46,6 @@ fn hint(tool: Option<MarkupTool>) -> &'static str {
         Some(MarkupTool::Highlight) => "Drag over the text to highlight.",
         Some(MarkupTool::Note) => "Click where the note goes.",
         Some(MarkupTool::Draw) => "Draw on the page. Undo (Ctrl+Z) takes back the last line.",
-        None => "Click a highlight, note or drawing on the page to comment on it or delete it.",
+        None => "Click a highlight, note or drawing to read its comment, change it or delete it.",
     }
 }

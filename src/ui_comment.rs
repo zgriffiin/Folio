@@ -10,12 +10,16 @@ use crate::ui_dialogs::dialog_frame;
 use crate::ui_markup::{Shown, kind_name};
 use crate::widgets::{Kind, button};
 use eframe::egui::{
-    Align, Area, Id, Key, Layout, Margin, Order, Rect, RichText, Role, ScrollArea, TextEdit, Ui, WidgetInfo, vec2,
+    Align, Area, CornerRadius, Id, Key, Layout, Margin, Order, Pos2, Rect, RectAlign, RichText, Role, ScrollArea,
+    Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2,
 };
 
 const WIDTH: f32 = 280.0;
 /// The tallest the text gets before it scrolls.
 const TEXT_HEIGHT: f32 = 160.0;
+
+/// Between the markup and the box.
+const GAP: f32 = 8.0;
 
 /// What the user did in the box.
 enum Did {
@@ -39,12 +43,20 @@ pub fn comment_box(app: &mut App, ui: &Ui, shown: &[Shown], view: Rect, p: &Pale
         About::Existing { kind, .. } => Some(kind),
     };
     let fresh = std::mem::take(&mut comment.fresh);
-    let beside = on.to_screen(comment.rect).right_top() + vec2(10.0, 0.0);
+    let mark = on.to_screen(comment.rect).expand(3.0);
+    ui.painter().rect_stroke(
+        mark,
+        CornerRadius::same(3),
+        Stroke::new(2.0, p.accent),
+        StrokeKind::Outside,
+    );
+    let room = view.shrink(8.0);
     let mut did = None;
-    let area = Area::new(Id::unique("comment-box"))
+    let id = Id::unique("comment-box");
+    let area = Area::new(id)
         .order(Order::Foreground)
-        .fixed_pos(beside)
-        .constrain_to(view.shrink(8.0))
+        .fixed_pos(beside(ui, id, mark, room))
+        .constrain_to(room)
         .show(ui.ctx(), |ui| {
             dialog_frame(p).inner_margin(Margin::same(12)).show(ui, |ui| {
                 ui.set_width(WIDTH);
@@ -67,6 +79,26 @@ pub fn comment_box(app: &mut App, ui: &Ui, shown: &[Shown], view: Rect, p: &Pale
         Some(Did::Delete) => app.delete_markup(),
         None => {}
     }
+}
+
+/// Where the box goes: under the markup, so the marked text stays readable, or on another side
+/// when there is no room for it there.
+fn beside(ui: &Ui, id: Id, mark: Rect, room: Rect) -> Pos2 {
+    let size = ui
+        .ctx()
+        .memory(|m| m.area_rect(id))
+        .map_or(vec2(WIDTH + 26.0, 200.0), |r| r.size());
+    let sides = [
+        RectAlign::BOTTOM_START,
+        RectAlign::BOTTOM_END,
+        RectAlign::TOP_START,
+        RectAlign::TOP_END,
+        RectAlign::RIGHT_START,
+        RectAlign::LEFT_START,
+    ];
+    let mark = mark.intersect(room);
+    let side = RectAlign::find_best_align(sides.into_iter(), room, mark, GAP, size).unwrap_or_default();
+    side.align_rect(&mark, size, GAP).min
 }
 
 /// `kind` is `None` for a new note.

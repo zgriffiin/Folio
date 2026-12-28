@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use egui::{Key, Modifiers, PointerButton, Pos2, vec2};
+use egui::{Id, Key, Modifiers, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use folio::app::{Action, App};
@@ -245,6 +245,28 @@ fn lines_drawn_on_a_page_are_one_drawing_and_a_save_keeps_it() {
         (line.last().unwrap().x - 250.0).abs() < 2.0,
         "to where the pen went: {line:?}"
     );
+}
+
+/// The user reads the marked text while writing about it, also in a narrow window.
+#[test]
+fn the_comment_box_leaves_the_marked_text_in_view() {
+    let (mut harness, _) = open("markup-beside");
+    harness.set_size(vec2(760.0, 800.0));
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num0);
+    harness.run_steps(5);
+    harness.get_by_label("Highlight").click();
+    harness.run_steps(2);
+    drag_over_text(&mut harness, 1);
+    wait_count(&mut harness, "Highlight on page 1", 1);
+    harness.get_by_label("Highlight").click();
+    harness.run_steps(2);
+    harness.get_by_label("Highlight on page 1").click();
+    harness.run_steps(5);
+    let marked = harness.get_by_label("Highlight on page 1").rect();
+    harness.get_by_label("Comment");
+    let id = Id::unique("comment-box");
+    let area = harness.ctx.memory(|m| m.area_rect(id)).expect("the comment box");
+    assert!(!area.intersects(marked), "{area:?} covers {marked:?}");
 }
 
 /// Closing the tab right after drawing asks to save: the drawing is a change.
