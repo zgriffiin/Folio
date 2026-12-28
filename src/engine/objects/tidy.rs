@@ -3,76 +3,158 @@
 //! PDFium removes a page from the page list, but the page's form fields with their values, and
 //! the content only they refer to, stay in the file, so text the user deleted would still be there.
 
-use super::{MAX_DEPTH, failed, form_mut, resolve, save};
+use super::places::Places;
+use super::tags::{Kept, keep_tags};
+use super::{MAX_DEPTH, annots, failed, form_mut, is_annotation, is_field, resolve, resources};
 use lopdf::{Document, Object, ObjectId};
 use std::collections::{HashMap, HashSet};
 
+/// What the pages that a save takes out had.
+#[derive(Default)]
+pub(in crate::engine) struct Removed {
+    pub annots: HashSet<ObjectId>,
+    /// What their resources refer to, such as pictures and fonts.
+    pub resources: HashSet<ObjectId>,
+}
+
 /// Takes the widgets of pages that are not in the page list out of the form, and the form's XFA
-/// copy, which holds the values of every field, and leaves out every object nothing refers to now.
-/// `count` is the number of pages PDFium reads in the PDF; when lopdf reads another number, the
-/// two disagree on which pages are kept, so nothing is taken out. `removed` holds the annotations
-/// the removed pages had.
-pub(in crate::engine) fn without_removed_pages(
-    bytes: &[u8],
-    count: usize,
-    removed: &HashSet<ObjectId>,
-) -> Result<Vec<u8>, String> {
-    let mut doc = Document::load_mem(bytes).map_err(failed)?;
-    let kept: HashSet<ObjectId> = doc.page_iter().collect();
-    if kept.len() != count {
-        return Err(failed("its list of pages is damaged."));
-    }
+/// copy, which holds the values of every field, and everything else that is only about those pages:
+/// their comments, tags, bookmarks, named places, and pictures. `in_place` tells which pages were
+/// in the PDF from the start; the others came from other PDFs.
+pub(super) fn without_removed_pages(doc: &mut Document, in_place: &[bool], removed: &Removed) -> Result<(), String> {
+    let pages: Vec<ObjectId> = doc.page_iter().collect();
+    let kept: HashSet<ObjectId> = pages.iter().copied().collect();
     // A widget is on a removed page when that page listed it, or when the page it names is not in
     // the list; the page it names is optional, and can be wrong. A widget in the annotations of a
     // kept page stays.
-    let shown = shown(&doc, &kept);
-    drop_widgets(&mut doc, &|widget, page| {
-        let on_removed = removed.contains(&widget) || page.is_some_and(|page| !kept.contains(&page));
+    for &page in &pages {
+        annotations_as_objects(doc, page);
+    }
+    let shown = shown(doc, &kept);
+    drop_widgets(doc, &|widget, page| {
+        let on_removed = removed.annots.contains(&widget) || page.is_some_and(|page| !kept.contains(&page));
         on_removed && !shown.contains(&widget)
     });
-    if let Ok(form) = form_mut(&mut doc) {
+    if let Ok(form) = form_mut(doc) {
         form.remove(b"XFA");
     }
-    drop_page_guides(&mut doc)?;
-    save(&mut doc)
+    // Emptied, because kept comments, links and tags can still refer to them.
+    for id in removed.annots.iter().filter(|id| !shown.contains(id)) {
+        if doc.get_dictionary(*id).is_ok_and(is_annotation) {
+            doc.objects.insert(*id, Object::Null);
+        }
+    }
+    drop_articles(doc, &pages)?;
+    let places = Places::read(doc, &kept);
+    clean_links(doc, &pages, in_place, &places, &shown);
+    places.keep_guides(doc)?;
+    let kept = Kept {
+        pages: &kept,
+        annots: &shown,
+        removed: &removed.annots,
+    };
+    keep_tags(doc, &kept)?;
+    resources::drop_unused(doc, &pages, &removed.resources);
+    Ok(())
 }
 
-/// Takes out what describes or leads to pages, and can hold their words: the tags of a tagged
-/// PDF, with their alternative text, the bookmarks, the named places and the article threads,
-/// which the kept pages' beads also lead to. A save that copies pages into a new PDF keeps none
-/// of them either.
-fn drop_page_guides(doc: &mut Document) -> Result<(), String> {
-    let pages: Vec<ObjectId> = doc.page_iter().collect();
-    for page in pages {
+/// Takes out the article threads, which the kept pages' beads also lead to.
+fn drop_articles(doc: &mut Document, pages: &[ObjectId]) -> Result<(), String> {
+    for &page in pages {
         if let Ok(page) = doc.get_dictionary_mut(page) {
             page.remove(b"B");
         }
     }
-    let catalog = doc.catalog_mut().map_err(failed)?;
-    for key in [
-        b"StructTreeRoot".as_slice(),
-        b"MarkInfo",
-        b"Outlines",
-        b"Dests",
-        b"Threads",
-    ] {
-        catalog.remove(key);
-    }
-    let names = catalog.get(b"Names").ok().cloned();
-    let names = match names {
-        Some(Object::Reference(id)) => doc.get_dictionary_mut(id).ok(),
-        Some(_) => doc
-            .catalog_mut()
-            .map_err(failed)?
-            .get_mut(b"Names")
-            .and_then(Object::as_dict_mut)
-            .ok(),
-        None => None,
-    };
-    if let Some(names) = names {
-        names.remove(b"Dests");
-    }
+    doc.catalog_mut().map_err(failed)?.remove(b"Threads");
     Ok(())
+}
+
+/// Takes out of the pages and their annotations what leads to a page or a comment that is gone,
+/// and out of pages from other PDFs what refers to the lists of their own PDF. `shown` holds the
+/// annotations of the pages.
+fn clean_links(
+    doc: &mut Document,
+    pages: &[ObjectId],
+    in_place: &[bool],
+    places: &Places<'_>,
+    shown: &HashSet<ObjectId>,
+) {
+    for (i, &page) in pages.iter().enumerate() {
+        let own = in_place.get(i) != Some(&false);
+        let list = doc.get_dictionary(page).ok().and_then(|p| p.get(b"Annots").ok());
+        for id in annots(doc, list).into_iter().chain([page]) {
+            clean(doc, id, own, places, shown);
+        }
+    }
+    if let Ok(catalog) = doc.catalog()
+        && let Some(clean) = places.without_dead(doc, catalog, true)
+        && let Ok(catalog) = doc.catalog_mut()
+    {
+        *catalog = clean;
+    }
+}
+
+/// The work of `clean_links` on one page or annotation.
+fn clean(doc: &mut Document, id: ObjectId, own: bool, places: &Places<'_>, shown: &HashSet<ObjectId>) {
+    let Ok(dict) = doc.get_dictionary(id) else { return };
+    let mut gone: Vec<&[u8]> = Vec::new();
+    let is_gone = |key| {
+        let to: Option<&Object> = dict.get(key).ok();
+        to.is_some_and(|to| to.as_reference().map_or(true, |id| !shown.contains(&id)))
+    };
+    if is_gone(b"IRT") {
+        gone.extend([b"IRT".as_slice(), b"RT"]);
+    }
+    if is_gone(b"Popup") {
+        gone.push(b"Popup");
+    }
+    if dict
+        .get(b"Subtype")
+        .and_then(Object::as_name)
+        .is_ok_and(|s| s == b"Popup")
+        && is_gone(b"Parent")
+    {
+        gone.push(b"Parent");
+    }
+    if !own {
+        gone.extend([b"StructParent".as_slice(), b"StructParents"]);
+    }
+    gone.retain(|key| dict.has(key));
+    let new = places.without_dead(doc, dict, own);
+    if new.is_none() && gone.is_empty() {
+        return;
+    }
+    let mut new = new.unwrap_or_else(|| dict.clone());
+    for key in gone {
+        new.remove(key);
+    }
+    if let Ok(dict) = doc.get_dictionary_mut(id) {
+        *dict = new;
+    }
+}
+
+/// Makes the annotations that are written in a page's list objects of their own, so that every
+/// annotation is found by its number.
+fn annotations_as_objects(doc: &mut Document, page: ObjectId) {
+    let list = doc.get_dictionary(page).ok().and_then(|p| p.get(b"Annots").ok());
+    let Some(Ok((id, Object::Array(list)))) = list.map(|l| doc.dereference(l)) else {
+        return;
+    };
+    if !list.iter().any(|a| a.as_dict().is_ok()) {
+        return;
+    }
+    let mut new = Vec::with_capacity(list.len());
+    for annotation in list.clone() {
+        new.push(match annotation {
+            Object::Dictionary(dict) => doc.add_object(dict).into(),
+            other => other,
+        });
+    }
+    if let Some(id) = id {
+        doc.objects.insert(id, new.into());
+    } else if let Ok(page) = doc.get_dictionary_mut(page) {
+        page.set("Annots", new);
+    }
 }
 
 /// The annotations of the pages. Pages may share one list, so each list is read once.
@@ -154,16 +236,6 @@ fn drop_widgets(doc: &mut Document, goes: Goes<'_>) {
             doc.objects.insert(id, Object::Null);
         }
     }
-}
-
-/// Whether a dictionary is a form field or a widget.
-fn is_field(dict: &lopdf::Dictionary) -> bool {
-    dict.has(b"FT")
-        || dict.has(b"T")
-        || dict.has(b"Kids")
-        || dict
-            .get(b"Subtype")
-            .is_ok_and(|s| s == &Object::Name(b"Widget".to_vec()))
 }
 
 /// The work of `drop_widgets`: the new lists of kids are gathered, then set.

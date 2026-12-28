@@ -1,11 +1,19 @@
 //! Changes to PDF objects that PDFium's API cannot reach, made with lopdf on the bytes of a PDF.
 
+mod combine;
+mod copy;
 mod fill;
+mod fonts;
+mod places;
+mod resources;
+mod tags;
 mod tidy;
 
+pub(super) use combine::Copied;
 pub(super) use fill::fill;
 use lopdf::{Dictionary, Document, Object, ObjectId};
-pub(super) use tidy::without_removed_pages;
+use std::collections::HashSet;
+pub(super) use tidy::Removed;
 
 /// The page entries a page can take from the page list above it.
 const INHERITED: [&[u8]; 4] = [b"Resources", b"MediaBox", b"CropBox", b"Rotate"];
@@ -30,19 +38,59 @@ pub(super) fn own_page_entries(bytes: &[u8]) -> Result<Vec<u8>, String> {
     save(&mut doc)
 }
 
-/// The bytes of `own_page_entries`, or `bytes` as they are when that fails, and the annotations
-/// of each page, in order. PDFium keeps the numbers of the objects when it saves, so these name
-/// the same annotations in the PDF that PDFium makes from the bytes.
-pub(super) fn arranged_base(bytes: Vec<u8>) -> (Vec<u8>, Vec<Vec<ObjectId>>) {
+/// The bytes of `own_page_entries`, or `bytes` as they are when that fails, and what the pages that
+/// are not in `kept` have. PDFium keeps the numbers of the objects when it saves, so these name the
+/// same objects in the PDF that PDFium makes from the bytes.
+pub(super) fn arranged_base(bytes: Vec<u8>, kept: &HashSet<u32>) -> (Vec<u8>, Removed) {
     let Ok(mut doc) = Document::load_mem(&bytes) else {
-        return (bytes, Vec::new());
+        return (bytes, Removed::default());
     };
-    let page_annots = doc
-        .page_iter()
-        .map(|page| annots(&doc, doc.get_dictionary(page).ok().and_then(|p| p.get(b"Annots").ok())))
-        .collect();
+    let pages = (0..).zip(doc.page_iter());
+    let gone: Vec<ObjectId> = pages.filter(|(i, _)| !kept.contains(i)).map(|(_, page)| page).collect();
     let owned = give_own_entries(&mut doc).and_then(|()| save(&mut doc));
-    (owned.unwrap_or(bytes), page_annots)
+    let list = |page: &ObjectId| annots(&doc, doc.get_dictionary(*page).ok().and_then(|p| p.get(b"Annots").ok()));
+    let removed = Removed {
+        annots: gone.iter().flat_map(list).collect(),
+        resources: resources::listed(&doc, &gone),
+    };
+    (owned.unwrap_or(bytes), removed)
+}
+
+/// Finishes a built PDF, whose pages were put in order in a copy of a whole form: brings in the
+/// form fields of the pages `copied` in from other forms and, when pages were `removed`, takes out
+/// what is left of them. `in_place` tells for each page whether it was in the form from the start.
+/// A PDF that cannot be read again is an error only when pages were removed: what is left of them
+/// must not be saved without the user knowing.
+pub(super) fn finish(
+    bytes: Vec<u8>,
+    in_place: &[bool],
+    removed: Option<&Removed>,
+    copied: &[Copied],
+) -> Result<Vec<u8>, String> {
+    if removed.is_none() && copied.is_empty() {
+        return Ok(bytes);
+    }
+    let finished = finished(&bytes, in_place, removed, copied);
+    if removed.is_none() {
+        return Ok(finished.unwrap_or(bytes));
+    }
+    finished
+}
+
+fn finished(bytes: &[u8], in_place: &[bool], removed: Option<&Removed>, copied: &[Copied]) -> Result<Vec<u8>, String> {
+    let mut doc = Document::load_mem(bytes).map_err(failed)?;
+    // When PDFium and lopdf read different numbers of pages, they disagree on which pages are kept.
+    if doc.page_iter().collect::<HashSet<_>>().len() != in_place.len() {
+        return Err(failed("its list of pages is damaged."));
+    }
+    for form in copied {
+        // Fields that cannot be brought in stay as they look.
+        let _ = combine::add_fields(&mut doc, form);
+    }
+    if let Some(removed) = removed {
+        tidy::without_removed_pages(&mut doc, in_place, removed)?;
+    }
+    save(&mut doc)
 }
 
 /// The references in a page's list of annotations, `list`.
@@ -101,6 +149,21 @@ fn size(object: &Object) -> usize {
 /// Follows a reference, or takes a direct object as it is.
 fn resolve<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a Object> {
     doc.dereference(object).ok().map(|(_, object)| object)
+}
+
+/// Whether a dictionary is a form field or a widget.
+fn is_field(dict: &Dictionary) -> bool {
+    dict.has(b"FT")
+        || dict.has(b"T")
+        || dict.has(b"Kids")
+        || dict
+            .get(b"Subtype")
+            .is_ok_and(|s| s == &Object::Name(b"Widget".to_vec()))
+}
+
+/// Whether a dictionary is an annotation: a comment, a link, or a widget.
+fn is_annotation(dict: &Dictionary) -> bool {
+    dict.has(b"Subtype") && dict.has(b"Rect")
 }
 
 /// The PDF's form, to change.

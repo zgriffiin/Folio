@@ -1,0 +1,254 @@
+//! Bringing in the form fields of pages that were copied in from another form.
+//!
+//! PDFium copies a page with its widgets, but a widget's link to its field then points at whatever
+//! has the same number in the new PDF, and the form does not list the field. So each widget is
+//! copied again here, with its field and the fields above it, and the form lists them.
+
+use super::copy::Copier;
+use super::fonts::Fonts;
+use super::{MAX_DEPTH, failed, form_mut, resolve};
+use lopdf::{Dictionary, Document, Object, ObjectId};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// Pages copied in from another form: the form's bytes, and for each page its position in the new
+/// PDF and its zero-based position in the form.
+pub(in crate::engine) struct Copied {
+    pub bytes: Vec<u8>,
+    pub pages: Vec<(usize, u32)>,
+}
+
+/// Makes the fields of the pages in `copied` part of the form of `doc`. The fields of a page whose
+/// widgets are not found again stay as they look.
+pub(super) fn add_fields(doc: &mut Document, copied: &Copied) -> Result<(), String> {
+    let from = Document::load_mem(&copied.bytes).map_err(failed)?;
+    let (pages, widgets) = matching(&from, doc, &copied.pages);
+    let form = form(&from).ok_or_else(|| failed("its form is damaged."))?;
+    let tree = Tree::of(&from, form, &widgets);
+    if tree.roots.is_empty() {
+        return Ok(());
+    }
+    let ids: HashMap<ObjectId, ObjectId> = tree.kids.keys().map(|&id| (id, doc.new_object_id())).collect();
+    let mut copier = Copier::new(&from, ids.clone().into_iter().chain(pages).collect());
+    let mut fonts = Fonts::default();
+    let mut names = root_names(doc);
+    for (&id, kids) in &tree.kids {
+        let Ok(mut field) = from.get_dictionary(id).cloned() else {
+            continue;
+        };
+        for key in [b"Parent".as_slice(), b"Kids", b"P", b"StructParent"] {
+            field.remove(key);
+        }
+        if !tree.above.contains_key(&id) {
+            as_root(&mut field, &from, form, &mut names);
+        }
+        fonts.bring(&mut field, (&from, form), doc, &mut copier);
+        let mut field = copier.dictionary(doc, &field);
+        if let Some(above) = tree.above.get(&id) {
+            field.set("Parent", ids[above]);
+        }
+        if !kids.is_empty() {
+            field.set("Kids", kids.iter().map(|kid| ids[kid].into()).collect::<Vec<Object>>());
+        }
+        doc.objects.insert(ids[&id], field.into());
+    }
+    copier.finish(doc);
+    for widget in widgets.iter().filter(|w| ids.contains_key(&w.id)) {
+        put(doc, widget, ids[&widget.id]);
+    }
+    list(doc, &from, form, &tree.roots, &ids)
+}
+
+fn form(doc: &Document) -> Option<&Dictionary> {
+    resolve(doc, doc.catalog().ok()?.get(b"AcroForm").ok()?)?.as_dict().ok()
+}
+
+/// The list `key` of a form.
+fn form_list<'a>(doc: &'a Document, form: &'a Dictionary, key: &[u8]) -> &'a [Object] {
+    let list = form.get(key).ok().and_then(|l| resolve(doc, l)?.as_array().ok());
+    list.map_or(&[], Vec::as_slice)
+}
+
+/// A widget in the other form, and its place in the new PDF.
+struct Widget {
+    id: ObjectId,
+    page: ObjectId,
+    /// Its place in the page's list of annotations.
+    at: usize,
+}
+
+/// The pages of `from` in `doc`, and their widgets. `places` holds each page's position in `doc`
+/// and in `from`.
+fn matching(from: &Document, doc: &Document, places: &[(usize, u32)]) -> (HashMap<ObjectId, ObjectId>, Vec<Widget>) {
+    let (new_pages, old_pages): (Vec<_>, Vec<_>) = (doc.page_iter().collect(), from.page_iter().collect());
+    let mut pages = HashMap::new();
+    let mut widgets = Vec::new();
+    for &(position, index) in places {
+        let (Some(&new), Some(&old)) = (new_pages.get(position), old_pages.get(index as usize)) else {
+            continue;
+        };
+        // A page that shows twice has its fields once, on the first.
+        if pages.contains_key(&old) {
+            continue;
+        }
+        pages.insert(old, new);
+        let (before, now) = (annotations(from, old), annotations(doc, new));
+        if before.len() != now.len() {
+            continue;
+        }
+        let both = before.iter().zip(now).enumerate();
+        let both = both.filter(|(_, (before, now))| is_widget(from, before) && is_widget(doc, now));
+        widgets.extend(both.filter_map(|(at, (before, _))| {
+            let id = before.as_reference().ok()?;
+            Some(Widget { id, page: new, at })
+        }));
+    }
+    (pages, widgets)
+}
+
+fn annotations(doc: &Document, page: ObjectId) -> &[Object] {
+    let list = doc.get_dictionary(page).ok().and_then(|p| p.get(b"Annots").ok());
+    let list = list.and_then(|l| resolve(doc, l)?.as_array().ok());
+    list.map_or(&[], Vec::as_slice)
+}
+
+fn is_widget(doc: &Document, annotation: &Object) -> bool {
+    let dict = resolve(doc, annotation).and_then(|a| a.as_dict().ok());
+    dict.is_some_and(|d| {
+        d.get(b"Subtype")
+            .and_then(Object::as_name)
+            .is_ok_and(|s| s == b"Widget")
+    })
+}
+
+/// The fields to bring in: the widgets, and the fields above them.
+#[derive(Default)]
+struct Tree {
+    /// The fields and widgets straight under each one.
+    kids: BTreeMap<ObjectId, Vec<ObjectId>>,
+    above: HashMap<ObjectId, ObjectId>,
+    /// The fields at the top, which the form lists.
+    roots: Vec<ObjectId>,
+}
+
+impl Tree {
+    fn of(from: &Document, form: &Dictionary, widgets: &[Widget]) -> Self {
+        let listed = form_list(from, form, b"Fields").iter();
+        let listed: HashSet<ObjectId> = listed.filter_map(|f| f.as_reference().ok()).collect();
+        let mut tree = Self::default();
+        for widget in widgets {
+            // A widget whose form does not list its field could not be filled in there either.
+            if let Some(path) = path(from, widget.id).filter(|p| p.last().is_some_and(|top| listed.contains(top))) {
+                tree.add(&path);
+            }
+        }
+        tree
+    }
+
+    /// Adds a widget and the fields above it: `path`, from the widget up.
+    fn add(&mut self, path: &[ObjectId]) {
+        let mut under = None;
+        for &id in path {
+            let known = self.kids.contains_key(&id);
+            let kids = self.kids.entry(id).or_default();
+            if let Some(under) = under {
+                kids.push(under);
+                self.above.insert(under, id);
+            }
+            if known {
+                return;
+            }
+            under = Some(id);
+        }
+        self.roots.extend(under);
+    }
+}
+
+/// A widget and the fields above it, from the widget up. `None` when they loop.
+fn path(doc: &Document, widget: ObjectId) -> Option<Vec<ObjectId>> {
+    let mut path = vec![widget];
+    while path.len() <= MAX_DEPTH {
+        let field = doc.get_dictionary(path[path.len() - 1]).ok()?;
+        match field.get(b"Parent").and_then(Object::as_reference) {
+            Ok(above) => path.push(above),
+            Err(_) => return Some(path),
+        }
+    }
+    None
+}
+
+/// The names of the fields at the top of a form.
+fn root_names(doc: &Document) -> HashSet<String> {
+    let fields = form(doc).map_or(&[][..], |form| form_list(doc, form, b"Fields"));
+    let dicts = fields.iter().filter_map(|f| resolve(doc, f)?.as_dict().ok());
+    dicts.filter_map(|field| name(doc, field)).collect()
+}
+
+fn name(doc: &Document, field: &Dictionary) -> Option<String> {
+    lopdf::decode_text_string(resolve(doc, field.get(b"T").ok()?)?).ok()
+}
+
+/// Makes `field` stand at the top of another form: with what it takes from its own form, and with
+/// a name that is not in `names`, because fields with one name are one field.
+fn as_root(field: &mut Dictionary, from: &Document, form: &Dictionary, names: &mut HashSet<String>) {
+    for key in [b"DA".as_slice(), b"Q"] {
+        if let (false, Ok(value)) = (field.has(key), form.get(key)) {
+            field.set(key, value.clone());
+        }
+    }
+    let Some(own) = name(from, field) else { return };
+    let mut free = own.clone();
+    let mut n = 2;
+    while !names.insert(free.clone()) {
+        free = format!("{own}_{n}");
+        n += 1;
+    }
+    if free != own {
+        field.set("T", lopdf::text_string(&free));
+    }
+}
+
+/// Puts a copied widget on its page, in place of the one PDFium copied.
+fn put(doc: &mut Document, widget: &Widget, new: ObjectId) {
+    if let Ok(dict) = doc.get_dictionary_mut(new) {
+        dict.set("P", widget.page);
+    }
+    let list = doc.get_dictionary(widget.page).and_then(|p| p.get(b"Annots")).cloned();
+    let list = match list {
+        Ok(Object::Reference(id)) => doc.get_object_mut(id),
+        _ => doc.get_dictionary_mut(widget.page).and_then(|p| p.get_mut(b"Annots")),
+    };
+    if let Ok(place) = list.and_then(Object::as_array_mut)
+        && let Some(place) = place.get_mut(widget.at)
+    {
+        *place = new.into();
+    }
+}
+
+/// Lists the fields `roots` in the form of `doc`.
+fn list(
+    doc: &mut Document,
+    from: &Document,
+    form_there: &Dictionary,
+    roots: &[ObjectId],
+    ids: &HashMap<ObjectId, ObjectId>,
+) -> Result<(), String> {
+    let here = form(doc).ok_or_else(|| failed("its form is damaged."))?;
+    let mut fields = form_list(doc, here, b"Fields").to_vec();
+    fields.extend(roots.iter().map(|root| Object::from(ids[root])));
+    // The fields that are worked out from others, in order.
+    let mut worked_out = form_list(doc, here, b"CO").to_vec();
+    let more = form_list(from, form_there, b"CO").iter();
+    worked_out.extend(more.filter_map(|f| Some(Object::from(*ids.get(&f.as_reference().ok()?)?))));
+    let need_looks = form_there.get(b"NeedAppearances").ok().cloned();
+    let here = form_mut(doc)?;
+    here.set("Fields", fields);
+    if !worked_out.is_empty() {
+        here.set("CO", worked_out);
+    }
+    if let Some(yes @ Object::Boolean(true)) = need_looks {
+        here.set("NeedAppearances", yes);
+    }
+    // Some viewers show the form's XFA copy instead, which has only its own fields.
+    here.remove(b"XFA");
+    Ok(())
+}
