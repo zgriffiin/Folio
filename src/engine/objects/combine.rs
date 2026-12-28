@@ -20,47 +20,124 @@ pub(in crate::engine) struct Copied {
 }
 
 /// Makes the fields of the pages in `copied` part of the form of `doc`. The fields of a page whose
-/// widgets are not found again stay as they look.
-pub(super) fn add_fields(doc: &mut Document, copied: &Copied) -> Result<(), String> {
-    let from = Document::load_mem(&copied.bytes).map_err(failed)?;
-    let old_pages = pages_of(&from, copied.count)?;
-    let (pages, widgets) = matching((&from, &old_pages), doc, &copied.pages);
-    let form = form(&from).ok_or_else(|| failed("its form is damaged."))?;
-    let tree = Tree::of(&from, form, &widgets);
-    if tree.roots.is_empty() {
-        return Ok(());
+/// widgets are not found again, or of a form that cannot be read, stay as they look.
+pub(super) fn add_fields(doc: &mut Document, copied: &[Copied]) -> Result<(), String> {
+    let mut joined = Joined::new(doc)?;
+    for copied in copied {
+        let _ = joined.add(doc, copied);
     }
-    let last = doc.max_id;
-    let ids: HashMap<ObjectId, ObjectId> = tree.kids.keys().map(|&id| (id, doc.new_object_id())).collect();
-    let mut copier = Copier::new(&from, ids.clone().into_iter().chain(pages).collect());
-    let mut fonts = Fonts::default();
-    let mut names = Names::new(root_names(doc));
-    for (&id, kids) in &tree.kids {
-        let Ok(mut field) = from.get_dictionary(id).cloned() else {
-            continue;
-        };
-        for key in [b"Parent".as_slice(), b"Kids", b"P", b"StructParent"] {
-            field.remove(key);
-        }
-        if !tree.above.contains_key(&id) {
-            as_root(&mut field, &from, form, &mut names);
-        }
-        fonts.bring(&mut field, (&from, form), doc, &mut copier);
-        let mut field = copier.dictionary(doc, &field);
-        if let Some(above) = tree.above.get(&id) {
-            field.set("Parent", ids[above]);
-        }
-        if !kids.is_empty() {
-            field.set("Kids", kids.iter().map(|kid| ids[kid].into()).collect::<Vec<Object>>());
-        }
-        doc.objects.insert(ids[&id], field.into());
+    joined.list(doc)
+}
+
+/// What the form of the new PDF gets from the forms that are brought in. It is listed at the end,
+/// in one go: hundreds of forms can be combined, and each list is as long as all their fields.
+struct Joined {
+    /// The pages of the new PDF.
+    pages: Vec<ObjectId>,
+    names: Names,
+    /// The fields brought in at the top of the form.
+    fields: Vec<Object>,
+    /// Those of the fields brought in that are worked out from others, in order.
+    worked_out: Vec<Object>,
+    need_looks: bool,
+}
+
+impl Joined {
+    fn new(doc: &Document) -> Result<Self, String> {
+        form(doc).ok_or_else(|| failed("its form is damaged."))?;
+        Ok(Self {
+            pages: page_ids(doc),
+            names: Names::new(root_names(doc)),
+            fields: Vec::new(),
+            worked_out: Vec::new(),
+            need_looks: false,
+        })
     }
-    copier.finish(doc);
-    names.follow(doc, last);
-    for widget in widgets.iter().filter(|w| ids.contains_key(&w.id)) {
-        put(doc, widget, ids[&widget.id]);
+
+    /// Copies the fields of the pages in `copied` to `doc`.
+    fn add(&mut self, doc: &mut Document, copied: &Copied) -> Result<(), String> {
+        let from = Document::load_mem(&copied.bytes).map_err(failed)?;
+        let old_pages = pages_of(&from, copied.count)?;
+        let (pages, widgets) = matching((&from, &old_pages), (doc, &self.pages), &copied.pages);
+        let form = form(&from).ok_or_else(|| failed("its form is damaged."))?;
+        let tree = Tree::of(&from, form, &widgets);
+        if tree.roots.is_empty() {
+            return Ok(());
+        }
+        let last = doc.max_id;
+        self.names.next_form();
+        let ids = self.copy(doc, (&from, form), &tree, pages);
+        self.names.follow(doc, last);
+        for widget in widgets.iter().filter(|w| ids.contains_key(&w.id)) {
+            put(doc, widget, ids[&widget.id]);
+        }
+        self.fields
+            .extend(tree.roots.iter().map(|root| Object::from(ids[root])));
+        let worked_out = form_list(&from, form, b"CO").iter();
+        let worked_out = worked_out.filter_map(|f| Some(Object::from(*ids.get(&f.as_reference().ok()?)?)));
+        self.worked_out.extend(worked_out);
+        self.need_looks |= matches!(form.get(b"NeedAppearances"), Ok(Object::Boolean(true)));
+        Ok(())
     }
-    list(doc, &from, form, &tree.roots, &ids)
+
+    /// Copies the fields and widgets of `tree` from the form `form` of `from`, and what they use.
+    /// Returns their new numbers.
+    fn copy(
+        &mut self,
+        doc: &mut Document,
+        (from, form): (&Document, &Dictionary),
+        tree: &Tree,
+        pages: HashMap<ObjectId, ObjectId>,
+    ) -> HashMap<ObjectId, ObjectId> {
+        let ids: HashMap<ObjectId, ObjectId> = tree.kids.keys().map(|&id| (id, doc.new_object_id())).collect();
+        let mut copier = Copier::new(from, ids.clone().into_iter().chain(pages).collect());
+        let mut fonts = Fonts::default();
+        for (&id, kids) in &tree.kids {
+            let Ok(mut field) = from.get_dictionary(id).cloned() else {
+                continue;
+            };
+            for key in [b"Parent".as_slice(), b"Kids", b"P", b"StructParent"] {
+                field.remove(key);
+            }
+            if !tree.above.contains_key(&id) {
+                as_root(&mut field, from, form, &mut self.names);
+            }
+            fonts.bring(&mut field, (from, form), doc, &mut copier);
+            let mut field = copier.dictionary(doc, &field);
+            if let Some(above) = tree.above.get(&id) {
+                field.set("Parent", ids[above]);
+            }
+            if !kids.is_empty() {
+                field.set("Kids", kids.iter().map(|kid| ids[kid].into()).collect::<Vec<Object>>());
+            }
+            doc.objects.insert(ids[&id], field.into());
+        }
+        copier.finish(doc);
+        ids
+    }
+
+    /// Lists the fields brought in in the form of `doc`.
+    fn list(self, doc: &mut Document) -> Result<(), String> {
+        if self.fields.is_empty() {
+            return Ok(());
+        }
+        let here = form(doc).ok_or_else(|| failed("its form is damaged."))?;
+        let mut fields = form_list(doc, here, b"Fields").to_vec();
+        fields.extend(self.fields);
+        let mut worked_out = form_list(doc, here, b"CO").to_vec();
+        worked_out.extend(self.worked_out);
+        let here = form_mut(doc)?;
+        here.set("Fields", fields);
+        if !worked_out.is_empty() {
+            here.set("CO", worked_out);
+        }
+        if self.need_looks {
+            here.set("NeedAppearances", true);
+        }
+        // Some viewers show the form's XFA copy instead, which has only its own fields.
+        here.remove(b"XFA");
+        Ok(())
+    }
 }
 
 fn form(doc: &Document) -> Option<&Dictionary> {
@@ -81,14 +158,13 @@ struct Widget {
     at: usize,
 }
 
-/// The pages of `from` in `doc`, and their widgets. `places` holds each page's position in `doc`
+/// The pages of `from` in `doc`, whose pages are `new_pages`, and their widgets. `places` holds each page's position in `doc`
 /// and in `from`.
 fn matching(
     (from, old_pages): (&Document, &[ObjectId]),
-    doc: &Document,
+    (doc, new_pages): (&Document, &[ObjectId]),
     places: &[(usize, u32)],
 ) -> (HashMap<ObjectId, ObjectId>, Vec<Widget>) {
-    let new_pages = page_ids(doc);
     let mut pages = HashMap::new();
     let mut widgets = Vec::new();
     for &(position, index) in places {
@@ -215,43 +291,14 @@ fn put(doc: &mut Document, widget: &Widget, new: ObjectId) {
     if let Ok(dict) = doc.get_dictionary_mut(new) {
         dict.set("P", widget.page);
     }
-    let list = doc.get_dictionary(widget.page).and_then(|p| p.get(b"Annots")).cloned();
-    let list = match list {
-        Ok(Object::Reference(id)) => doc.get_object_mut(id),
-        _ => doc.get_dictionary_mut(widget.page).and_then(|p| p.get_mut(b"Annots")),
+    let list = doc.get_dictionary(widget.page).and_then(|p| p.get(b"Annots"));
+    let list = match list.and_then(Object::as_reference) {
+        Ok(id) => doc.get_object_mut(id),
+        Err(_) => doc.get_dictionary_mut(widget.page).and_then(|p| p.get_mut(b"Annots")),
     };
     if let Ok(place) = list.and_then(Object::as_array_mut)
         && let Some(place) = place.get_mut(widget.at)
     {
         *place = new.into();
     }
-}
-
-/// Lists the fields `roots` in the form of `doc`.
-fn list(
-    doc: &mut Document,
-    from: &Document,
-    form_there: &Dictionary,
-    roots: &[ObjectId],
-    ids: &HashMap<ObjectId, ObjectId>,
-) -> Result<(), String> {
-    let here = form(doc).ok_or_else(|| failed("its form is damaged."))?;
-    let mut fields = form_list(doc, here, b"Fields").to_vec();
-    fields.extend(roots.iter().map(|root| Object::from(ids[root])));
-    // The fields that are worked out from others, in order.
-    let mut worked_out = form_list(doc, here, b"CO").to_vec();
-    let more = form_list(from, form_there, b"CO").iter();
-    worked_out.extend(more.filter_map(|f| Some(Object::from(*ids.get(&f.as_reference().ok()?)?))));
-    let need_looks = form_there.get(b"NeedAppearances").ok().cloned();
-    let here = form_mut(doc)?;
-    here.set("Fields", fields);
-    if !worked_out.is_empty() {
-        here.set("CO", worked_out);
-    }
-    if let Some(yes @ Object::Boolean(true)) = need_looks {
-        here.set("NeedAppearances", yes);
-    }
-    // Some viewers show the form's XFA copy instead, which has only its own fields.
-    here.remove(b"XFA");
-    Ok(())
 }

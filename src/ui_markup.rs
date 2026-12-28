@@ -71,13 +71,15 @@ fn in_view(app: &App, rects: &[Rect], origin: Vec2, viewport: Rect) -> Vec<Shown
 
 /// The markups on the pages in view. Under the form fields, so a click on a field is for it.
 pub fn markup_layer(app: &mut App, ui: &mut Ui, rects: &[Rect], origin: Vec2, viewport: Rect, p: &Palette) {
+    let view = viewport.translate(origin);
     for on in in_view(app, rects, origin, viewport) {
         for shape in app.unseen_markups(on.page) {
             paint(ui.painter(), &on, &shape);
         }
         paint_ink(ui.painter(), &on, app.drawn_lines(on.page));
         let Some(markups) = app.markups(on.page) else { continue };
-        for markup in markups.iter() {
+        // A page can have thousands, and the keyboard should not go to one that is not in view.
+        for markup in markups.iter().filter(|m| on.to_screen(m.rect).intersects(view)) {
             let Some(resp) = existing(ui, &on, markup, p) else {
                 continue;
             };
@@ -107,12 +109,12 @@ fn existing(ui: &Ui, on: &Shown, markup: &Markup, p: &Palette) -> Option<Respons
     let id = ui.scope_id().with(("markup", on.position, markup.annot));
     let resp = ui.interact(rect, id, sense);
     let name = kind_name(markup.kind);
-    let label = if markup.text.is_empty() {
-        format!("{name} on page {}", on.position + 1)
-    } else {
-        format!("{name} on page {}: {}", on.position + 1, markup.text)
+    // Made only when something reads it: a page can have thousands of markups.
+    let label = || match markup.text.as_str() {
+        "" => format!("{name} on page {}", on.position + 1),
+        text => format!("{name} on page {}: {text}", on.position + 1),
     };
-    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, label.as_str()));
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, label()));
     if beside {
         return None;
     }

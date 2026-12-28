@@ -107,3 +107,27 @@ fn the_keyboard_goes_back_to_the_markup() {
         assert!(harness.get_by_label("Highlight on page 1").is_focused(), "{keys:?}");
     }
 }
+
+/// Tab goes to the markups in view, so a highlight that was scrolled away is not one of them, also
+/// while a part of its page still shows.
+#[test]
+fn a_markup_out_of_view_does_not_get_the_keyboard() {
+    let mut harness = highlighted("box-scrolled");
+    harness.set_size(vec2(900.0, 500.0));
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::Num0);
+    harness.run_steps(5);
+    let pointer = harness.get_by_label("Highlight on page 1").rect().center() + vec2(0.0, 80.0);
+    harness.hover_at(pointer);
+    harness.step();
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -300.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    wait_until(&mut harness, "the highlight to scroll away", |h| {
+        h.query_by_label("Highlight on page 1").is_none()
+    });
+    harness.get_by_label("Viewer page 1");
+}

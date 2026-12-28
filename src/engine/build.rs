@@ -60,7 +60,7 @@ impl Library {
             }
         }
         let copied = forms.into_iter().filter_map(|(source, pages)| {
-            let doc = self.docs.get(&source)?;
+            let doc = self.source(source).ok()?;
             let bytes = doc.save_to_bytes().ok()?;
             let count = doc.pages().len() as usize;
             Some(objects::Copied { bytes, count, pages })
@@ -69,7 +69,7 @@ impl Library {
     }
 
     fn has_form(&self, source: SourceId) -> bool {
-        self.docs.get(&source).is_some_and(|d| d.form().is_some())
+        self.source(source).is_ok_and(|d| d.form().is_some())
     }
 
     /// The source with a form that gives the most pages, if any source has a form.

@@ -21,31 +21,39 @@ pub(in crate::engine) struct NewAnnotation {
 }
 
 /// A change to the annotations of a PDF. `annot` is a position in the page's list of them.
-pub(in crate::engine) enum MarkupEdit<'a> {
+pub(in crate::engine) enum MarkupEdit {
     Add(Vec<NewAnnotation>),
-    SetText { page: u32, annot: u32, text: &'a str },
+    SetText { page: u32, annot: u32, text: String },
     Delete { page: u32, annot: u32 },
 }
 
 const GONE: &str = "It is no longer on the page.";
 
-/// Makes the change in a PDF of `count` pages. Returns the new PDF.
-pub(in crate::engine) fn change_markups(bytes: &[u8], edit: MarkupEdit<'_>, count: usize) -> Result<Vec<u8>, String> {
+/// Makes the change in a PDF of `count` pages, and writes the whole PDF again.
+pub(in crate::engine) fn change_markups(bytes: &[u8], change: MarkupEdit, count: usize) -> Result<Vec<u8>, String> {
     let mut doc = Document::load_mem(bytes).map_err(failed)?;
     let pages = pages_of(&doc, count)?;
-    match edit {
+    edit(&mut doc, &pages, change)?;
+    save(&mut doc)
+}
+
+/// Makes the change in a PDF that has `pages`. Returns the objects changed, new ones left out.
+pub(super) fn edit(doc: &mut Document, pages: &[ObjectId], change: MarkupEdit) -> Result<Vec<ObjectId>, String> {
+    match change {
         MarkupEdit::Add(list) => {
+            let mut changed = Vec::new();
             for new in list {
-                let page = page_at(&pages, new.page)?;
-                add(&mut doc, page, new)?;
+                let page = page_at(pages, new.page)?;
+                add(doc, page, new)?;
+                changed.push(page);
             }
+            Ok(changed)
         }
         MarkupEdit::SetText { page, annot, text } => {
-            set_text(&mut doc, (&pages, page_at(&pages, page)?), annot as usize, text)?;
+            set_text(doc, (pages, page_at(pages, page)?), annot as usize, &text)
         }
-        MarkupEdit::Delete { page, annot } => delete(&mut doc, (&pages, page_at(&pages, page)?), annot as usize)?,
+        MarkupEdit::Delete { page, annot } => delete(doc, (pages, page_at(pages, page)?), annot as usize),
     }
-    save(&mut doc)
 }
 
 /// The page's own copy of its list of annotations. Pages may share one list.
@@ -118,30 +126,28 @@ fn set_text(
     (pages, page): (&[ObjectId], ObjectId),
     annot: usize,
     text: &str,
-) -> Result<(), String> {
+) -> Result<Vec<ObjectId>, String> {
     let mut list = list(doc, page);
     match list.get_mut(annot).ok_or(GONE)? {
         Object::Reference(id) if elsewhere(doc, pages, page).contains(id) => {
             let mut own = doc.get_dictionary(*id).map_err(failed)?.clone();
             comment(&mut own, text);
             *id = doc.add_object(own);
-            set_list(doc, page, list)
         }
         Object::Reference(id) => {
             comment(doc.get_dictionary_mut(*id).map_err(failed)?, text);
-            Ok(())
+            return Ok(vec![*id]);
         }
         // An annotation written in the list itself.
-        Object::Dictionary(annotation) => {
-            comment(annotation, text);
-            set_list(doc, page, list)
-        }
-        _ => Err(GONE.into()),
+        Object::Dictionary(annotation) => comment(annotation, text),
+        _ => return Err(GONE.into()),
     }
+    set_list(doc, page, list)?;
+    Ok(vec![page])
 }
 
 /// Deletes an annotation, its window (`Popup`) and the replies to it.
-fn delete(doc: &mut Document, (pages, page): (&[ObjectId], ObjectId), annot: usize) -> Result<(), String> {
+fn delete(doc: &mut Document, (pages, page): (&[ObjectId], ObjectId), annot: usize) -> Result<Vec<ObjectId>, String> {
     let mut list = list(doc, page);
     if annot >= list.len() {
         return Err(GONE.into());
@@ -164,10 +170,13 @@ fn delete(doc: &mut Document, (pages, page): (&[ObjectId], ObjectId), annot: usi
     list.retain(|a| a.as_reference().map_or(true, |id| !gone.contains(&id)));
     // The tags of the PDF can still name a deleted annotation, which would keep it in the file.
     let elsewhere = elsewhere(doc, pages, page);
-    for id in gone.difference(&elsewhere).copied() {
+    let mut changed: Vec<ObjectId> = gone.difference(&elsewhere).copied().collect();
+    for &id in &changed {
         doc.objects.insert(id, Object::Null);
     }
-    set_list(doc, page, list)
+    set_list(doc, page, list)?;
+    changed.push(page);
+    Ok(changed)
 }
 
 /// The windows that the annotations `gone` name. A window names its annotation too, but not

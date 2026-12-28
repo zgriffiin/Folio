@@ -8,7 +8,7 @@ pub(super) struct Names {
     taken: HashSet<String>,
     /// The next number to try, by name. A form can have thousands of fields of one name.
     next: HashMap<String, usize>,
-    /// The names of the fields brought in that are changed, and the new ones.
+    /// The names of the fields of the form being brought in that are changed, and the new ones.
     changed: HashMap<String, String>,
 }
 
@@ -19,6 +19,11 @@ impl Names {
             next: HashMap::new(),
             changed: HashMap::new(),
         }
+    }
+
+    /// Starts with the fields of another form, whose buttons are for its own fields only.
+    pub(super) fn next_form(&mut self) {
+        self.changed.clear();
     }
 
     /// Takes the name `own`. When another field has it, returns the free name taken instead.

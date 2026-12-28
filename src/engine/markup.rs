@@ -6,13 +6,13 @@
 //!
 //! Places are in points from the top-left corner of the page as shown, before extra turns.
 
+mod change;
 mod draw;
 mod read;
 
-use super::text::ToShown;
-use super::{Library, Opened, describe, objects};
-use crate::doc::{PageRef, SourceId};
-use eframe::egui::{Pos2, Rect, Vec2, vec2};
+pub use change::{MadeMarkup, MarkupJob, Way};
+
+use eframe::egui::{Pos2, Rect};
 
 /// The colors of markups, as red, green and blue.
 pub const HIGHLIGHT: [u8; 3] = [255, 221, 51];
@@ -65,6 +65,16 @@ pub enum MarkupChange {
     },
 }
 
+impl MarkupChange {
+    /// Whether it changes page `index`.
+    pub fn is_on(&self, index: u32) -> bool {
+        match self {
+            Self::Add(list) => list.iter().any(|new| new.index == index),
+            Self::SetText { index: on, .. } | Self::Delete { index: on, .. } => *on == index,
+        }
+    }
+}
+
 /// A markup on a page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Markup {
@@ -107,39 +117,6 @@ fn near(line: &[Pos2], p: Pos2, slack: f32) -> bool {
     match line {
         [only] => only.distance(p) <= slack,
         _ => line.windows(2).any(|s| to_segment(s[0], s[1]) <= slack),
-    }
-}
-
-impl Library {
-    /// A copy of source `source` with the markups changed, loaded as a new source.
-    pub(super) fn change_markups(&mut self, source: SourceId, change: &MarkupChange) -> Result<Opened, String> {
-        let doc = self.source(source)?;
-        let count = doc.pages().len() as usize;
-        let edit = match change {
-            MarkupChange::Add(list) => objects::MarkupEdit::Add(self.drawn(source, list)?),
-            MarkupChange::SetText { index, annot, text } => objects::MarkupEdit::SetText {
-                page: *index,
-                annot: *annot,
-                text,
-            },
-            MarkupChange::Delete { index, annot } => objects::MarkupEdit::Delete {
-                page: *index,
-                annot: *annot,
-            },
-        };
-        let bytes = doc.save_to_bytes().map_err(|e| describe(&e))?;
-        self.open_bytes(objects::change_markups(&bytes, edit, count)?)
-    }
-
-    /// The annotations for `list`, in the space of their pages.
-    fn drawn(&self, source: SourceId, list: &[NewMarkup]) -> Result<Vec<objects::NewAnnotation>, String> {
-        list.iter()
-            .map(|new| {
-                let page = self.pdf_page(PageRef::new(source, new.index))?;
-                let size: Vec2 = vec2(page.width().value, page.height().value);
-                Ok(draw::annotation(new, &ToShown::of(&page)?, size))
-            })
-            .collect()
     }
 }
 

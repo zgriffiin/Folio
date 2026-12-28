@@ -146,23 +146,32 @@ fn a_button_that_clears_fields_follows_their_new_names() {
     ]);
     let mut lib = Library::new().unwrap();
     let a = lib.open_bytes(form_pdf()).unwrap().id;
-    let b = lib.open_bytes(other).unwrap().id;
-    let bytes = lib
-        .build(&[PageRef::new(a, 0), PageRef::new(a, 1), PageRef::new(b, 0)])
-        .unwrap();
+    let b = lib.open_bytes(other.clone()).unwrap().id;
+    let c = lib.open_bytes(other).unwrap().id;
+    let pages = [(a, 0), (a, 1), (b, 0), (c, 0)].map(|(source, index)| PageRef::new(source, index));
+    let bytes = lib.build(&pages).unwrap();
     let doc = Document::load_mem(&bytes).unwrap();
     let kind = |object: &&Object| {
         object
             .as_dict()
             .is_ok_and(|d| d.get(b"S").and_then(Object::as_name).is_ok_and(|s| s == b"Hide"))
     };
-    let hide = doc.objects.values().find(kind).unwrap().as_dict().unwrap();
     let text = |object: &Object| lopdf::decode_text_string(object).unwrap();
-    assert_eq!(text(hide.get(b"T").unwrap()), "name_2");
-    let reset = hide.get(b"Next").unwrap().as_dict().unwrap();
-    let fields = reset.get(b"Fields").unwrap().as_array().unwrap();
-    let fields: Vec<String> = fields.iter().map(text).collect();
-    assert_eq!(fields, ["name_2", "name_2.part", "other"]);
+    let mut buttons: Vec<Vec<String>> = Vec::new();
+    for hide in doc.objects.values().filter(kind) {
+        let hide = hide.as_dict().unwrap();
+        let reset = hide.get(b"Next").unwrap().as_dict().unwrap();
+        let fields = reset.get(b"Fields").unwrap().as_array().unwrap();
+        buttons.push([hide.get(b"T").unwrap()].into_iter().chain(fields).map(text).collect());
+    }
+    buttons.sort();
+    let second = ["name_2", "name_2", "name_2.part", "other"];
+    let third = ["name_3", "name_3", "name_3.part", "other"];
+    assert_eq!(
+        buttons,
+        [second, third],
+        "each button is for the fields of its own form"
+    );
 }
 
 /// A part of the second form's page list does not say what it is, which is read in two ways. Each

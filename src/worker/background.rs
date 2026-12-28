@@ -1,15 +1,18 @@
 //! Work that waits until no page is waiting to be drawn.
 
+use super::change::{self, Making};
 use super::{Command, Reply, handle, print};
 use crate::doc::SourceId;
-use crate::engine::Library;
+use crate::engine::{Change, Library, Way};
 use std::collections::VecDeque;
+use std::sync::Weak;
 use std::sync::mpsc::Sender;
 
 /// Work that waits until no page is waiting to be drawn: reads of text, fields, places to sign
 /// and markups, then a print job.
-#[derive(Default)]
 pub(super) struct Background {
+    /// Where the threads that make changes send what they made.
+    back: Weak<Sender<Command>>,
     /// One read at a time, the newest first: after a long scroll, the pages in view were
     /// asked for last.
     texts: VecDeque<Command>,
@@ -19,6 +22,15 @@ pub(super) struct Background {
 }
 
 impl Background {
+    pub(super) fn new(back: Weak<Sender<Command>>) -> Self {
+        Self {
+            back,
+            texts: VecDeque::new(),
+            print: None,
+            parks: Vec::new(),
+        }
+    }
+
     pub(super) fn take(&mut self, library: &mut Library, command: Command, replies: &Sender<Reply>, notify: &dyn Fn()) {
         match command {
             Command::Text { .. } | Command::Fields { .. } | Command::Spots { .. } | Command::Markups { .. } => {
@@ -26,6 +38,22 @@ impl Background {
             }
             Command::Print { pages, printer, cancel } => self.print = Some(print::Job::new(pages, printer, cancel)),
             Command::Park(ids) => self.parks.extend(ids),
+            Command::Change {
+                tab,
+                source,
+                change: Change::Markup(change),
+            } => {
+                let making = Making {
+                    tab,
+                    source,
+                    change,
+                    way: Way::Append,
+                };
+                answer(change::start(library, making, &self.back), replies, notify);
+            }
+            Command::Made { making, made } => {
+                answer(change::finish(library, making, made, &self.back), replies, notify);
+            }
             _ => handle(library, command, replies, notify),
         }
     }
@@ -51,6 +79,14 @@ impl Background {
             send(Reply::Printed(end));
         }
         true
+    }
+}
+
+/// Sends `reply`, when there is one already.
+fn answer(reply: Option<Reply>, replies: &Sender<Reply>, notify: &dyn Fn()) {
+    if let Some(reply) = reply {
+        let _ = replies.send(reply);
+        notify();
     }
 }
 

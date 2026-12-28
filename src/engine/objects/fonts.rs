@@ -59,9 +59,11 @@ fn add(
     (from, font_there): (&Document, &Dictionary),
     copier: &mut Copier<'_>,
 ) -> Vec<u8> {
-    let Ok(form) = form_mut(doc).map(|f| f.clone()) else {
+    // Only what is needed of the form, whose list of fields can be long.
+    let Ok(fonts_here) = form_mut(doc).map(|form| form.get(b"DR").ok().cloned()) else {
         return name.to_vec();
     };
+    let form: Dictionary = fonts_here.into_iter().map(|dr| (b"DR".to_vec(), dr)).collect();
     let taken = |name: &[u8]| font(doc, &form, name);
     if taken(name).is_some_and(|here| is_same((doc, here), (from, font_there))) {
         return name.to_vec();

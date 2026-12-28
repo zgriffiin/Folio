@@ -243,7 +243,13 @@ impl App {
             self.change_failed(tab, "The page changed meanwhile.");
             return;
         }
-        self.textures.carry(from, to);
+        let markups = match made {
+            Some(Change::Markup(change)) => Some(change),
+            _ => None,
+        };
+        // A field can show on any page; a markup is on its own.
+        self.textures
+            .carry(from, to, |index| markups.is_none_or(|m| m.is_on(index)));
         self.texts.carry(from, to);
         self.fields.carry(from, to, made);
         self.signing.spots.carry(from, to);

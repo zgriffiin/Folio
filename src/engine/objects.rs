@@ -1,5 +1,6 @@
 //! Changes to PDF objects that PDFium's API cannot reach, made with lopdf on the bytes of a PDF.
 
+mod append;
 mod combine;
 mod copy;
 mod fill;
@@ -11,6 +12,7 @@ mod resources;
 mod tags;
 mod tidy;
 
+pub(super) use append::append_markups;
 pub(super) use combine::Copied;
 pub(super) use fill::fill;
 use lopdf::{Dictionary, Document, Object, ObjectId};
@@ -86,9 +88,9 @@ fn finished(bytes: &[u8], in_place: &[bool], removed: Option<&Removed>, copied: 
     if page_ids(&doc).into_iter().collect::<HashSet<_>>().len() != in_place.len() {
         return Err(failed("its list of pages is damaged."));
     }
-    for form in copied {
+    if !copied.is_empty() {
         // Fields that cannot be brought in stay as they look.
-        let _ = combine::add_fields(&mut doc, form);
+        let _ = combine::add_fields(&mut doc, copied);
     }
     if let Some(removed) = removed {
         tidy::without_removed_pages(&mut doc, in_place, removed)?;

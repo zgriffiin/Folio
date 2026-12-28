@@ -1,6 +1,6 @@
 //! GPU textures of rendered pages, kept within a size limit.
 
-use crate::doc::PageRef;
+use crate::doc::{PageRef, SourceId};
 use crate::worker::RenderKey;
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use std::collections::{HashMap, HashSet};
@@ -68,7 +68,7 @@ impl Textures {
             stale: false,
         };
         if let Some(old) = self.entries.insert(key, entry) {
-            self.bytes -= old.bytes;
+            self.let_go(&old);
         }
         self.evict();
     }
@@ -123,12 +123,13 @@ impl Textures {
         self.entries.iter().any(|(k, e)| k.page == page && !e.stale)
     }
 
-    /// Shows the renders of source `from` for the pages of `to`, a changed copy of it, until
-    /// `to` is rendered. The copies share the textures, so they count no bytes.
-    pub fn carry(&mut self, from: crate::doc::SourceId, to: crate::doc::SourceId) {
+    /// Shows the renders of source `from` for the pages of `to`, a changed copy of it. Those of
+    /// the pages that `changed` picks show until `to` is rendered; the others stay. Both sources
+    /// share the textures, whose bytes count for `to` from now on.
+    pub fn carry(&mut self, from: SourceId, to: SourceId, changed: impl Fn(u32) -> bool) {
         let carried: Vec<(RenderKey, Entry)> = self
             .entries
-            .iter()
+            .iter_mut()
             .filter(|(k, _)| k.page.source == from)
             .map(|(k, e)| {
                 let key = RenderKey {
@@ -137,14 +138,27 @@ impl Textures {
                 };
                 let entry = Entry {
                     texture: e.texture.clone(),
-                    bytes: 0,
+                    bytes: std::mem::take(&mut e.bytes),
                     last_used: e.last_used,
-                    stale: true,
+                    stale: e.stale || changed(k.page.index),
                 };
                 (key, entry)
             })
             .collect();
         self.entries.extend(carried);
+    }
+
+    /// Takes the bytes of `gone`, an entry just removed, off the count, or gives them to another
+    /// entry with the same texture, which keeps it in memory.
+    fn let_go(&mut self, gone: &Entry) {
+        if gone.bytes == 0 {
+            return;
+        }
+        let shares = |e: &&mut Entry| e.texture.id() == gone.texture.id();
+        match self.entries.values_mut().find(shares) {
+            Some(other) => other.bytes = gone.bytes,
+            None => self.bytes -= gone.bytes,
+        }
     }
 
     /// Drops the least recently used textures that were not used this frame until the cache
@@ -165,7 +179,7 @@ impl Textures {
                 break;
             }
             if let Some(entry) = self.entries.remove(&key) {
-                self.bytes -= entry.bytes;
+                self.let_go(&entry);
             }
         }
     }
@@ -174,6 +188,35 @@ impl Textures {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// After a change to one page, only that page is drawn again. The copies share the pictures of
+    /// the others, which count once for as long as one of them has them.
+    #[test]
+    fn a_change_to_a_page_keeps_the_pictures_of_the_others() {
+        let ctx = egui::Context::default();
+        let mut textures = Textures::default();
+        let key = |source, index| RenderKey {
+            page: PageRef::new(source, index),
+            width: 10,
+        };
+        for index in 0..2 {
+            let picture = ColorImage::filled([10, 10], egui::Color32::WHITE);
+            textures.insert(&ctx, key(1, index), picture);
+        }
+        let all = textures.bytes;
+        textures.carry(1, 2, |index| index == 0);
+        assert!(!textures.is_fresh(key(2, 0).page), "the changed page is drawn again");
+        assert!(textures.is_fresh(key(2, 1).page), "the other one is not");
+
+        for source in [2, 1] {
+            assert_eq!(textures.bytes, all, "still in memory");
+            for index in 0..2 {
+                let gone = textures.entries.remove(&key(source, index)).unwrap();
+                textures.let_go(&gone);
+            }
+        }
+        assert_eq!(textures.bytes, 0);
+    }
 
     /// A render at the widest width fits both the GPU and the engine's own limit, whichever is
     /// smaller, so the engine never refuses a render the UI asked for.
