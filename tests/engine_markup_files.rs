@@ -153,6 +153,7 @@ fn markups_go_into_pdfs_however_they_are_written() {
     let mut bad_object = with_short_lines(&form);
     let name = bad_object.windows(4).position(|w| w == b"/Tx ").unwrap();
     bad_object[name - 2..name + 2].copy_from_slice(b">> <");
+    let missing = drawn_pdf_with(&[7, 8, 9, 10, 4_000_000], None);
     let cases = [
         ("plain", form, true),
         ("packed", packed_form(), true),
@@ -184,14 +185,10 @@ fn markups_go_into_pdfs_however_they_are_written() {
             hidden_drawing_pdf(),
             false,
         ),
+        ("a drawing with missing parts", missing.clone(), false),
         (
-            "a drawing with missing parts",
-            drawn_pdf_with(&[7, 8, 9, 10], None),
-            false,
-        ),
-        (
-            "a drawing with missing parts that have high numbers",
-            drawn_pdf_with(&[3_999_999, 4_000_000], None),
+            "restricted, a drawing with missing parts",
+            restricted(&missing, true, 0),
             false,
         ),
         (
@@ -214,11 +211,23 @@ fn markups_go_into_pdfs_however_they_are_written() {
         let job = lib.markup_job(source, &first, Way::Append).unwrap();
         assert_eq!(job.run().is_ok(), at_end, "{name}: added at the end");
         let id = change(&mut lib, source, first);
+        let next = MarkupChange::Add(vec![remark(0, "Next")]);
+        let job = lib.markup_job(id, &next, Way::Append).unwrap();
+        assert!(job.run().is_ok(), "{name}: the next one goes at the end");
         let page_two = |id| lib.render(PageRef::new(id, 1), 300).unwrap().rgba;
         assert!(page_two(id) == page_two(source), "{name}: page 2 as before");
         let id = change(&mut lib, id, MarkupChange::Add(vec![remark(1, "On page two")]));
         change_and_delete_the_first(&mut lib, name, source, id);
     }
+}
+
+#[test]
+fn a_markup_that_would_get_too_high_a_number_is_refused() {
+    let mut lib = Library::new().unwrap();
+    let bytes = drawn_pdf_with(&[4_194_303], Some(4_194_303));
+    let source = lib.open_bytes(bytes).unwrap().id;
+    let add = MarkupChange::Add(vec![remark(0, "Lost")]);
+    assert!(lib.change(source, &Change::Markup(add)).is_err());
 }
 
 /// The list of annotations of a page can have a mistake that PDFium reads past. A new markup leaves

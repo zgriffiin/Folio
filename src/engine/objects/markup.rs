@@ -30,23 +30,25 @@ pub(in crate::engine) enum MarkupEdit {
 
 const GONE: &str = "It is no longer on the page.";
 
-/// More numbers than the new objects of one change need.
-const ROOM: u32 = 100_000;
+/// The highest number of an object that PDFium reads.
+const HIGHEST: u32 = 4_194_303;
 
 /// Makes the change in a PDF of `count` pages, and writes the whole PDF again.
 pub(in crate::engine) fn change_markups(bytes: &[u8], change: MarkupEdit, count: usize) -> Result<Vec<u8>, String> {
     let mut doc = Document::load_mem(bytes).map_err(failed)?;
     let pages = pages_of(&doc, count)?;
-    // A page can refer to an object that is not there. A new one must not get its number, or that
-    // page would show it too, so new ones go where enough numbers in a row are free.
-    let mut used = doc.traverse_objects(|_| {});
-    used.sort_unstable();
-    for (number, _) in used {
-        if number <= doc.max_id.saturating_add(ROOM) {
-            doc.max_id = doc.max_id.max(number);
+    // A page can refer to an object that is not there, which means null. It must not come to mean a
+    // new object that gets the number.
+    let there: HashSet<ObjectId> = doc.objects.keys().copied().collect();
+    doc.traverse_objects(|object| {
+        if object.as_reference().is_ok_and(|id| !there.contains(&id)) {
+            *object = Object::Null;
         }
-    }
+    });
     edit(&mut doc, &pages, change)?;
+    if doc.max_id > HIGHEST {
+        return Err(failed("its objects have numbers that are too high."));
+    }
     save(&mut doc)
 }
 
