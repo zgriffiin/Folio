@@ -1,19 +1,15 @@
 //! Changing markups by adding to the end of a PDF, as the PDF standard's "incremental update" does.
 //!
 //! Everything already in the PDF stays byte for byte, encrypted or not, so PDFium reads it as before,
-//! and what lopdf cannot read is not lost. That needs a PDF whose table of objects can be found. A
-//! PDF that is too damaged for that is written again as a whole (`markup::change_markups`), from what
+//! also the parts of a page that lopdf reads wrongly. That needs a PDF of which every object can be
+//! found. One that is too damaged for that is written again as a whole (`markup::change_markups`), from what
 //! PDFium made of it.
 
 use super::markup::{MarkupEdit, edit};
-use super::{failed, page_at, pages_of, resolve};
+use super::{failed, pages_of};
 use lopdf::xref::XrefEntry;
 use lopdf::{Document, IncrementalDocument, Object, ObjectId};
 use std::collections::{BTreeMap, HashSet};
-
-/// Numbers of objects from here on are not looked at, so that new objects stay below 4,194,304, the
-/// most that PDFium reads.
-const MAX_NAMED: u32 = 4_000_000;
 
 /// Makes the change in a PDF of `count` pages. Returns the new PDF, or an error when the PDF is not
 /// one to add to.
@@ -27,23 +23,14 @@ pub(in crate::engine) fn append_markups(bytes: &[u8], change: MarkupEdit, count:
     }
     let pages = pages_of(&doc, count)?;
     let used_before = doc.traverse_objects(|_| {});
-    if !can_make(&doc, &pages, &used_before, &change) {
-        return Err(failed("a part of it that the change needs is damaged."));
+    // Something that was not read could use what the change takes out, or have the number of a new
+    // object.
+    if !is_whole(&doc, &used_before) {
+        return Err(failed("a part of it is damaged or missing."));
     }
-    // The table can leave out an object that a page uses, which PDFium finds all the same. A new one
-    // must not get its number.
-    let named = used_before.iter().map(|id| id.0).filter(|&n| n < MAX_NAMED);
-    let last = named.fold(doc.max_id, u32::max);
-    doc.max_id = last;
-    let only_adds = matches!(change, MarkupEdit::Add(_));
+    let last = doc.max_id;
     let touched = edit(&mut doc, &pages, change)?;
-    // What only a deleted markup or an old comment used must not stay readable in the PDF.
-    let unused: Vec<ObjectId> = if only_adds {
-        Vec::new()
-    } else {
-        let used: HashSet<ObjectId> = doc.traverse_objects(|_| {}).into_iter().collect();
-        used_before.into_iter().filter(|id| !used.contains(id)).collect()
-    };
+    let used: HashSet<ObjectId> = doc.traverse_objects(|_| {}).into_iter().collect();
 
     let mut changed: BTreeMap<ObjectId, Object> = doc.objects.split_off(&(last + 1, 0));
     // New ones are there already. One that is named twice must not be taken out twice.
@@ -51,7 +38,9 @@ pub(in crate::engine) fn append_markups(bytes: &[u8], change: MarkupEdit, count:
     for id in touched {
         changed.insert(id, doc.objects.remove(&id).unwrap_or(Object::Null));
     }
-    changed.extend(unused.into_iter().map(|id| (id, Object::Null)));
+    // What only a deleted markup or an old comment used must not stay readable in the PDF.
+    let unused = used_before.into_iter().filter(|id| !used.contains(id));
+    changed.extend(unused.map(|id| (id, Object::Null)));
 
     // Lets go of the PDF's own objects before its bytes are copied.
     doc.objects.clear();
@@ -62,23 +51,8 @@ pub(in crate::engine) fn append_markups(bytes: &[u8], change: MarkupEdit, count:
     Ok(out)
 }
 
-/// Whether all that the change needs was read. lopdf leaves out an object that it cannot read. `used`
-/// are the objects that the PDF refers to.
-fn can_make(doc: &Document, pages: &[ObjectId], used: &[ObjectId], change: &MarkupEdit) -> bool {
-    let MarkupEdit::Add(new) = change else {
-        // Any part of the PDF can use what the change takes out.
-        return is_whole(doc, used);
-    };
-    // Without its list, the page would lose the annotations that it has.
-    new.iter().all(|new| {
-        let page = page_at(pages, new.page).and_then(|page| doc.get_dictionary(page).map_err(failed));
-        let list = page.map(|page| page.get(b"Annots").ok());
-        list.is_ok_and(|l| l.is_none_or(|l| resolve(doc, l).is_some_and(|l| l.as_array().is_ok())))
-    })
-}
-
-/// Whether every object that the PDF lists or refers to was read. PDFium can find one that is not
-/// where the PDF says.
+/// Whether every object that the PDF lists, or refers to in `used`, was read. PDFium can find one that
+/// is not where the PDF says, and one that lopdf cannot read.
 fn is_whole(doc: &Document, used: &[ObjectId]) -> bool {
     // The key to an encrypted PDF is not kept among its objects.
     let key = doc.encryption_state.as_ref().and_then(|s| s.encrypt_object_id());

@@ -98,14 +98,34 @@ fn with_short_lines(bytes: &[u8]) -> Vec<u8> {
     [&bytes[..table], text.as_bytes()].concat()
 }
 
-/// `bytes`, a PDF of six objects as `with_short_lines` makes it, with the last one left out of the
-/// table.
-fn without_the_last_in_the_table(bytes: Vec<u8>) -> Vec<u8> {
-    let text = String::from_utf8(bytes).unwrap();
-    let text = text.replace("xref\n0 7\n", "xref\n0 6\n").replace("/Size 7", "/Size 6");
+/// `bytes`, a PDF of `all` objects, with only the first `listed` ones in its table and short lines
+/// there, so PDFium looks for the others.
+fn with_table_of(listed: usize, all: usize, bytes: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8(with_short_lines(bytes)).unwrap();
+    let text = text
+        .replace(&format!("xref\n0 {}\n", all + 1), &format!("xref\n0 {}\n", listed + 1))
+        .replace(&format!("/Size {}", all + 1), &format!("/Size {}", listed + 1));
     let end = text.rfind("\ntrailer").unwrap();
-    let last = text[..end].rfind('\n').unwrap();
-    [&text[..last], &text[end..]].concat().into_bytes()
+    let lines: usize = text[..end]
+        .rsplit('\n')
+        .take(all - listed)
+        .map(|line| line.len() + 1)
+        .sum();
+    [&text[..end - lines], &text[end..]].concat().into_bytes()
+}
+
+/// Two pages. The drawing of page 2 is in a list, and neither is in the table.
+fn hidden_drawing_pdf() -> Vec<u8> {
+    let objects: [&[u8]; 7] = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+        b"<< /Type /Page /Parent 2 0 R >>",
+        b"<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>",
+        b"null",
+        b"[7 0 R]",
+        &stream("", b"0 0 1 rg 100 100 200 200 re f"),
+    ];
+    with_table_of(5, objects.len(), &raw_pdf(&objects))
 }
 
 /// A markup goes at the end of a PDF, unless the PDF is too damaged for that; then it is written
@@ -135,7 +155,7 @@ fn markups_go_into_pdfs_however_they_are_written() {
         (
             "a drawing without its length",
             with_short_lines(&drawn_pdf("99 0 R")),
-            true,
+            false,
         ),
         (
             "a drawing with a wrong length",
@@ -144,10 +164,15 @@ fn markups_go_into_pdfs_however_they_are_written() {
         ),
         (
             "a drawing that is not in the table",
-            without_the_last_in_the_table(with_short_lines(&drawn_pdf("56"))),
-            true,
+            with_table_of(5, 6, &drawn_pdf("56")),
+            false,
         ),
-        ("a damaged object", bad_object, true),
+        (
+            "a drawing in a list that is not in the table",
+            hidden_drawing_pdf(),
+            false,
+        ),
+        ("a damaged object", bad_object, false),
         ("after other bytes", after_other_bytes, true),
         ("wrong place of the table", wrong_place, false),
         ("no end", no_end, false),
@@ -165,18 +190,6 @@ fn markups_go_into_pdfs_however_they_are_written() {
         let page_two = |id| lib.render(PageRef::new(id, 1), 300).unwrap().rgba;
         assert!(page_two(id) == page_two(source), "{name}: page 2 as before");
         let id = change(&mut lib, id, MarkupChange::Add(vec![remark(1, "On page two")]));
-        let delete = MarkupChange::Delete {
-            index: 0,
-            annot: lib.markups(id, 0).unwrap()[0].annot,
-        };
-        let deleted = lib.markup_job(id, &delete, Way::Append).unwrap().run();
-        let parts_missing = [
-            "a drawing without its length",
-            "a drawing that is not in the table",
-            "a damaged object",
-        ];
-        let whole = !parts_missing.contains(&name);
-        assert_eq!(deleted.is_ok(), whole, "{name}: deleted at the end");
         change_and_delete_the_first(&mut lib, name, source, id);
     }
 }
