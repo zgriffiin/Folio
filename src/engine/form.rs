@@ -68,15 +68,18 @@ pub enum FillValue {
 pub enum Change {
     Fill(Fill),
     Stamp(super::stamp::Stamp),
+    Markup(super::markup::MarkupChange),
 }
 
 impl Library {
     /// A changed copy of source `source`, loaded as a new source.
     pub fn change(&mut self, source: SourceId, change: &Change) -> Result<Opened, String> {
         let opened = match change {
-            Change::Fill(fill) => self.fill(source, fill),
-            Change::Stamp(stamp) => self.stamp(source, stamp),
-        }?;
+            Change::Fill(fill) => self.fill(source, fill)?,
+            Change::Stamp(stamp) => self.stamp(source, stamp)?,
+            // It passes on the mark itself.
+            Change::Markup(change) => return self.change_markups(source, change),
+        };
         self.pass_mark(source, opened.id);
         self.copies.insert(opened.id);
         Ok(opened)
@@ -126,6 +129,10 @@ impl Library {
         for index in pages {
             let page = self.pdf_page(crate::doc::PageRef::new(opened.id, index))?;
             super::print::draw_looks(&page)?;
+        }
+        // The new looks are in PDFium's PDF only.
+        if let Some(loaded) = self.docs.get_mut(&opened.id) {
+            loaded.added_to = true;
         }
         Ok(opened)
     }

@@ -7,7 +7,7 @@
 //! behind, and the next start of Folio deletes it, so what the user typed does not stay. Only
 //! such copies are parked: a PDF the user opened stays loaded, so it never waits to be read.
 
-use super::{Library, describe};
+use super::{Library, Loaded};
 use crate::doc::SourceId;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -17,13 +17,15 @@ impl Library {
     /// Writes source `id`, a copy made by a change, to a temporary file and unloads it. A
     /// source that cannot be written, or read back, stays loaded.
     pub fn park(&mut self, id: SourceId) {
-        let Some(doc) = self.docs.get(&id).filter(|_| self.copies.contains(&id)) else {
+        let Some(loaded) = self.docs.get(&id).filter(|_| self.copies.contains(&id)) else {
             return;
         };
+        let written = loaded.added_to;
         // The copy as PDFium has it now, with the looks of filled-in fields it made.
-        let Ok(bytes) = doc.save_to_bytes() else { return };
+        let Ok(bytes) = self.current_bytes(id) else { return };
         let Ok(file) = parked_file(id, &bytes) else { return };
-        if self.pdfium.load_pdf_from_byte_vec(bytes, None).is_err() {
+        // The bytes it was loaded from can be loaded again.
+        if written && self.pdfium.load_pdf_from_byte_slice(&bytes, None).is_err() {
             return;
         }
         self.docs.remove(&id);
@@ -39,8 +41,8 @@ impl Library {
                 continue;
             };
             match self.load_parked(&mut file) {
-                Ok(doc) => {
-                    self.docs.insert(id, doc);
+                Ok(loaded) => {
+                    self.docs.insert(id, loaded);
                 }
                 Err(_) => {
                     self.parked.insert(id, file);
@@ -54,14 +56,12 @@ impl Library {
         self.parked.contains_key(&id)
     }
 
-    fn load_parked(&self, file: &mut File) -> Result<pdfium_render::prelude::PdfDocument<'static>, String> {
+    fn load_parked(&self, file: &mut File) -> Result<Loaded, String> {
         let mut bytes = Vec::new();
         file.seek(SeekFrom::Start(0))
             .and_then(|_| file.read_to_end(&mut bytes))
             .map_err(|e| e.to_string())?;
-        self.pdfium
-            .load_pdf_from_byte_vec(bytes, None)
-            .map_err(|e| describe(&e))
+        self.load(bytes)
     }
 }
 

@@ -8,10 +8,9 @@
 use super::signed::PlaceKey;
 use super::{App, Closing};
 use crate::doc::{Edit, PageRef, SourceId};
-use crate::engine::{Change, Field, FieldKind, Fill, FillValue, Opened};
+use crate::engine::{Change, Field, FieldKind, Fill, FillValue, MarkupChange, Opened};
 use crate::worker::Command;
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// The fields of a page of a source PDF.
@@ -62,6 +61,11 @@ impl FieldCache {
         let read = self.pages.iter().filter(|((s, _), _)| *s == from);
         carried.extend(read.filter_map(|((_, i), f)| Some(((to, *i), f.clone()?))));
         self.stand_ins.extend(carried);
+        // Deleting a markup gives the fields after it new positions in the page's list, so that
+        // page has no fields until they are read again.
+        if let Some(Change::Markup(MarkupChange::Delete { index, .. })) = made {
+            self.stand_ins.remove(&(to, *index));
+        }
         if let Some(Change::Fill(fill)) = made
             && let Some(fields) = self.stand_ins.get_mut(&(to, fill.index))
         {
@@ -87,44 +91,17 @@ fn filled(fields: &mut Arc<Vec<Field>>, fill: &Fill) {
     }
 }
 
-/// Changes waiting for the worker, by tab: the front one is being made.
-#[derive(Default)]
-pub struct Changes {
-    queues: HashMap<u64, VecDeque<(SourceId, Change, Option<PlaceKey>)>>,
-    /// Saves that wait for the tab's changes, by tab: the paths, in order.
-    saves: HashMap<u64, Vec<PathBuf>>,
-}
-
-impl Changes {
-    pub fn is_empty(&self) -> bool {
-        self.queues.is_empty()
-    }
-
-    pub fn has(&self, tab: u64) -> bool {
-        self.queues.contains_key(&tab)
-    }
-
-    /// Keeps a save of `tab` to `path` until the tab's changes are made.
-    pub fn save_later(&mut self, tab: u64, path: PathBuf) {
-        self.saves.entry(tab).or_default().push(path);
-    }
-
-    /// Whether a save of `tab` waits for its changes.
-    pub fn save_waits(&self, tab: u64) -> bool {
-        self.saves.contains_key(&tab)
-    }
-
-    /// Forgets the changes of a closed tab. Returns how many saves waited for them.
-    pub fn close_tab(&mut self, tab: u64) -> usize {
-        self.queues.remove(&tab);
-        self.saves.remove(&tab).map_or(0, |saves| saves.len())
-    }
-}
-
 impl App {
     /// The fields of a page, or `None` while the worker reads them or when the page has none.
     pub(crate) fn fields(&mut self, page: PageRef) -> Option<Arc<Vec<Field>>> {
         if !self.fields.has_form(page.source) {
+            return None;
+        }
+        // As in `FieldCache::carry`: the positions change when the markup is deleted, and when an
+        // undo takes that back.
+        let deletes =
+            |c: &Change| matches!(c, Change::Markup(MarkupChange::Delete { index, .. }) if *index == page.index);
+        if self.undo_waits() || self.changes.waiting(page.source).any(deletes) {
             return None;
         }
         let key = (page.source, page.index);
@@ -147,8 +124,7 @@ impl App {
     /// on the new value at once: a quick second click on a check box takes the tick off again.
     /// The source's own fields stay as they are, for undo.
     fn with_waiting_fills(&self, page: PageRef, mut fields: Arc<Vec<Field>>) -> Arc<Vec<Field>> {
-        let waiting = self.changes.queues.values().flatten();
-        for (_, change, _) in waiting.filter(|(source, _, _)| *source == page.source) {
+        for change in self.changes.waiting(page.source) {
             if let Change::Fill(fill) = change
                 && fill.index == page.index
             {
@@ -183,42 +159,18 @@ impl App {
 
     /// `change_page` for the tab `tab`, which need not be the active one.
     pub(crate) fn change_tab_page(&mut self, tab: u64, page: PageRef, change: Change, signs: Option<PlaceKey>) {
-        let queue = self.changes.queues.entry(tab).or_default();
-        queue.push_back((page.source, change, signs));
-        if queue.len() == 1 {
-            self.send_change(tab);
-        }
-    }
-
-    fn send_change(&mut self, tab: u64) {
-        if let Some((source, change, _)) = self.changes.queues.get(&tab).and_then(|q| q.front()).cloned() {
-            self.worker.send(Command::Change { tab, source, change });
-        }
+        self.queue_change(tab, page.source, change, signs);
     }
 
     /// The worker made a changed copy of `from` for tab `tab`: show the tab's pages from it.
     pub(super) fn changed(&mut self, tab: u64, from: SourceId, result: Result<Opened, String>) {
-        let queue = self.changes.queues.entry(tab).or_default();
-        let (made, signs) = queue.pop_front().map(|(_, change, signs)| (change, signs)).unzip();
+        let (made, signs) = self.change_done(tab).unzip();
         match result {
             Ok(opened) => self.swap_in((tab, from, signs.flatten()), made.as_ref(), opened),
             Err(error) => self.change_failed(tab, &error),
         }
-        if self.changes.queues.get(&tab).is_some_and(VecDeque::is_empty) {
-            self.changes.queues.remove(&tab);
-            self.send_waiting_saves(tab);
-            self.print_waiting(tab);
-        } else {
-            self.send_change(tab);
-        }
+        self.next_step(tab);
         self.release_unused_sources();
-    }
-
-    /// Starts the print that waited for the changes of tab `tab`, if that tab is still shown.
-    fn print_waiting(&mut self, tab: u64) {
-        if self.print_after_changes.take_if(|t| *t == tab).is_some() && self.tab().is_some_and(|t| t.id == tab) {
-            self.print();
-        }
     }
 
     /// A change to tab `tab` could not be made. The saves and the print that waited for it do not
@@ -230,7 +182,7 @@ impl App {
         if !self.tabs.iter().any(|t| t.id == tab) {
             return;
         }
-        let waiting = self.changes.saves.remove(&tab).map_or(0, |paths| paths.len());
+        let waiting = self.changes.failed(tab);
         self.forget_waiting_saves(tab, waiting);
         self.print_after_changes.take_if(|t| *t == tab);
         self.close_after_save.remove(&tab);
@@ -257,31 +209,6 @@ impl App {
         }
     }
 
-    /// Starts the saves that waited for the tab's changes, with the pages as they are now.
-    fn send_waiting_saves(&mut self, tab: u64) {
-        let Some(paths) = self.changes.saves.remove(&tab) else {
-            return;
-        };
-        let Some(pages) = self.tabs.iter().find(|t| t.id == tab).map(|t| t.doc.pages().to_vec()) else {
-            return;
-        };
-        // The waiting saves are the last in the tab's queue of saves.
-        let queue = self.saving.entry(tab).or_default();
-        let first = queue.len().saturating_sub(paths.len());
-        for entry in queue.iter_mut().skip(first) {
-            entry.clone_from(&pages);
-        }
-        for path in paths {
-            let pages = pages.clone();
-            self.worker.send(Command::Save { tab, pages, path });
-        }
-    }
-
-    /// True when the tab has changes that are not saved, or that are still being made.
-    pub(crate) fn unsaved(&self, tab: &super::tabs::Tab) -> bool {
-        tab.doc.is_modified() || self.changes.has(tab.id)
-    }
-
     /// `made` is the change that made the copy.
     fn swap_in(
         &mut self,
@@ -300,16 +227,19 @@ impl App {
             self.change_failed(tab, "The page changed meanwhile.");
             return;
         }
-        self.textures.carry(from, to);
+        let markups = match made {
+            Some(Change::Markup(change)) => Some(change),
+            _ => None,
+        };
+        // A field can show on any page; a markup is on its own.
+        self.textures
+            .carry(from, to, |index| markups.is_none_or(|m| m.is_on(index)));
         self.texts.carry(from, to);
         self.fields.carry(from, to, made);
         self.signing.spots.carry(from, to);
         self.signing.signed.swapped(tab, from, to, signs);
-        for (source, _, _) in self.changes.queues.get_mut(&tab).into_iter().flatten() {
-            if *source == from {
-                *source = to;
-            }
-        }
+        self.markups_swapped(tab, (from, to), made);
+        self.changes.swapped(tab, from, to);
     }
 
     pub(super) fn retain_field_sources(&mut self, used: &HashSet<SourceId>) {

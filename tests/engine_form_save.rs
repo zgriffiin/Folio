@@ -4,19 +4,10 @@
 mod common;
 
 use common::form::{has_ink, summary};
-use common::raw_pdf::{raw_pdf, stream};
+use common::raw_pdf::{contains, raw_pdf, stream};
 use egui::{Rect, pos2};
 use folio::doc::{PageRef, SourceId};
 use folio::engine::{Fill, FillValue, Library};
-
-/// Whether the PDF `bytes` holds `text`, in its streams too, which PDFium compresses.
-fn contains(bytes: &[u8], text: &[u8]) -> bool {
-    let mut doc = lopdf::Document::load_mem(bytes).unwrap();
-    doc.decompress();
-    let mut unpacked = Vec::new();
-    doc.save_to(&mut unpacked).unwrap();
-    unpacked.windows(text.len()).any(|w| w == text)
-}
 
 fn fill_text(lib: &mut Library, id: SourceId, index: u32, text: &str) -> SourceId {
     let fill = Fill {

@@ -11,6 +11,9 @@ use crate::worker::{Command, Placement};
 impl App {
     /// Starts a blank page after the last selected page, or before the first one.
     pub(super) fn insert_blank(&mut self, after: bool) {
+        if self.undo_comes_first() {
+            return;
+        }
         let Some(tab) = self.tab() else { return };
         let next_to = if after {
             tab.selection.last()

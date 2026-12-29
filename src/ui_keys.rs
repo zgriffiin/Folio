@@ -28,6 +28,10 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
         placing_keys(app, ctx);
         return;
     }
+    // The comment box is open and one of its buttons has the keyboard: Delete is not for pages.
+    if app.comment_open() {
+        return;
+    }
     let selected = app.tab().map(crate::app::Tab::selected).unwrap_or_default();
     // The window reports Ctrl+C and Ctrl+Insert as a copy event, not as keys.
     if ctx.input(|i| i.events.contains(&egui::Event::Copy)) {
@@ -72,8 +76,11 @@ fn with_shift(selected: &[usize]) -> [Binding; 5] {
 }
 
 fn without_shift(app: &App, ctx: &egui::Context, selected: Vec<usize>) -> [Binding; 20] {
-    // Escape closes the search box first, and then clears the selected text.
-    let escape = if app.tab().is_some_and(|t| t.search.is_some()) {
+    // Escape puts a markup tool away first, then closes the search box, and then clears the
+    // selected text.
+    let escape = if app.marking.tool.is_some() {
+        Action::ChooseMarkupTool(None)
+    } else if app.tab().is_some_and(|t| t.search.is_some()) {
         Action::CloseSearch
     } else {
         Action::ClearTextSelection

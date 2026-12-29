@@ -62,6 +62,20 @@ fn folio_exe_has_the_folio_name_and_icon() {
     assert!(icons >= 1, "folio.exe has no icon");
 }
 
+/// Issue #53: Windows does not come with the Microsoft Visual C++ runtime, so folio.exe and
+/// pdfium.dll must not need its files. A program names the files it needs in plain text.
+#[test]
+fn folio_starts_without_the_visual_cpp_runtime() {
+    let pdfium = Path::new(env!("CARGO_MANIFEST_DIR")).join("deps/pdfium/bin/pdfium.dll");
+    for file in [Path::new(env!("CARGO_BIN_EXE_folio")), &pdfium] {
+        let program = std::fs::read(file).unwrap().to_ascii_lowercase();
+        for needed in ["vcruntime", "msvcp", "ucrtbase"] {
+            let found = program.windows(needed.len()).any(|w| w == needed.as_bytes());
+            assert!(!found, "{} needs {needed}", file.display());
+        }
+    }
+}
+
 #[test]
 fn only_the_error_exit_for_a_failed_opengl_window_is_told_from_a_crash() {
     let file = r"C:\Users\x\.cargo\registry\src\index\eframe-0.37.0\src\native\glow_integration.rs";
@@ -134,7 +148,17 @@ fn loaded_modules(pid: u32) -> Vec<String> {
     // SAFETY: the snapshot is checked before use and closed at the end; `entry` has its size set
     // as the calls ask, and each name is read up to its NUL within the array.
     unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+        // Windows asks to try again when the list changes while it is read.
+        let snapshot = (0..50)
+            .map(|_| {
+                let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+                if snapshot == INVALID_HANDLE_VALUE {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                snapshot
+            })
+            .find(|&snapshot| snapshot != INVALID_HANDLE_VALUE)
+            .unwrap_or(INVALID_HANDLE_VALUE);
         assert!(snapshot != INVALID_HANDLE_VALUE, "the modules of Folio can be listed");
         let mut entry: MODULEENTRY32W = std::mem::zeroed();
         entry.dwSize = size_of::<MODULEENTRY32W>() as u32;

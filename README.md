@@ -9,14 +9,14 @@
 Open a PDF, read it, find what you need, and put its pages in order.<br>
 No account, no cloud, no ads, no waiting.
 
-[![Download for Windows](https://img.shields.io/badge/Download-Folio%201.3-015bf4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/zgriffiin/Folio/releases/latest)
+[![Download for Windows](https://img.shields.io/badge/Download-Folio%201.4-015bf4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/zgriffiin/Folio/releases/latest)
 
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![Written in Rust](https://img.shields.io/badge/Rust-1.95-b7410e?logo=rust&logoColor=white)
 ![Rendering by PDFium](https://img.shields.io/badge/rendering-PDFium-4285F4)
 ![MIT license](https://img.shields.io/badge/license-MIT-2e9d6a)
 
-<img src="docs/screenshot.png" alt="Folio with two PDFs open in tabs, page thumbnails on the left and the first page on the right" width="900">
+<img src="docs/screenshot.png" alt="Folio with two PDFs open in tabs, page thumbnails on the left, and a page with a highlight, a drawing and an open note on the right" width="900">
 
 </div>
 
@@ -61,8 +61,8 @@ How Folio stays fast:
 - **Tabs:** open several PDFs at once with Ctrl+O, by dragging files onto the window, or from the command line. Files you open from Windows Explorer open as tabs in the Folio window you used last, and that window comes to the front.
 - **Recent files:** the last 10 files are on the start screen and in the menu beside the open button. Files that no longer exist are marked as missing.
 - **Continuous scrolling** with fit to width, fit a whole page, and smooth zoom. Files open at fit page, so the whole first page shows; Settings can make them open at fit width instead.
-- **Room for the page:** no bar runs along the foot of the window. In Settings, the toolbar can move from the top to a narrow strip on the left, and the tabs from the top to a list on the right; with both moved, the pages get the window's full height, and the page number and zoom float in the bottom-right corner.
-- **Messages** appear over the foot of the pages. A message that something went wrong stays until you dismiss it, so a later message never hides it.
+- **Room for the page:** no bar runs along the foot of the window. In Settings, the toolbar can move from the top to a narrow strip on the left, and the tabs from the top to a list on the right; with both moved, the pages get the window's full height, and the page number and zoom are at the foot of the toolbar.
+- **Nothing stays over the page:** a message that something went wrong shows in a bar above the pages and stays until you dismiss it. Only short notes, such as "Saved", appear over the foot of the pages, for a few seconds.
 - **Go to a page:** click "Page N of M" or press Ctrl+G, then type a number.
 
 ### Find and copy
@@ -89,6 +89,14 @@ How Folio stays fast:
 - A drawn signature stays sharp at any zoom and in print. A save keeps the form fillable.
 - It is not a certificate-based digital signature.
 
+### Mark up
+
+- **Highlight text:** select it, then right-click and choose **Highlight**. Or open the **Mark up** bar, choose **Highlight** and drag over the text.
+- **Notes:** choose **Note**, click the place on the page, and type the note.
+- **Drawings:** choose **Draw** and draw on the page. Lines you draw on a page one after another make one drawing.
+- Click a highlight, a note or a drawing to read its comment, change it, or delete it. This also works for the ones made in other PDF programs.
+- Highlights, notes and drawings are saved as standard PDF comments, so other PDF programs show them too. They print with the page, and Undo takes each one back.
+
 ### Save safely
 
 - Ctrl+S saves and Ctrl+Shift+S saves as. Folio writes a new temporary file first and then swaps it into place, so a failed save never damages the original. The file keeps its permissions and its "downloaded from the internet" mark.
@@ -97,7 +105,7 @@ How Folio stays fast:
 
 - **Printing** (Ctrl+P) opens the Windows print dialog: all pages, the pages selected in the thumbnails, or a range such as `1-3, 7`, with your printer, copies and printer settings.
 - Folio prints what the tab shows now, edits not saved yet included. Each page is fitted to the paper and centered, on portrait or landscape paper to match its shape.
-- PDFium draws the pages straight onto the printer, so text and lines stay sharp. The window stays usable while it prints, and a box over the foot of the pages shows the progress and a Cancel button.
+- PDFium draws the pages straight onto the printer, so text and lines stay sharp. The window stays usable while it prints, and a bar above the pages shows the progress and a Cancel button.
 
 ## Keyboard shortcuts
 
@@ -120,11 +128,12 @@ How Folio stays fast:
 | Undo / redo | Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z |
 | Next / previous form field | Tab / Shift+Tab |
 | Place the signature, or drop it | Enter / Escape |
+| Put away the Highlight, Note or Draw tool | Escape |
 | Clear the selection, close search | Escape |
 
 ## Install
 
-1. Download **`Folio-setup-1.3.0.exe`** from the [latest release](https://github.com/zgriffiin/Folio/releases/latest).
+1. Download **`Folio-setup-1.4.0.exe`** from the [latest release](https://github.com/zgriffiin/Folio/releases/latest).
 2. Run it and choose to install for all users (needs admin rights) or for your Windows account only (no admin rights).
 3. On the last page, choose to open Windows Settings and click **Set default** to make Folio your PDF viewer. Windows does not let an app make itself the default.
 
@@ -156,7 +165,7 @@ To build the setup wizard, install Inno Setup 6 (`winget install --id JRSoftware
 ## Roadmap
 
 1. ✅ View, organize and print pages (this version).
-2. ✅ Form filling and signatures. Highlights, notes and ink are still to come.
+2. ✅ Form filling and signatures, highlights, notes and drawings.
 
 Not planned: exporting pages as images, an AI assistant, and OCR.
 

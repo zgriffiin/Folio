@@ -89,7 +89,9 @@ impl App {
         }
         // A PDF can have a form section with no fields in it (#44), so the bar waits for a page
         // read for the screen to show a field.
-        if (switched || std::mem::take(&mut self.fields.found))
+        // While pages are being marked up, that bar stays.
+        if !self.marking.open
+            && (switched || std::mem::take(&mut self.fields.found))
             && let Some(id) = tab
             && !self.signing.seen.contains(&id)
             && self.tab().is_some_and(|t| self.fields.any_read(t.doc.pages()))
@@ -106,6 +108,9 @@ impl App {
 
     pub(crate) fn toggle_fill_sign(&mut self) {
         self.signing.open = !self.signing.open;
+        if self.signing.open && self.marking.open {
+            self.toggle_markup();
+        }
         // The user chose, so the bar no longer opens by itself in this tab.
         if let Some(id) = self.signing.tab {
             self.signing.seen.insert(id);

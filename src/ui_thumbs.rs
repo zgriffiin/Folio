@@ -7,8 +7,8 @@ use crate::textures::{Priority, widest_render};
 use crate::theme::{self, Palette};
 use crate::widgets;
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Frame, Id, LayerId, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Ui,
-    WidgetInfo, pos2, vec2,
+    self, Align2, Color32, CornerRadius, FontId, Frame, Id, LayerId, Margin, Order, Pos2, Rect, RichText, Sense,
+    Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use egui::DragAndDrop;
 
@@ -30,7 +30,25 @@ pub fn sidebar(app: &mut App, ui: &mut Ui, p: &Palette) {
         .default_size(210.0)
         .size_range(150.0..=380.0)
         .frame(Frame::new().fill(theme::canvas(p)))
-        .show(ui, |ui| thumbnails(app, ui, p));
+        .show(ui, |ui| {
+            selection_count(app, ui, p);
+            thumbnails(app, ui, p);
+        });
+}
+
+/// How many pages are selected, at the foot of the list, while any are.
+fn selection_count(app: &App, ui: &mut Ui, p: &Palette) {
+    let count = app.tab().map_or(0, |t| t.selection.len());
+    if count == 0 {
+        return;
+    }
+    egui::Panel::bottom("selection-count")
+        .resizable(false)
+        .frame(Frame::new().fill(p.surface).inner_margin(Margin::symmetric(12, 6)))
+        .show(ui, |ui| {
+            let text = format!("{count} page{} selected", plural(count));
+            ui.vertical_centered(|ui| ui.label(RichText::new(text).size(12.0).color(p.text)));
+        });
 }
 
 fn layout(app: &App, tab: &Tab, width: f32) -> Vec<Slot> {

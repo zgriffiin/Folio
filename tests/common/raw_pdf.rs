@@ -26,3 +26,12 @@ pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     out.extend(b"\nendstream");
     out
 }
+
+/// Whether the PDF `bytes` holds `text`, in its streams too, which PDFium compresses.
+pub fn contains(bytes: &[u8], text: &[u8]) -> bool {
+    let mut doc = lopdf::Document::load_mem(bytes).unwrap();
+    doc.decompress();
+    let mut unpacked = Vec::new();
+    doc.save_to(&mut unpacked).unwrap();
+    unpacked.windows(text.len()).any(|w| w == text)
+}

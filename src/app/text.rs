@@ -40,7 +40,7 @@ impl App {
         self.frame += 1;
     }
 
-    /// Pages whose text must stay cached: those a copy or a press waits for, and those the
+    /// Pages whose text must stay cached: those a copy, a highlight or a press waits for, and those the
     /// search has asked for.
     fn protected_pages(&self) -> HashSet<Key> {
         let mut keep = HashSet::new();
@@ -48,7 +48,11 @@ impl App {
             let pages = tab.doc.pages();
             let waiting = [tab.waiting.anchor, tab.waiting.focus].into_iter().flatten();
             let mut positions: Vec<usize> = waiting.map(|spot| spot.page).collect();
-            if let Some(selection) = tab.text_selection.as_ref().filter(|_| self.copy_waits_on(tab.id)) {
+            if let Some(selection) = tab
+                .text_selection
+                .as_ref()
+                .filter(|_| self.copy_waits_on(tab.id) || self.marking.waits_on(tab.id))
+            {
                 let (first, last) = copy_span(selection, pages.len());
                 positions.extend(first..=last);
             }

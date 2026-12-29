@@ -2,7 +2,8 @@
 
 use crate::theme::{self, Palette};
 use eframe::egui::{
-    self, Color32, CornerRadius, FontId, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, vec2,
+    self, Align, Color32, CornerRadius, FontId, Layout, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui,
+    WidgetInfo, vec2,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -76,6 +77,20 @@ pub fn icon_button(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> Respo
 /// A square icon button that looks pressed while `on`, as `toggle_button` does.
 pub fn icon_toggle(ui: &mut Ui, icon: &str, label: &str, on: bool) -> Response {
     icon_widget(ui, icon, label, true, Some(on))
+}
+
+/// The row of a tool bar, which wraps, with a button at the right end that closes the bar. True
+/// when that button, named `close`, was clicked.
+pub fn closable_row(ui: &mut Ui, close: &str, content: impl FnOnce(&mut Ui)) -> bool {
+    ui.horizontal_top(|ui| {
+        let size = vec2(ui.available_width() - 40.0, ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center).with_main_wrap(true), content);
+        ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+            icon_button(ui, theme::icon::CLOSE, close, true).clicked()
+        })
+        .inner
+    })
+    .inner
 }
 
 /// An icon button; `on` is `Some` for one that stays pressed.

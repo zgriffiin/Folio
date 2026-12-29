@@ -3,6 +3,7 @@
 
 pub mod fake_print;
 pub mod form;
+pub mod marking;
 pub mod process;
 pub mod raw_pdf;
 

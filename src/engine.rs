@@ -5,6 +5,7 @@
 
 mod build;
 pub mod form;
+pub mod markup;
 mod objects;
 mod park;
 mod print;
@@ -13,6 +14,7 @@ mod stamp;
 mod text;
 
 pub use form::{Change, Field, FieldKind, Fill, FillValue};
+pub use markup::{MadeMarkup, Markup, MarkupChange, MarkupJob, MarkupKind, NewMarkup, Shape, Way};
 pub use spots::{Spot, SpotKind, fit};
 pub use stamp::Stamp;
 
@@ -22,7 +24,7 @@ use pdfium_render::prelude::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// Page size in points (1/72 inch), as the page is shown before any extra rotation.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,6 +113,15 @@ fn describe(error: &PdfiumError) -> String {
     }
 }
 
+fn page_sizes(doc: &PdfDocument<'_>) -> Result<Vec<PageSize>, String> {
+    let sizes = doc.pages().page_sizes().map_err(|e| describe(&e))?;
+    let size = |r: &PdfRect| PageSize {
+        width: r.width().value,
+        height: r.height().value,
+    };
+    Ok(sizes.iter().map(size).collect())
+}
+
 fn quarter_turns(rotation: PdfPageRenderRotation) -> u8 {
     match rotation {
         PdfPageRenderRotation::None => 0,
@@ -129,10 +140,19 @@ fn rotation(turns: u8) -> PdfPageRenderRotation {
     }
 }
 
+/// A loaded PDF, and the bytes that PDFium reads it from.
+struct Loaded {
+    /// Before `bytes`, so that it is dropped first: it reads from them.
+    doc: PdfDocument<'static>,
+    bytes: Arc<Vec<u8>>,
+    /// PDFium has put something in the PDF that `bytes` do not have.
+    added_to: bool,
+}
+
 /// All loaded source PDFs.
 pub struct Library {
     pdfium: &'static Pdfium,
-    docs: HashMap<SourceId, PdfDocument<'static>>,
+    docs: HashMap<SourceId, Loaded>,
     next_id: SourceId,
     /// Copies of source PDFs that a print job prints form pages from (`print.rs`).
     print_copies: RefCell<HashMap<SourceId, PdfDocument<'static>>>,
@@ -183,25 +203,42 @@ impl Library {
     }
 
     pub fn open_bytes(&mut self, bytes: Vec<u8>) -> Result<Opened, String> {
-        let doc = self
-            .pdfium
-            .load_pdf_from_byte_vec(bytes, None)
-            .map_err(|e| describe(&e))?;
-        let sizes = doc
-            .pages()
-            .page_sizes()
-            .map_err(|e| describe(&e))?
-            .iter()
-            .map(|r| PageSize {
-                width: r.width().value,
-                height: r.height().value,
-            })
-            .collect();
-        let form = doc.form().is_some();
+        let loaded = self.load(bytes)?;
+        let sizes = page_sizes(&loaded.doc)?;
+        let form = loaded.doc.form().is_some();
         let id = self.next_id;
         self.next_id += 1;
-        self.docs.insert(id, doc);
+        self.docs.insert(id, loaded);
         Ok(Opened { id, sizes, form })
+    }
+
+    fn load(&self, bytes: Vec<u8>) -> Result<Loaded, String> {
+        let bytes = Arc::new(bytes);
+        // SAFETY: the bytes stay where they are and as they are for as long as an `Arc` holds them,
+        // because nothing changes what is in it. `Loaded` holds one longer than its `doc`.
+        let shared: &'static [u8] = unsafe { std::slice::from_raw_parts(bytes.as_ptr(), bytes.len()) };
+        let doc = self
+            .pdfium
+            .load_pdf_from_byte_slice(shared, None)
+            .map_err(|e| describe(&e))?;
+        Ok(Loaded {
+            doc,
+            bytes,
+            added_to: false,
+        })
+    }
+
+    /// The bytes of source `id` as it is now.
+    fn current_bytes(&self, id: SourceId) -> Result<Arc<Vec<u8>>, String> {
+        match self.docs.get(&id) {
+            Some(loaded) if !loaded.added_to => Ok(loaded.bytes.clone()),
+            _ => self.source(id)?.save_to_bytes().map(Arc::new).map_err(|e| describe(&e)),
+        }
+    }
+
+    /// The page sizes of source `id`.
+    fn sizes(&self, id: SourceId) -> Result<Vec<PageSize>, String> {
+        page_sizes(self.source(id)?)
     }
 
     pub fn close(&mut self, id: SourceId) {
@@ -215,6 +252,7 @@ impl Library {
     fn source(&self, id: SourceId) -> Result<&PdfDocument<'static>, String> {
         self.docs
             .get(&id)
+            .map(|loaded| &loaded.doc)
             .ok_or_else(|| "The source PDF is no longer loaded.".to_string())
     }
 

@@ -1,6 +1,6 @@
 //! The toolbar. On top (the default), it shares one row with the tabs when they are on top. On
-//! the left, the editing tools stack in a narrow strip, the tabs on top get the row to
-//! themselves, and the page number and zoom float over the pages (`ui_float::view_box`).
+//! the left, the editing tools stack in a narrow strip, with the page number and zoom at its
+//! foot, and the tabs on top get the row to themselves.
 
 use crate::app::{Action, App, Tab, Zoom};
 use crate::doc::Edit;
@@ -10,7 +10,7 @@ use crate::widgets::{icon_button, icon_toggle, separator, toggle_button};
 use crate::{ui_goto, ui_tabs};
 use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Ui};
 
-pub(crate) enum Item {
+enum Item {
     Tool {
         icon: &'static str,
         label: String,
@@ -23,13 +23,18 @@ pub(crate) enum Item {
     BlankPage {
         enabled: bool,
     },
-    /// The button that shows the Fill & Sign bar; `open` while it is shown.
-    FillSign {
+    /// A button that shows a bar, `open` while it is shown. With `text`, the toolbar on top shows
+    /// the name instead of the icon.
+    Bar {
+        name: &'static str,
+        icon: &'static str,
+        text: bool,
         open: bool,
+        action: Action,
     },
-    /// "Page N of M", which opens the box for typing a page number, and the longest such text
-    /// for the document, which sets its width.
-    Page(String, String),
+    /// The number of the current page and how many pages there are. It opens the box for typing
+    /// a page number.
+    Page(usize, usize),
     /// A spinner while Folio is opening, saving or changing something. Its place stays when it
     /// is not shown, so the tabs beside the toolbar never move.
     Busy(bool),
@@ -44,9 +49,11 @@ fn tool(icon: &'static str, label: impl Into<String>, enabled: bool, action: Act
     }
 }
 
-/// Save, print, undo, redo, the tools that act on selected pages, and the Fill & Sign button.
-/// `can_print` is false while a print job runs; `fill_sign` is true while the bar is open.
-fn edit_tools(tab: &Tab, can_print: bool, fill_sign: bool) -> Vec<Item> {
+/// Save, print, undo, redo, the tools that act on selected pages, and the buttons of the
+/// Fill & Sign and Mark up bars.
+fn edit_tools(app: &App, tab: &Tab) -> Vec<Item> {
+    // A line just drawn can be taken back before the drawing is in the PDF.
+    let can_undo = tab.doc.can_undo() || app.marking.has_lines();
     let selected = tab.selected();
     let has_selection = !selected.is_empty();
     // Buttons that act on selected pages say why they are unavailable.
@@ -66,9 +73,9 @@ fn edit_tools(tab: &Tab, can_print: bool, fill_sign: bool) -> Vec<Item> {
     };
     vec![
         tool(icon::SAVE, "Save (Ctrl+S). Save as: Ctrl+Shift+S", true, Action::Save),
-        tool(icon::PRINT, "Print (Ctrl+P)", can_print, Action::Print),
+        tool(icon::PRINT, "Print (Ctrl+P)", app.can_print(), Action::Print),
         Item::Separator,
-        tool(icon::UNDO, "Undo (Ctrl+Z)", tab.doc.can_undo(), Action::Undo),
+        tool(icon::UNDO, "Undo (Ctrl+Z)", can_undo, Action::Undo),
         tool(icon::REDO, "Redo (Ctrl+Y)", tab.doc.can_redo(), Action::Redo),
         Item::Separator,
         page_tool(icon::ROTATE_LEFT, "Rotate left 90° (Ctrl+Shift+R)", rotate(-1)),
@@ -85,24 +92,31 @@ fn edit_tools(tab: &Tab, can_print: bool, fill_sign: bool) -> Vec<Item> {
         ),
         Item::BlankPage { enabled: has_selection },
         Item::Separator,
-        Item::FillSign { open: fill_sign },
+        Item::Bar {
+            name: "Fill & Sign",
+            icon: icon::FILL_SIGN,
+            text: true,
+            open: app.signing.open,
+            action: Action::ToggleFillSign,
+        },
+        Item::Bar {
+            name: "Mark up",
+            icon: icon::MARK_UP,
+            text: false,
+            open: app.marking.open,
+            action: Action::ToggleMarkup,
+        },
     ]
 }
 
-/// The spinner while busy, and "Page N of M".
-pub(crate) fn page_items(app: &App, tab: &Tab) -> Vec<Item> {
+/// The spinner while busy, and the page number.
+fn page_items(app: &App, tab: &Tab) -> Vec<Item> {
     let n = tab.doc.len();
-    vec![
-        Item::Busy(app.is_busy()),
-        Item::Page(
-            format!("Page {} of {n}", (tab.current + 1).min(n)),
-            format!("Page {n} of {n}"),
-        ),
-    ]
+    vec![Item::Busy(app.is_busy()), Item::Page((tab.current + 1).min(n), n)]
 }
 
 /// Zoom out, the zoom, zoom in, fit width and fit page.
-pub(crate) fn zoom_items(tab: &Tab) -> Vec<Item> {
+fn zoom_items(tab: &Tab) -> Vec<Item> {
     let scale = tab.zoom.scale(tab.shown_scale);
     vec![
         tool(icon::ZOOM_OUT, "Zoom out (Ctrl+Minus)", true, Action::ZoomBy(0.8)),
@@ -137,7 +151,7 @@ fn view_tools(app: &App, tab: &Tab) -> Vec<Item> {
 }
 
 /// Draws `items` in the direction of `ui`'s layout.
-pub(crate) fn draw(ui: &mut Ui, p: &Palette, items: impl Iterator<Item = Item>, actions: &mut Vec<Action>) {
+fn draw(ui: &mut Ui, p: &Palette, items: impl Iterator<Item = Item>, actions: &mut Vec<Action>) {
     let vertical = !ui.layout().main_dir().is_horizontal();
     for item in items {
         match item {
@@ -152,22 +166,33 @@ pub(crate) fn draw(ui: &mut Ui, p: &Palette, items: impl Iterator<Item = Item>, 
                 }
             }
             Item::Text(text) => {
-                ui.add_sized([48.0, 32.0], egui::Label::new(RichText::new(text).color(p.text_weak)));
+                let (size, text) = if vertical {
+                    ([32.0, 24.0], RichText::new(text).size(12.0))
+                } else {
+                    ([48.0, 32.0], RichText::new(text))
+                };
+                ui.add_sized(size, egui::Label::new(text.color(p.text_weak)));
             }
             Item::Separator => separator(ui, p),
             Item::BlankPage { enabled } => blank_page_menu(ui, enabled, actions),
-            Item::FillSign { open } => {
-                let clicked = if vertical {
-                    icon_toggle(ui, icon::FILL_SIGN, "Fill & Sign", open).clicked()
+            Item::Bar {
+                name,
+                icon,
+                text,
+                open,
+                action,
+            } => {
+                let button = if text && !vertical {
+                    toggle_button(ui, name, open)
                 } else {
-                    toggle_button(ui, "Fill & Sign", open).clicked()
+                    icon_toggle(ui, icon, name, open)
                 };
-                if clicked {
-                    actions.push(Action::ToggleFillSign);
+                if button.clicked() {
+                    actions.push(action);
                 }
             }
-            Item::Page(text, widest) => {
-                if ui_goto::page_indicator(ui, p, &text, &widest) {
+            Item::Page(page, count) => {
+                if ui_goto::page_indicator(ui, p, (page, count), vertical) {
                     actions.push(Action::OpenGoTo);
                 }
             }
@@ -223,7 +248,7 @@ pub fn header(app: &mut App, ui: &mut Ui, p: &Palette) {
         }
         return;
     }
-    let (edit, view) = (edit_tools(tab, app.can_print(), app.signing.open), view_tools(app, tab));
+    let (edit, view) = (edit_tools(app, tab), view_tools(app, tab));
     let mut actions = Vec::new();
     egui::Panel::top("header").frame(bar_frame(p)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -301,29 +326,51 @@ fn tools_alone(ui: &mut Ui, p: &Palette, (edit, view): (Vec<Item>, Vec<Item>), a
     .inner
 }
 
-/// The toolbar on the left: the editing tools, then the settings. It scrolls in a window too
-/// short for all of them.
+/// The toolbar on the left: the editing tools and the settings, and at its foot the page number
+/// and zoom. It scrolls in a window too short for all of them.
 pub fn left_strip(app: &mut App, ui: &mut Ui, p: &Palette) {
     let Some(tab) = app.tab() else { return };
     if app.settings.toolbar_at != ToolbarAt::Left {
         return;
     }
-    let mut tools = edit_tools(tab, app.can_print(), app.signing.open);
+    let mut tools = edit_tools(app, tab);
     tools.extend([Item::Separator, settings_tool()]);
+    let mut foot = vec![Item::Separator];
+    foot.extend(page_items(app, tab));
+    foot.extend(zoom_items(tab));
     let mut actions = Vec::new();
     egui::Panel::left("toolbar")
         .resizable(false)
         .exact_size(48.0)
-        .frame(bar_frame(p).inner_margin(Margin::symmetric(8, 6)))
+        .frame(bar_frame(p).inner_margin(Margin::symmetric(2, 6)))
         .show(ui, |ui| {
+            let view = ui.available_height();
             egui::ScrollArea::vertical()
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     ui.with_layout(Layout::top_down(Align::Center), |ui| {
-                        draw(ui, p, tools.into_iter(), &mut actions);
+                        strip_items(ui, p, (tools, foot), view, &mut actions);
                     });
                 });
         });
     app.actions.extend(actions);
+}
+
+/// The tools, and `foot` at the bottom of a strip `view` high, or below the tools when they
+/// leave too little room.
+fn strip_items(ui: &mut Ui, p: &Palette, (tools, foot): (Vec<Item>, Vec<Item>), view: f32, actions: &mut Vec<Action>) {
+    let start = ui.cursor().top();
+    draw(ui, p, tools.into_iter(), actions);
+    // The height of the foot, measured when it was last drawn.
+    let id = egui::Id::unique("toolbar-foot");
+    let known = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    ui.add_space((view - (ui.cursor().top() - start) - known).max(0.0));
+    let top = ui.cursor().top();
+    draw(ui, p, foot.into_iter(), actions);
+    let height = ui.cursor().top() - top;
+    if (height - known).abs() > 0.5 {
+        ui.ctx().data_mut(|d| d.insert_temp(id, height));
+        ui.ctx().request_repaint();
+    }
 }

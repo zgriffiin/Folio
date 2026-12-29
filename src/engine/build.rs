@@ -7,35 +7,69 @@
 
 use super::{Library, describe, objects, quarter_turns, rotation};
 use crate::doc::{PageRef, SourceId};
-use lopdf::ObjectId;
 use pdfium_render::prelude::*;
 use std::collections::HashSet;
 use std::os::raw::{c_int, c_ulong};
 
-/// A built PDF, and the annotations of the pages it removed, when it removed any.
-type Arranged = (PdfDocument<'static>, Option<HashSet<ObjectId>>);
+/// A PDF whose pages were put in order in a copy of a whole form.
+struct Arranged {
+    pdf: PdfDocument<'static>,
+    /// For each page, whether it was in the form from the start.
+    in_place: Vec<bool>,
+    /// What the pages taken out had, when any was.
+    removed: Option<objects::Removed>,
+}
 
 impl Library {
     /// Builds a new PDF from the page list and returns its bytes.
     pub fn build(&self, pages: &[PageRef]) -> Result<Vec<u8>, String> {
-        let base = self.form_source(pages);
-        let (out, removed) = match base {
-            Some(base) => self.arranged_copy(base, pages)?,
-            None => (self.imported(pages)?, None),
+        let Some(base) = self.form_source(pages) else {
+            return self.turned_bytes(&self.imported(pages)?, pages);
         };
+        let Arranged { pdf, in_place, removed } = self.arranged_copy(base, pages)?;
+        let bytes = self.turned_bytes(&pdf, pages)?;
+        drop(pdf);
+        // PDFium leaves the removed pages' form fields in the file, and the fields of pages from
+        // other forms out of it; lopdf puts both right.
+        let copied = self.copied_forms(base, pages);
+        objects::finish(bytes, &in_place, removed.as_ref(), &copied).map_err(|error| {
+            format!("Could not take the removed pages' form fields out of the PDF, so it was not saved. {error}")
+        })
+    }
+
+    /// The bytes of `out`, with the extra turns of `pages`, which are its pages.
+    fn turned_bytes(&self, out: &PdfDocument<'static>, pages: &[PageRef]) -> Result<Vec<u8>, String> {
         for (i, page) in pages.iter().enumerate().filter(|(_, p)| p.turns != 0) {
             let mut pdf_page = out.pages().get(i as PdfPageIndex).map_err(|e| describe(&e))?;
             let own = pdf_page.rotation().map_err(|e| describe(&e))?;
             pdf_page.set_rotation(rotation(quarter_turns(own) + page.turns));
         }
-        let bytes = out.save_to_bytes().map_err(|e| describe(&e))?;
-        let Some(removed) = removed else {
-            return Ok(bytes);
-        };
-        // The removed pages' form fields would still be in the file; lopdf takes them out.
-        objects::without_removed_pages(&bytes, pages.len(), &removed).map_err(|error| {
-            format!("Could not take the removed pages' form fields out of the PDF, so it was not saved. {error}")
-        })
+        out.save_to_bytes().map_err(|e| describe(&e))
+    }
+
+    /// The other forms that `pages` come from, with the places of their pages.
+    fn copied_forms(&self, base: SourceId, pages: &[PageRef]) -> Vec<objects::Copied> {
+        let mut forms: Vec<(SourceId, Vec<(usize, u32)>)> = Vec::new();
+        for (position, page) in pages.iter().enumerate() {
+            if page.source == base || !self.has_form(page.source) {
+                continue;
+            }
+            match forms.iter_mut().find(|(s, _)| *s == page.source) {
+                Some((_, places)) => places.push((position, page.index)),
+                None => forms.push((page.source, vec![(position, page.index)])),
+            }
+        }
+        let copied = forms.into_iter().filter_map(|(source, pages)| {
+            let doc = self.source(source).ok()?;
+            let bytes = doc.save_to_bytes().ok()?;
+            let count = doc.pages().len() as usize;
+            Some(objects::Copied { bytes, count, pages })
+        });
+        copied.collect()
+    }
+
+    fn has_form(&self, source: SourceId) -> bool {
+        self.source(source).is_ok_and(|d| d.form().is_some())
     }
 
     /// The source with a form that gives the most pages, if any source has a form.
@@ -49,7 +83,7 @@ impl Library {
         }
         counts
             .into_iter()
-            .filter(|(s, _)| self.docs.get(s).is_some_and(|d| d.form().is_some()))
+            .filter(|(s, _)| self.has_form(*s))
             .max_by_key(|&(_, n)| n)
             .map(|(s, _)| s)
     }
@@ -76,26 +110,27 @@ impl Library {
     }
 
     /// A copy of the whole source `base`, with the pages of the list in order and its other
-    /// pages removed, and, when any was, the annotations those pages had. A page of `base` that
-    /// shows twice, and pages of other sources, are copied in.
+    /// pages removed. A page of `base` that shows twice, and pages of other sources, are copied in.
     fn arranged_copy(&self, base: SourceId, pages: &[PageRef]) -> Result<Arranged, String> {
         let bytes = self.source(base)?.save_to_bytes().map_err(|e| describe(&e))?;
         // Moving a page puts it straight under the top of the page list, so it would lose what
         // it takes from the page list.
-        let (bytes, page_annots) = objects::arranged_base(bytes);
-        let mut out = self
+        let kept: HashSet<u32> = pages.iter().filter(|p| p.source == base).map(|p| p.index).collect();
+        let (bytes, gone) = objects::arranged_base(bytes, &kept);
+        let mut pdf = self
             .pdfium
             .load_pdf_from_byte_vec(bytes, None)
             .map_err(|e| describe(&e))?;
-        let mut used = vec![false; out.pages().len() as usize];
-        let order = self.ordered(&mut out, base, pages, &mut used)?;
-        let removed = used.contains(&false).then(|| {
-            let unused = used.iter().zip(&page_annots).filter(|(used, _)| !**used);
-            unused.flat_map(|(_, annots)| annots.iter().copied()).collect()
-        });
-        self.keep_in_order(&mut out, &order)
-            .then_some((out, removed))
-            .ok_or_else(|| "Could not put the pages in order.".to_string())
+        let mut used = vec![false; pdf.pages().len() as usize];
+        let order = self.ordered(&mut pdf, base, pages, &mut used)?;
+        if !self.keep_in_order(&mut pdf, &order) {
+            return Err("Could not put the pages in order.".into());
+        }
+        Ok(Arranged {
+            pdf,
+            in_place: order.iter().map(|&i| (i as usize) < used.len()).collect(),
+            removed: used.contains(&false).then_some(gone),
+        })
     }
 
     /// Where each page of the list is in `out`: a page of `base` not used yet is used in place,

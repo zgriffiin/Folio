@@ -58,6 +58,7 @@ fn start_signing(pdf: PathBuf, test: &str, with_signers: bool) -> Harness<'stati
     }
     let mut harness = start_with(vec![pdf], Some(dir.join("settings.txt")));
     wait_until(&mut harness, "the signers to load", |h| h.state().signers().is_some());
+    wait_for(&mut harness, "Fill & Sign");
     harness
 }
 

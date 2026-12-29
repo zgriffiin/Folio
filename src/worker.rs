@@ -8,21 +8,23 @@
 //! print job.
 
 mod background;
+mod change;
 mod print;
 
 pub use print::PrintEnd;
 
 use background::Background;
+use change::Making;
 
 use crate::doc::{PageRef, SourceId};
-use crate::engine::{Change, Field, Library, Opened, PageSize, Spot};
+use crate::engine::{Change, Field, Library, MadeMarkup, Markup, Opened, PageSize, Spot};
 use crate::print::Printer;
 use crate::text::PageText;
 use eframe::egui::ColorImage;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 /// A page render at a pixel width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -52,6 +54,11 @@ pub enum Command {
         source: SourceId,
         index: u32,
     },
+    /// Read the highlights, notes and drawings of a page.
+    Markups {
+        source: SourceId,
+        index: u32,
+    },
     /// Find the places to sign on a page.
     Spots {
         source: SourceId,
@@ -62,6 +69,11 @@ pub enum Command {
         tab: u64,
         source: SourceId,
         change: Change,
+    },
+    /// The thread that makes a change to markups is done.
+    Made {
+        making: Making,
+        made: Result<MadeMarkup, String>,
     },
     /// Make a one-page blank PDF of `size`, to insert at `place` in tab `tab`.
     Blank {
@@ -138,6 +150,11 @@ pub enum Reply {
         index: u32,
         result: Result<Vec<Spot>, String>,
     },
+    Markups {
+        source: SourceId,
+        index: u32,
+        result: Result<Vec<Markup>, String>,
+    },
     /// The changed copy of source `from` that tab `tab` asked for.
     Changed {
         tab: u64,
@@ -160,7 +177,8 @@ struct Renders {
 }
 
 pub struct Worker {
-    commands: Sender<Command>,
+    /// Shared with the threads that make changes. The worker ends when nobody holds it.
+    commands: Arc<Sender<Command>>,
     replies: Receiver<Reply>,
     renders: Arc<Mutex<Renders>>,
     last_wanted: Vec<RenderKey>,
@@ -170,6 +188,8 @@ impl Worker {
     /// Starts the worker thread. `notify` is called whenever a result is ready.
     pub fn start(notify: impl Fn() + Send + 'static) -> Result<Self, String> {
         let (commands, command_rx) = channel();
+        let commands = Arc::new(commands);
+        let back = Arc::downgrade(&commands);
         let (reply_tx, replies) = channel();
         let (ready_tx, ready_rx) = channel();
         let renders = Arc::new(Mutex::new(Renders::default()));
@@ -179,7 +199,7 @@ impl Worker {
             .spawn(move || match Library::new() {
                 Ok(library) => {
                     let _ = ready_tx.send(Ok(()));
-                    run(library, &command_rx, &reply_tx, &shared, &notify);
+                    run(library, (&command_rx, back), &reply_tx, &shared, &notify);
                 }
                 Err(error) => {
                     let _ = ready_tx.send(Err(error));
@@ -227,12 +247,12 @@ impl Worker {
 
 fn run(
     mut library: Library,
-    commands: &Receiver<Command>,
+    (commands, back): (&Receiver<Command>, Weak<Sender<Command>>),
     replies: &Sender<Reply>,
     renders: &Mutex<Renders>,
     notify: &dyn Fn(),
 ) {
-    let mut background = Background::default();
+    let mut background = Background::new(back);
     loop {
         loop {
             match commands.try_recv() {
@@ -306,10 +326,12 @@ fn handle(library: &mut Library, command: Command, replies: &Sender<Reply>, noti
             }
             return;
         }
-        // Page reads and print jobs go to `Background`.
+        // Page reads, changes to markups and print jobs go to `Background`.
         Command::Text { .. }
         | Command::Fields { .. }
         | Command::Spots { .. }
+        | Command::Markups { .. }
+        | Command::Made { .. }
         | Command::Print { .. }
         | Command::Park(_)
         | Command::Wake => return,

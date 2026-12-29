@@ -5,7 +5,7 @@ mod common;
 
 use common::raw_pdf::{raw_pdf, stream};
 use folio::doc::PageRef;
-use folio::engine::{Library, PageSize};
+use folio::engine::{Change, Library, MarkupChange, NewMarkup, PageSize, Shape};
 use folio::worker::{Command, PrintEnd, Reply, Worker};
 use std::time::{Duration, Instant};
 
@@ -315,6 +315,30 @@ fn print_cases() -> Vec<(&'static str, Vec<u8>, Ink)> {
     ]
 }
 
+/// A black box, with a highlight that Folio put over the whole page: it must print see-through.
+fn highlighted_pdf(dir: &std::path::Path) -> Vec<u8> {
+    let mut lib = Library::new().unwrap();
+    let boxed = raw_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+        b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+        &stream("", b"0 g 306 0 306 396 re f"),
+    ]);
+    let source = lib.open_bytes(boxed).unwrap().id;
+    let all = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(612.0, 792.0));
+    let new = NewMarkup {
+        index: 0,
+        shape: Shape::Highlight(vec![all]),
+        text: String::new(),
+    };
+    let marked = lib
+        .change(source, &Change::Markup(MarkupChange::Add(vec![new])))
+        .unwrap();
+    let file = dir.join("highlighted.pdf");
+    lib.save(&[PageRef::new(marked.id, 0)], &file).unwrap();
+    std::fs::read(file).unwrap()
+}
+
 /// Issue #32: flattening a form page for printing changed entries that the page shares. A page
 /// that took its resources from the page list lost them, and a field drawn into a contents list
 /// that two pages share printed on both pages.
@@ -383,7 +407,12 @@ fn pages_print_as_the_screen_shows_them() {
     let cases = print_cases()
         .into_iter()
         .map(|(name, pdf, ink)| (name, pdf, vec![ink]))
-        .chain(shared_entry_cases());
+        .chain(shared_entry_cases())
+        .chain([(
+            "a highlight over a black box",
+            highlighted_pdf(&dir),
+            vec![(Some((true, true)), false)],
+        )]);
     let (mut pages, mut expected) = (Vec::new(), Vec::new());
     for (i, (name, pdf, inks)) in cases.enumerate() {
         let file = dir.join(format!("case{i}.pdf"));

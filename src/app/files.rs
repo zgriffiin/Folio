@@ -78,6 +78,7 @@ impl App {
 
     /// `Err(None)` means the user cancelled the file dialog; `Err(Some(_))` explains a problem.
     fn start_save(&mut self, id: u64, choose_path: bool) -> Result<(), Option<String>> {
+        self.finish_markup();
         let tab = self.tabs.iter().find(|t| t.id == id).ok_or(None)?;
         let path = match (&tab.path, choose_path) {
             (Some(path), false) => path.clone(),
@@ -85,8 +86,8 @@ impl App {
         };
         let pages = tab.doc.pages().to_vec();
         self.saving.entry(id).or_default().push_back(pages.clone());
-        if self.changes.has(id) {
-            // A field or signature is still being put in; the save waits for it.
+        if self.changing(id) {
+            // A field, signature or markup is still being put in; the save waits for it.
             self.changes.save_later(id, path);
         } else {
             self.worker.send(Command::Save { tab: id, pages, path });
@@ -124,12 +125,15 @@ impl App {
         };
         self.tabs.remove(index);
         self.signing.signed.close_tab(id);
+        self.marking.close_tab(id);
         // Saves that waited for the tab's changes will not run now.
-        let waiting = self.changes.close_tab(id);
+        let (waiting, copies) = self.changes.close_tab(id);
         self.forget_waiting_saves(id, waiting);
         if self.active > index || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }
+        // Pages the user copied out of the tab are kept, as they are now.
+        self.copy_all(copies);
         self.release_unused_sources();
     }
 
@@ -138,9 +142,11 @@ impl App {
         let mut used: HashSet<SourceId> = self.tabs.iter().flat_map(|t| t.doc.sources()).collect();
         // A print job still needs the pages it prints.
         used.extend(self.printing.iter().flat_map(|p| p.sources.iter().copied()));
+        used.extend(self.changes.copied_sources());
         self.texts.retain_sources(&used);
         self.retain_field_sources(&used);
         self.retain_spot_sources(&used);
+        self.retain_markup_sources(&used);
         self.signing.signed.retain_sources(&used);
         let unused: Vec<SourceId> = self.sizes.keys().filter(|id| !used.contains(id)).copied().collect();
         if unused.is_empty() {
@@ -223,9 +229,11 @@ impl App {
     /// Closes the window once every save and the print job have finished. Unless `discard` is
     /// set, it asks again if a document still has unsaved changes at that point.
     pub(crate) fn quit(&mut self, ctx: &egui::Context, discard: bool) {
+        if !discard {
+            self.finish_markup();
+        }
         if self.work_running() {
             self.quit_after_saves = Some(discard);
-            self.tell(self.quit_wait_text(), false);
             return;
         }
         self.quit_after_saves = None;

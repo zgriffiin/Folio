@@ -49,7 +49,7 @@ impl App {
         // A field or signature still being put in prints too: the print waits for it.
         self.finish_editing(true);
         if let Some(id) = self.tab().map(|t| t.id)
-            && self.changes.has(id)
+            && self.changing(id)
         {
             self.print_after_changes = Some(id);
             return;

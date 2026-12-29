@@ -3,8 +3,8 @@
 
 use crate::app::{Action, App};
 use crate::engine::SpotKind;
-use crate::theme::{Palette, icon};
-use crate::widgets::icon_button;
+use crate::theme::Palette;
+use crate::widgets::closable_row;
 use eframe::egui::{
     self, Button, Color32, ComboBox, FontId, Frame, Margin, RichText, Role, Sense, Stroke, Ui, WidgetInfo, vec2,
 };
@@ -36,7 +36,7 @@ pub fn bar(app: &mut App, ui: &mut Ui, p: &Palette) {
                 .stroke(Stroke::new(1.0, p.border)),
         )
         .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
+            let closed = closable_row(ui, "Close Fill & Sign", |ui| {
                 if let Some(names) = &names {
                     signer(ui, p, names, chosen, &mut todo);
                     ui.add_space(8.0);
@@ -45,10 +45,10 @@ pub fn bar(app: &mut App, ui: &mut Ui, p: &Palette) {
                 ui.add_space(8.0);
                 place_buttons(ui, p, &status, &mut todo);
                 ui.checkbox(&mut app.highlight_fields, "Highlight fields");
-                if icon_button(ui, icon::CLOSE, "Close Fill & Sign", true).clicked() {
-                    todo.push(Do::Close);
-                }
             });
+            if closed {
+                todo.push(Do::Close);
+            }
         });
     for action in todo {
         match action {
