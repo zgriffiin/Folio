@@ -10,6 +10,7 @@ use super::markup_cache::MarkupCache;
 use crate::doc::{Document, PageRef, SourceId};
 use crate::engine::{Change, Markup, MarkupChange, MarkupKind, NewMarkup, Shape};
 use eframe::egui::{Pos2, Rect};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkupTool {
@@ -37,16 +38,19 @@ pub struct Comment {
     pub rect: Rect,
     pub text: String,
     original: String,
+    /// Opened with the keyboard, which goes back to the markup when the box closes.
+    by_keys: bool,
     /// The box has not been drawn yet.
     pub fresh: bool,
 }
 
 impl Comment {
-    /// The position of the page of a markup that exists, and its place in the page's list.
-    pub fn place(&self) -> Option<(usize, u32)> {
+    /// The markup that gets the keyboard back: the position of its page, and its place in the
+    /// page's list.
+    pub fn gives_back(&self) -> Option<(usize, u32)> {
         match self.about {
-            About::New { .. } => None,
-            About::Existing { annot, .. } => Some((self.position, annot)),
+            About::Existing { annot, .. } if self.by_keys => Some((self.position, annot)),
+            _ => None,
         }
     }
 }
@@ -69,23 +73,25 @@ pub struct Marking {
     /// comment box was closed with the keyboard.
     pub refocus: Option<(usize, u32)>,
     drawing: Option<Drawing>,
-    /// The tab whose selected text is highlighted once its pages are read.
-    pub(super) highlight: Option<u64>,
+    /// The tabs whose selected text is highlighted once its pages are read.
+    pub(super) highlights: BTreeSet<u64>,
     /// The pointer was selecting text in the last frame.
     pub selecting: bool,
     /// The pointer is drawing a line.
     pub pen_down: bool,
+    /// A menu was open when this frame began. The key that closes it is not for the comment box.
+    pub menu_open: bool,
     pub(super) cache: MarkupCache,
 }
 
 impl Marking {
     /// Whether the text of `tab` is still needed for a highlight.
     pub fn waits_on(&self, tab: u64) -> bool {
-        self.highlight == Some(tab)
+        self.highlights.contains(&tab)
     }
 
     pub fn is_waiting(&self) -> bool {
-        self.highlight.is_some()
+        !self.highlights.is_empty()
     }
 
     /// Whether lines are drawn that undo takes back one by one.
@@ -99,7 +105,7 @@ impl Marking {
             self.comment = None;
             self.drawing = None;
         }
-        self.highlight.take_if(|t| *t == tab);
+        self.highlights.remove(&tab);
     }
 
     /// The pages of `from` in tab `tab` are now those of `to`, its changed copy.
@@ -134,7 +140,7 @@ impl App {
             self.marking.refocus = None;
             self.marking.pen_down = false;
         }
-        self.resume_highlight();
+        self.resume_highlights();
     }
 
     pub(crate) fn toggle_markup(&mut self) {
@@ -220,13 +226,13 @@ impl App {
     /// waits until the markup is in the PDF, so it takes back that one and not an earlier change.
     pub(super) fn undo(&mut self) {
         // A highlight that still waits for the text of its pages is not made at all.
-        if self.undo_line() || self.drop_highlight() {
+        let Some(tab) = self.tab().map(|t| t.id) else { return };
+        if self.undo_line() || self.drop_highlight(tab) {
             return;
         }
         self.finish_markup();
-        match self.tab().map(|t| t.id) {
-            Some(tab) if self.changes.undo_later(tab) => {}
-            _ => self.history(Document::undo),
+        if !self.changes.undo_later(tab) {
+            self.history(Document::undo);
         }
     }
 
@@ -253,12 +259,14 @@ impl App {
             rect: Rect::from_center_size(at, eframe::egui::Vec2::splat(crate::engine::markup::NOTE_SIDE)),
             text: String::new(),
             original: String::new(),
+            by_keys: false,
             fresh: true,
         });
     }
 
-    /// Opens the box with the comment of a markup on the page at `position`.
-    pub(crate) fn open_markup(&mut self, position: usize, page: PageRef, markup: &Markup) {
+    /// Opens the box with the comment of a markup on the page at `position`. `by_keys` tells
+    /// whether that was asked for with the keyboard.
+    pub(crate) fn open_markup(&mut self, position: usize, page: PageRef, markup: &Markup, by_keys: bool) {
         self.finish_markup();
         self.open_comment(Comment {
             position,
@@ -270,6 +278,7 @@ impl App {
             rect: markup.rect,
             text: markup.text.clone(),
             original: markup.text.clone(),
+            by_keys,
             fresh: true,
         });
     }

@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use egui::{Key, PointerButton, vec2};
+use egui::{Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use folio::app::{Action, App, MarkupTool};
@@ -47,6 +47,16 @@ fn type_note(harness: &mut Harness<'_, App>, text: &str) {
     harness.run_steps(2);
 }
 
+/// Opens the comment of the highlight with the pointer.
+fn click_highlight(harness: &mut Harness<'_, App>) {
+    let place = center(harness, "Highlight on page 1");
+    harness.hover_at(place);
+    harness.step();
+    button(harness, place, PointerButton::Primary, true);
+    button(harness, place, PointerButton::Primary, false);
+    wait_for(harness, "Comment");
+}
+
 /// Escape in Settings or in "Go to page" is not for the note under it.
 #[test]
 fn escape_in_another_window_keeps_the_note() {
@@ -59,6 +69,22 @@ fn escape_in_another_window_keeps_the_note() {
         harness.run_steps(1);
         assert_eq!(note_text(&harness).as_deref(), Some("Order spares"), "{name}");
     }
+}
+
+/// Escape in a menu that was opened with the keyboard closes the menu, and leaves the note.
+#[test]
+fn escape_in_a_menu_keeps_the_note() {
+    let mut harness = highlighted("box-menu-escape");
+    type_note(&mut harness, "Order spares");
+    harness.get_by_label("Recent files").focus();
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
+    harness.run_steps(3);
+    assert!(egui::Popup::is_any_open(&harness.ctx), "the menu is open");
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert!(!egui::Popup::is_any_open(&harness.ctx), "the menu is closed");
+    assert_eq!(note_text(&harness).as_deref(), Some("Order spares"));
 }
 
 /// With the toolbar and the tabs at the sides of the narrowest window, the pages are narrower than
@@ -89,6 +115,36 @@ fn highlighted_text_has_the_text_menu() {
     wait_for(&mut harness, "Copy (Ctrl+C)");
 }
 
+/// The text menu of a drawing stays while the pointer goes over it, also where it lies inside the
+/// drawing but off its line.
+#[test]
+fn the_text_menu_of_a_drawing_stays_under_the_pointer() {
+    let mut harness = highlighted("box-drawing-menu");
+    let tool = |tool| Action::ChooseMarkupTool(tool);
+    harness.state_mut().push_action(tool(Some(MarkupTool::Draw)));
+    harness.run_steps(2);
+    let points = [(100.0, 200.0), (500.0, 200.0), (500.0, 600.0)].map(|(x, y)| at(&harness, 1, x, y));
+    harness.hover_at(points[0]);
+    button(&mut harness, points[0], PointerButton::Primary, true);
+    for point in points {
+        harness.event(egui::Event::PointerMoved(point));
+        harness.step();
+    }
+    button(&mut harness, points[2], PointerButton::Primary, false);
+    harness.state_mut().push_action(tool(None));
+    wait_for(&mut harness, "Drawing on page 1");
+    let on_line = points[0] + vec2(40.0, 0.0);
+    harness.hover_at(on_line);
+    harness.step();
+    button(&mut harness, on_line, PointerButton::Secondary, true);
+    button(&mut harness, on_line, PointerButton::Secondary, false);
+    wait_for(&mut harness, "Select all text (Ctrl+A)");
+    let item = center(&harness, "Select all text (Ctrl+A)");
+    harness.hover_at(item);
+    harness.run_steps(5);
+    assert!(harness.query_by_label("Select all text (Ctrl+A)").is_some());
+}
+
 /// Closing the box with the keyboard gives the keyboard back to the highlight it was opened from.
 #[test]
 fn the_keyboard_goes_back_to_the_markup() {
@@ -106,6 +162,47 @@ fn the_keyboard_goes_back_to_the_markup() {
         assert!(harness.query_by_label("Comment").is_none(), "{keys:?} closes the box");
         assert!(harness.get_by_label("Highlight on page 1").is_focused(), "{keys:?}");
     }
+}
+
+/// After a comment that was opened with the pointer, the shortcuts work: no markup has the keyboard.
+#[test]
+fn shortcuts_work_after_a_comment_opened_with_the_pointer() {
+    let mut harness = highlighted("box-shortcuts");
+    for keys in [&[Key::Escape][..], &[Key::Tab, Key::Enter]] {
+        click_highlight(&mut harness);
+        harness.run_steps(2);
+        for &key in keys {
+            harness.key_press(key);
+            harness.run_steps(2);
+        }
+        assert!(harness.query_by_label("Comment").is_none(), "{keys:?} closes the box");
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::F);
+        wait_for(&mut harness, "Search");
+        harness.key_press(Key::Escape);
+        harness.run_steps(2);
+    }
+}
+
+/// The markup gets the keyboard back once its new comment is in the PDF, unless the user has gone
+/// on to the search box.
+#[test]
+fn the_keyboard_stays_in_the_search_box() {
+    let mut harness = highlighted("box-search");
+    harness.get_by_label("Highlight on page 1").focus();
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
+    wait_for(&mut harness, "Comment");
+    harness.event(egui::Event::Text("Check".into()));
+    harness.run_steps(2);
+    harness.key_press(Key::Tab);
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
+    harness.state_mut().push_action(Action::OpenSearch);
+    wait_until(&mut harness, "the comment", |h| {
+        !h.state().is_busy() && h.query_by_label("Highlight on page 1: Check").is_some()
+    });
+    harness.run_steps(3);
+    assert!(harness.get_by_label("Search").is_focused());
 }
 
 /// Tab goes to the markups in view, so a highlight that was scrolled away is not one of them, also

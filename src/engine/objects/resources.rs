@@ -2,7 +2,7 @@
 //! kept page can still refer to everything a removed page drew, and a save would keep it. Each kept
 //! page that shares with a removed one gets a list of its own, with what the kept pages use.
 
-use super::{Copies, failed, resolve};
+use super::{Copies, failed, resolve, size};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use std::collections::{HashMap, HashSet};
 
@@ -133,11 +133,13 @@ fn shortened(
     (removed, used): (&HashSet<ObjectId>, &HashSet<Vec<u8>>),
     copies: &mut Copies,
 ) -> Result<Dictionary, String> {
-    let list = resources_of(doc, page).and_then(|r| resolve(doc, r)?.as_dict().ok());
-    let mut list = list.ok_or_else(|| failed("a page is damaged."))?.clone();
+    let damaged = || failed("a page is damaged.");
+    let list = resources_of(doc, page).ok_or_else(damaged)?;
+    copies.count(doc, list)?;
+    let list = resolve(doc, list).and_then(|r| r.as_dict().ok());
+    let mut list = list.ok_or_else(damaged)?.clone();
     for part in PARTS {
         let Ok(things) = list.get(part) else { continue };
-        copies.count(doc, things)?;
         let Some(things) = resolve(doc, things).and_then(|p| p.as_dict().ok()) else {
             continue;
         };
@@ -152,6 +154,9 @@ fn shortened(
             .filter(stays)
             .map(|(name, thing)| (name.clone(), thing.clone()))
             .collect();
+        let things = Object::from(things);
+        // Pages often share one long list, of which each keeps only what it uses.
+        copies.add(size(&things))?;
         list.set(part, things);
     }
     Ok(list)

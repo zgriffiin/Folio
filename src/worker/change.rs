@@ -44,8 +44,8 @@ pub(super) fn start(library: &mut Library, making: Making, commands: &Weak<Sende
     })
 }
 
-/// Loads the copy that was made. A PDF that cannot be added to is written again as a whole, which
-/// is the last way there is. Returns the reply once the change is made or has failed.
+/// Loads the copy that was made. A PDF that is damaged is repaired first, which is the last way there
+/// is. Returns the reply once the change is made or has failed.
 pub(super) fn finish(
     library: &mut Library,
     making: Making,
@@ -53,8 +53,8 @@ pub(super) fn finish(
     commands: &Weak<Sender<Command>>,
 ) -> Option<Reply> {
     let result: Result<Opened, String> = made.and_then(|made| library.open_made(made));
-    if result.is_err() && making.way == Way::Append {
-        let way = Way::Rewrite;
+    if result.is_err() && making.way == Way::AsWritten {
+        let way = Way::Repaired;
         return start(library, Making { way, ..making }, commands);
     }
     Some(Reply::Changed {

@@ -74,14 +74,17 @@ pub fn comment_box(app: &mut App, ui: &Ui, shown: &[Shown], view: Rect, p: &Pale
         did = Some(Did::Finish);
     }
     // Escape can also be for a dialog, a menu or the settings that are open over the box.
-    let covered = app.dialog_open() || app.settings_window.open || Popup::is_any_open(ui.ctx());
+    let covered =
+        app.dialog_open() || app.settings_window.open || app.marking.menu_open || Popup::is_any_open(ui.ctx());
     if !covered && ui.input(|i| i.key_pressed(Key::Escape)) {
         did = Some(Did::Cancel);
     }
     if matches!(did, Some(Did::Finish | Did::Cancel))
         && ui.input(|i| !i.pointer.any_pressed() && !i.pointer.any_released())
     {
-        app.marking.refocus = app.marking.comment.as_ref().and_then(Comment::place);
+        // The box had the keyboard, and no other part of the window gets it.
+        ui.memory_mut(eframe::egui::Memory::stop_text_input);
+        app.marking.refocus = app.marking.comment.as_ref().and_then(Comment::gives_back);
     }
     match did {
         Some(Did::Finish) => app.finish_markup(),

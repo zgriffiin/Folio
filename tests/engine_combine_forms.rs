@@ -142,7 +142,9 @@ fn a_button_that_clears_fields_follows_their_new_names() {
         b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /F 4 /P 3 0 R /Rect [72 700 300 724] >>",
         b"<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (clear) /F 4 /P 3 0 R /Rect [72 650 300 674] \
           /A 6 0 R >>",
-        b"<< /S /Hide /T (name) /Next << /S /ResetForm /Fields [(name) (name.part) (other)] >> >>",
+        b"<< /S /Hide /T (name) /Next << /S /ResetForm /Fields 7 0 R >> >>",
+        b"[(name) 8 0 R (other)]",
+        b"(name.part)",
     ]);
     let mut lib = Library::new().unwrap();
     let a = lib.open_bytes(form_pdf()).unwrap().id;
@@ -156,12 +158,13 @@ fn a_button_that_clears_fields_follows_their_new_names() {
             .as_dict()
             .is_ok_and(|d| d.get(b"S").and_then(Object::as_name).is_ok_and(|s| s == b"Hide"))
     };
-    let text = |object: &Object| lopdf::decode_text_string(object).unwrap();
+    let text = |object: &Object| lopdf::decode_text_string(doc.dereference(object).unwrap().1).unwrap();
     let mut buttons: Vec<Vec<String>> = Vec::new();
     for hide in doc.objects.values().filter(kind) {
         let hide = hide.as_dict().unwrap();
         let reset = hide.get(b"Next").unwrap().as_dict().unwrap();
-        let fields = reset.get(b"Fields").unwrap().as_array().unwrap();
+        let fields = doc.dereference(reset.get(b"Fields").unwrap()).unwrap().1;
+        let fields = fields.as_array().unwrap();
         buttons.push([hide.get(b"T").unwrap()].into_iter().chain(fields).map(text).collect());
     }
     buttons.sort();

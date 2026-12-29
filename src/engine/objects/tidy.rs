@@ -5,7 +5,7 @@
 
 use super::places::Places;
 use super::tags::{Kept, keep_tags};
-use super::{MAX_DEPTH, annots, failed, form_mut, is_annotation, is_field, page_ids, resolve, resources};
+use super::{Copies, MAX_DEPTH, annots, failed, form_mut, is_annotation, is_field, page_ids, resolve, resources};
 use lopdf::{Document, Object, ObjectId};
 use std::collections::{HashMap, HashSet};
 
@@ -46,7 +46,7 @@ pub(super) fn without_removed_pages(doc: &mut Document, in_place: &[bool], remov
     }
     drop_articles(doc, &pages)?;
     let places = Places::read(doc, &kept)?;
-    clean_links(doc, &pages, in_place, &places, &shown);
+    clean_links(doc, &pages, in_place, &places, &shown)?;
     places.keep_guides(doc)?;
     let kept = Kept {
         pages: &kept,
@@ -77,7 +77,8 @@ fn clean_links(
     in_place: &[bool],
     places: &Places<'_>,
     shown: &HashSet<ObjectId>,
-) {
+) -> Result<(), String> {
+    let mut copies = Copies::default();
     let mut cleaned = HashSet::new();
     for (i, &page) in pages.iter().enumerate() {
         let own = in_place.get(i) != Some(&false);
@@ -85,21 +86,28 @@ fn clean_links(
         for id in annots(doc, list).into_iter().chain([page]) {
             // Pages may share one list.
             if cleaned.insert(id) {
-                clean(doc, id, own, places, shown);
+                clean(doc, id, own, (places, &mut copies), shown)?;
             }
         }
     }
-    if let Ok(catalog) = doc.catalog()
-        && let Some(clean) = places.without_dead(doc, catalog, true)
-        && let Ok(catalog) = doc.catalog_mut()
-    {
-        *catalog = clean;
+    let catalog = doc.catalog().map_err(failed)?;
+    if let Some(clean) = places.without_dead(doc, catalog, true, &mut copies)? {
+        *doc.catalog_mut().map_err(failed)? = clean;
     }
+    Ok(())
 }
 
 /// The work of `clean_links` on one page or annotation.
-fn clean(doc: &mut Document, id: ObjectId, own: bool, places: &Places<'_>, shown: &HashSet<ObjectId>) {
-    let Ok(dict) = doc.get_dictionary(id) else { return };
+fn clean(
+    doc: &mut Document,
+    id: ObjectId,
+    own: bool,
+    (places, copies): (&Places<'_>, &mut Copies),
+    shown: &HashSet<ObjectId>,
+) -> Result<(), String> {
+    let Ok(dict) = doc.get_dictionary(id) else {
+        return Ok(());
+    };
     let mut gone: Vec<&[u8]> = Vec::new();
     let is_gone = |key| {
         let to: Option<&Object> = dict.get(key).ok();
@@ -123,9 +131,9 @@ fn clean(doc: &mut Document, id: ObjectId, own: bool, places: &Places<'_>, shown
         gone.extend([b"StructParent".as_slice(), b"StructParents"]);
     }
     gone.retain(|key| dict.has(key));
-    let new = places.without_dead(doc, dict, own);
+    let new = places.without_dead(doc, dict, own, copies)?;
     if new.is_none() && gone.is_empty() {
-        return;
+        return Ok(());
     }
     let mut new = new.unwrap_or_else(|| dict.clone());
     for key in gone {
@@ -134,6 +142,7 @@ fn clean(doc: &mut Document, id: ObjectId, own: bool, places: &Places<'_>, shown
     if let Ok(dict) = doc.get_dictionary_mut(id) {
         *dict = new;
     }
+    Ok(())
 }
 
 /// Makes the annotations that are written in a page's list objects of their own, so that every

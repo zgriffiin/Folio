@@ -10,18 +10,28 @@ use eframe::egui::Rect;
 /// What a highlight on a scanned page answers.
 pub const NO_TEXT: &str = "There is no text to highlight here. Draw on the page instead.";
 
+/// What a highlight answers whose text is no longer selected.
+const NOT_MADE: &str = "The highlight was not made. Select the text again.";
+
 impl App {
     /// Highlights the selected text of the active tab once its pages are read.
     pub(crate) fn highlight_selection(&mut self) {
-        self.marking.highlight = self.tab().map(|t| t.id);
-        self.resume_highlight();
-        if self.marking.is_waiting() {
+        let Some(tab) = self.tab().map(|t| t.id) else { return };
+        self.marking.highlights.insert(tab);
+        self.resume_highlight(tab);
+        if self.marking.waits_on(tab) {
             self.tell("Getting the text ready to highlight…", false);
         }
     }
 
-    pub(super) fn resume_highlight(&mut self) {
-        let Some(wanted) = self.marking.highlight else { return };
+    /// Makes the highlights whose text is read now.
+    pub(super) fn resume_highlights(&mut self) {
+        for tab in self.marking.highlights.clone() {
+            self.resume_highlight(tab);
+        }
+    }
+
+    fn resume_highlight(&mut self, wanted: u64) {
         let shown = self.tab().is_some_and(|t| t.id == wanted);
         let tab = self.tabs.iter().find(|t| t.id == wanted);
         let selected =
@@ -32,8 +42,8 @@ impl App {
             Some(_) if shown => return,
             // An edit cleared the selection, or it was not made yet when another tab was shown.
             _ => {
-                self.tell("The highlight was not made. Select the text again.", false);
-                self.drop_highlight();
+                self.tell(NOT_MADE, false);
+                self.drop_highlight(wanted);
                 return;
             }
         };
@@ -42,9 +52,11 @@ impl App {
             .map(|i| (i, self.page_text(pages[i])))
             .collect();
         let mut found: Vec<(SourceId, NewMarkup)> = Vec::new();
+        let mut has_text = false;
         for (i, text) in read {
             // Every page is asked for before the first that is not read stops this.
             let Some(text) = text else { return };
+            has_text |= !text.chars.is_empty();
             let Some(range) = selection.on_page(i, text.chars.len()) else {
                 continue;
             };
@@ -59,19 +71,19 @@ impl App {
             tab.text_selection = None;
         }
         if found.is_empty() {
-            self.tell(NO_TEXT, false);
+            self.tell(if has_text { NOT_MADE } else { NO_TEXT }, false);
         }
         self.add_markups(wanted, found);
-        self.drop_highlight();
+        self.drop_highlight(wanted);
     }
 
-    /// The highlight that waited for text is made, or will not be. What waited for it goes on.
-    /// False when there was none.
-    pub(super) fn drop_highlight(&mut self) -> bool {
-        let tab = self.marking.highlight.take();
-        if let Some(tab) = tab {
+    /// The highlight that waited for text in `tab` is made, or will not be. What waited for it goes
+    /// on. False when there was none.
+    pub(super) fn drop_highlight(&mut self, tab: u64) -> bool {
+        let waited = self.marking.highlights.remove(&tab);
+        if waited {
             self.changes_made(tab);
         }
-        tab.is_some()
+        waited
     }
 }

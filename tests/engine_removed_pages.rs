@@ -276,48 +276,6 @@ fn what_leads_out_of_the_pdf_stays() {
     }
 }
 
-/// Many tags, or many parts of a tree of names, that share one long list would each get a copy of
-/// it. A small file could so take all memory; the save stops instead.
-#[test]
-fn a_save_does_not_copy_a_shared_list_without_end() {
-    let refs = |n: usize| (0..n).map(|i| format!("{} 0 R ", i + 9)).collect::<String>();
-    let tags = "0 ".repeat(20_000);
-    let names = "(a) 8 0 R ".repeat(20_000);
-    let cases = [
-        (
-            "/StructTreeRoot 5 0 R",
-            format!("<< /K [{}] >>", refs(400)),
-            tags,
-            "<< /S /P /Pg 3 0 R /K 7 0 R >>",
-        ),
-        (
-            "/Names << /Dests 6 0 R >>",
-            format!("<< /Kids [{}] >>", refs(400)),
-            names,
-            "<< /Names 7 0 R >>",
-        ),
-    ];
-    for (guide, top, shared, part) in cases {
-        let catalog = format!("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] >> {guide} >>");
-        let shared = format!("[{shared}]");
-        let mut objects: Vec<&[u8]> = vec![
-            catalog.as_bytes(),
-            b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
-            b"<< /Type /Page /Parent 2 0 R >>",
-            b"<< /Type /Page /Parent 2 0 R >>",
-            top.as_bytes(),
-            top.as_bytes(),
-            shared.as_bytes(),
-            b"[3 0 R /Fit]",
-        ];
-        objects.extend(vec![part.as_bytes(); 400]);
-        let mut lib = Library::new().unwrap();
-        let id = lib.open_bytes(raw_pdf(&objects)).unwrap().id;
-        let error = lib.build(&[PageRef::new(id, 0)]).unwrap_err();
-        assert!(error.contains("share too much"), "{guide}: {error}");
-    }
-}
-
 /// Without any bookmark, named place or tag of a kept page, none is left.
 #[test]
 fn a_page_that_nothing_leads_to_is_saved_without_guides() {

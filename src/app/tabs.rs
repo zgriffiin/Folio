@@ -135,6 +135,10 @@ impl App {
 
     /// Applies an edit to the tab at `index`. Returns false and shows why when it is rejected.
     pub(super) fn edit_tab(&mut self, index: usize, edit: &Edit) -> bool {
+        // Pages that had to wait can come while the user types in a field of the tab.
+        if index == self.active {
+            self.finish_editing(true);
+        }
         self.finish_markup();
         let Some(tab) = self.tabs.get_mut(index) else {
             return false;
@@ -184,6 +188,7 @@ impl App {
             let swaps: BTreeMap<_, _> = before.iter().zip(after).map(|(a, b)| (a.source, b.source)).collect();
             for (from, to) in swaps {
                 self.marking.swapped(id, from, to);
+                self.changes.undone(id, from, to);
             }
         } else if self.tab().is_some_and(|t| t.id == id) {
             self.form.reset();

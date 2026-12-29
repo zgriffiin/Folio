@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::form::slow_form;
+use common::form::{slow_form, summary, write_form};
 use common::*;
 use egui::{Event, Key, Modifiers, PointerButton};
 use egui_kittest::Harness;
@@ -142,7 +142,7 @@ fn an_undo_that_waits_leaves_the_next_line() {
 #[test]
 fn an_undo_that_waits_leaves_another_tabs_editor() {
     let slow = slow_form("wait-other-tab", false);
-    let mut harness = start(vec![form::write_form("wait-other-form"), slow]);
+    let mut harness = start(vec![write_form("wait-other-form"), slow]);
     settle(&mut harness);
     act(&mut harness, [Action::Activate(1)]);
     let form = usize::from(harness.state().tab().unwrap().name == "form.pdf");
@@ -204,5 +204,144 @@ fn copied_pages_have_what_was_just_drawn_on_them() {
             "the copy is shown"
         );
         wait_count(&mut harness, "Drawing on page 1", 1);
+    }
+}
+
+/// Two long files can both have a highlight that waits for text. Neither takes the other's place,
+/// so the save of the first one ends and has its highlight.
+#[test]
+fn highlights_that_wait_in_two_tabs_are_both_made() {
+    let line: &[(f32, f32, f32, &str)] = &[(72.0, 100.0, 24.0, "Replace both chains")];
+    let paths = ["wait-two-a", "wait-two-b"].map(|name| make_text_pdf(name, LETTER, &[line; 200]));
+    let mut harness = start(paths.to_vec());
+    settle(&mut harness);
+    for tab in [0, 1] {
+        act(&mut harness, [Action::Activate(tab)]);
+        act(&mut harness, [Action::SelectAllText, Action::HighlightText]);
+        ctrl(&mut harness, Key::S);
+    }
+    settle(&mut harness);
+    for path in &paths {
+        assert_eq!(highlights_in(path, 200), 200, "{}", path.display());
+    }
+}
+
+/// An undo takes back what was there when it was asked for, not a line drawn and finished since.
+#[test]
+fn an_undo_that_waits_leaves_a_drawing_finished_after_it() {
+    let mut harness = start(vec![slow_form("wait-undo-order", false)]);
+    settle(&mut harness);
+    act(&mut harness, [Action::ToggleMarkup]);
+    draw(&mut harness, 300.0);
+    act(&mut harness, [Action::ChooseMarkupTool(None), Action::Undo]);
+    draw(&mut harness, 400.0);
+    act(&mut harness, [Action::ChooseMarkupTool(None)]);
+    assert!(harness.state().is_busy(), "the first drawing is still being put in");
+    wait_count(&mut harness, "Drawing on page 1", 1);
+    let left = harness.get_by_label("Drawing on page 1").rect().center().y;
+    assert!(
+        (left - at(&harness, 1, 0.0, 400.0).y).abs() < 5.0,
+        "the second one is left"
+    );
+}
+
+/// Drags the page of a slow PDF, just drawn on, into a form, which is shown then. The page comes
+/// once the drawing is in it.
+fn drag_into_form(test: &str) -> (Harness<'static, App>, PathBuf) {
+    let form = write_form(test);
+    let mut harness = start(vec![form.clone(), slow_form(test, false)]);
+    settle(&mut harness);
+    let names = |h: &Harness<'_, App>| h.state().tab().unwrap().name.clone();
+    act(&mut harness, [Action::Activate(0)]);
+    let to_form = usize::from(names(&harness) != "form.pdf");
+    // Read the fields once, so that the editor opens at once later.
+    act(&mut harness, [Action::Activate(to_form)]);
+    act(&mut harness, [Action::NextField(true)]);
+    wait_until(&mut harness, "the editor", |h| h.state().form_open());
+    harness.key_press(Key::Escape);
+    harness.run_steps(2);
+    let to = harness.state().tab().unwrap().id;
+    act(&mut harness, [Action::Activate(1 - to_form)]);
+    settle(&mut harness);
+    let from = harness.state().tab().unwrap().id;
+    act(&mut harness, [Action::ToggleMarkup]);
+    draw(&mut harness, 300.0);
+    let pages = vec![0];
+    act(&mut harness, [Action::Drop { from, pages, to, at: 0 }]);
+    assert!(harness.state().is_busy(), "the drawing is still being put in");
+    (harness, form)
+}
+
+/// What the user types in a form while pages are still to come into it is kept.
+#[test]
+fn pages_that_come_later_leave_what_is_typed() {
+    let (mut harness, form) = drag_into_form("wait-typing");
+    act(&mut harness, [Action::NextField(true)]);
+    harness.run_steps(2);
+    harness.event(Event::Text("Ann".into()));
+    harness.run_steps(1);
+    assert!(harness.state().form_open() && harness.state().is_busy(), "typed before");
+    settle(&mut harness);
+    act(&mut harness, [Action::Save]);
+    wait_for(&mut harness, "Saved form.pdf.");
+    let mut lib = Library::new().unwrap();
+    let saved = lib.open(&form).unwrap();
+    assert_eq!(saved.sizes.len(), 3, "the page came");
+    assert_eq!(summary(&lib, saved.id, 1)[0].2, "Ann");
+}
+
+/// Pages still to come into a document are a change to it: a save waits for them, and a close asks.
+#[test]
+fn a_document_waits_for_the_pages_dragged_into_it() {
+    let (mut harness, form) = drag_into_form("wait-incoming");
+    ctrl(&mut harness, Key::S);
+    settle(&mut harness);
+    let saved = |path: &Path| Library::new().unwrap().open(path).unwrap().sizes.len();
+    assert_eq!(saved(&form), 3, "the save has the page");
+
+    let (mut harness, _) = drag_into_form("wait-incoming-close");
+    ctrl(&mut harness, Key::W);
+    wait_for(&mut harness, "Save changes to form.pdf?");
+}
+
+/// A print right after a highlight waits for it.
+#[test]
+fn a_print_waits_for_a_highlight() {
+    let (mut harness, _) = open("wait-print", 200);
+    let fake = common::fake_print::fake(&mut harness, true);
+    for _ in 0..200 {
+        fake.permits.send(()).unwrap();
+    }
+    let before = harness.state().tab().unwrap().doc.pages().to_vec();
+    act(&mut harness, [Action::SelectAllText, Action::HighlightText]);
+    ctrl(&mut harness, Key::P);
+    wait_for(&mut harness, "Sent text.pdf to the printer.");
+    let after = harness.state().tab().unwrap().doc.pages().to_vec();
+    assert_ne!(before, after, "highlighted");
+    assert_eq!(fake.record.lock().unwrap().pages, after, "the highlighted pages print");
+}
+
+/// Pages copied after an undo do not have what it takes back, and pages copied before it do.
+#[test]
+fn a_copy_and_an_undo_keep_their_order() {
+    for (first, second, drawings) in [
+        (Action::Undo, Action::CopyToNewTab, 0),
+        (Action::CopyToNewTab, Action::Undo, 1),
+    ] {
+        let name = format!("wait-copy-undo-{drawings}");
+        let mut harness = start(vec![slow_form(&name, false)]);
+        settle(&mut harness);
+        act(&mut harness, [Action::ToggleMarkup]);
+        harness.get_by_label("Page 1").click();
+        harness.run_steps(2);
+        let from = harness.state().tab().unwrap().id;
+        draw(&mut harness, 300.0);
+        act(&mut harness, [Action::ChooseMarkupTool(None), first, second]);
+        assert!(harness.state().is_busy(), "the drawing is still being put in");
+        settle(&mut harness);
+        assert_ne!(harness.state().tab().unwrap().id, from, "the copy is shown");
+        wait_count(&mut harness, "Drawing on page 1", drawings);
+        act(&mut harness, [Action::Activate(0)]);
+        wait_count(&mut harness, "Drawing on page 1", 0);
     }
 }

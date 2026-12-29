@@ -3,7 +3,7 @@
 use super::{annots, failed, page_at, pages_of, resolve, save};
 use eframe::egui::Rect;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use windows_sys::Win32::System::SystemInformation::GetSystemTime;
 
 /// An annotation to add, in the space of its page.
@@ -129,14 +129,14 @@ fn set_text(
 ) -> Result<Vec<ObjectId>, String> {
     let mut list = list(doc, page);
     match list.get_mut(annot).ok_or(GONE)? {
-        Object::Reference(id) if elsewhere(doc, pages, page).contains(id) => {
-            let mut own = doc.get_dictionary(*id).map_err(failed)?.clone();
-            comment(&mut own, text);
-            *id = doc.add_object(own);
-        }
         Object::Reference(id) => {
-            comment(doc.get_dictionary_mut(*id).map_err(failed)?, text);
-            return Ok(vec![*id]);
+            let id = *id;
+            let shared = elsewhere(doc, pages, page).contains(&id);
+            let id = if shared { own_thread(doc, id, &mut list) } else { id };
+            comment(doc.get_dictionary_mut(id).map_err(failed)?, text);
+            if !shared {
+                return Ok(vec![id]);
+            }
         }
         // An annotation written in the list itself.
         Object::Dictionary(annotation) => comment(annotation, text),
@@ -146,27 +146,57 @@ fn set_text(
     Ok(vec![page])
 }
 
-/// Deletes an annotation, its window (`Popup`) and the replies to it.
+/// Gives a page, whose annotations are `list`, its own copy of annotation `id` and of what belongs
+/// to it. Returns the copy.
+fn own_thread(doc: &mut Document, id: ObjectId, list: &mut [Object]) -> ObjectId {
+    let thread = thread(doc, id, list);
+    let own: HashMap<ObjectId, ObjectId> = thread.into_iter().map(|old| (old, doc.new_object_id())).collect();
+    let follow = |object: &mut Object| {
+        if let Some(&new) = object.as_reference().ok().and_then(|old| own.get(&old)) {
+            *object = new.into();
+        }
+    };
+    for (&old, &new) in &own {
+        let Ok(mut copy) = doc.get_dictionary(old).cloned() else {
+            continue;
+        };
+        for key in [b"IRT".as_slice(), b"Popup", b"Parent"] {
+            if let Ok(target) = copy.get_mut(key) {
+                follow(target);
+            }
+        }
+        doc.objects.insert(new, copy.into());
+    }
+    list.iter_mut().for_each(follow);
+    own[&id]
+}
+
+/// Annotation `id`, and what belongs to it among the annotations `list` of its page: its window
+/// (`Popup`) and the replies to it.
+fn thread(doc: &Document, id: ObjectId, list: &[Object]) -> HashSet<ObjectId> {
+    let mut thread = HashSet::from([id]);
+    // A reply can have replies of its own.
+    loop {
+        let windows = windows(doc, &thread);
+        let on_page = list.iter().filter_map(|a| a.as_reference().ok());
+        let more: Vec<ObjectId> = on_page
+            .filter(|id| !thread.contains(id) && (windows.contains(id) || belongs(doc, *id, &thread)))
+            .collect();
+        if more.is_empty() {
+            return thread;
+        }
+        thread.extend(more);
+    }
+}
+
+/// Deletes an annotation, its window and the replies to it.
 fn delete(doc: &mut Document, (pages, page): (&[ObjectId], ObjectId), annot: usize) -> Result<Vec<ObjectId>, String> {
     let mut list = list(doc, page);
     if annot >= list.len() {
         return Err(GONE.into());
     }
-    let mut gone: HashSet<ObjectId> = list.remove(annot).as_reference().ok().into_iter().collect();
-    let on_page = annots(doc, Some(&Object::Array(list.clone())));
-    // A reply can have replies of its own.
-    loop {
-        let windows = windows(doc, &gone);
-        let more: Vec<ObjectId> = on_page
-            .iter()
-            .copied()
-            .filter(|id| !gone.contains(id) && (windows.contains(id) || belongs(doc, *id, &gone)))
-            .collect();
-        if more.is_empty() {
-            break;
-        }
-        gone.extend(more);
-    }
+    let id = list.remove(annot).as_reference();
+    let gone = id.map(|id| thread(doc, id, &list)).unwrap_or_default();
     list.retain(|a| a.as_reference().map_or(true, |id| !gone.contains(&id)));
     // The tags of the PDF can still name a deleted annotation, which would keep it in the file.
     let elsewhere = elsewhere(doc, pages, page);

@@ -35,6 +35,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.sync_signing();
         self.sync_markup();
+        self.marking.menu_open = egui::Popup::is_any_open(&ctx);
         ui_header::header(self, ui, &p);
         ui_header::left_strip(self, ui, &p);
         ui_sign_bar::bar(self, ui, &p);

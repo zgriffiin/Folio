@@ -80,8 +80,15 @@ impl<'a> Places<'a> {
     }
 
     /// `dict`, an annotation, a page, a bookmark or the catalog, without the destinations and
-    /// actions that are dead; `None` when it has none.
-    pub(super) fn without_dead(&self, doc: &Document, dict: &Dictionary, own: bool) -> Option<Dictionary> {
+    /// actions that are dead; `None` when it has none. Actions that others share are copied, which
+    /// `copies` counts.
+    pub(super) fn without_dead(
+        &self,
+        doc: &Document,
+        dict: &Dictionary,
+        own: bool,
+        copies: &mut Copies,
+    ) -> Result<Option<Dictionary>, String> {
         let mut out = None;
         for key in [b"Dest".as_slice(), b"OpenAction", b"A"] {
             let Ok(value) = dict.get(key) else { continue };
@@ -96,6 +103,7 @@ impl<'a> Places<'a> {
                 out.get_or_insert_with(|| dict.clone()).remove(key);
             } else if let Some(action) = action.filter(|_| self.has_dead(doc, value, own)) {
                 // Only an action that follows is dead: the first one stays, alone.
+                copies.count(doc, value)?;
                 let mut first = action.clone();
                 first.remove(b"Next");
                 out.get_or_insert_with(|| dict.clone()).set(key, first);
@@ -108,9 +116,10 @@ impl<'a> Places<'a> {
                 .collect::<Dictionary>()
         });
         if let Some(live) = live.filter(|live| more.is_some_and(|aa| live.len() < aa.len())) {
+            copies.count(doc, dict.get(b"AA").map_err(failed)?)?;
             out.get_or_insert_with(|| dict.clone()).set("AA", live);
         }
-        out
+        Ok(out)
     }
 
     /// Takes out the named places and the bookmarks that do not lead to one of the pages.
@@ -150,7 +159,7 @@ impl<'a> Places<'a> {
         });
         match (root, kept) {
             (Some(root), Some(kept)) if !kept.is_empty() => {
-                let shown = self.link_bookmarks(doc, root, &kept);
+                let shown = self.link_bookmarks(doc, root, &kept, &mut Copies::default())?;
                 if let Ok(root) = doc.get_dictionary_mut(root) {
                     root.set("Count", shown);
                 }
@@ -191,14 +200,22 @@ impl<'a> Places<'a> {
 
     /// Links the bookmarks `list` to each other and to `above`, the one above them. Returns how
     /// many show under `above` when it is open.
-    fn link_bookmarks(&self, doc: &mut Document, above: ObjectId, list: &[Bookmark]) -> i64 {
+    fn link_bookmarks(
+        &self,
+        doc: &mut Document,
+        above: ObjectId,
+        list: &[Bookmark],
+        copies: &mut Copies,
+    ) -> Result<i64, String> {
         let mut shown = 0;
         for (i, bookmark) in list.iter().enumerate() {
-            let under = self.link_bookmarks(doc, bookmark.id, &bookmark.under);
+            let under = self.link_bookmarks(doc, bookmark.id, &bookmark.under, copies)?;
             shown += 1 + if bookmark.open { under } else { 0 };
-            let clean = doc.get_dictionary(bookmark.id).ok();
-            let clean = clean.map(|item| self.without_dead(doc, item, true).unwrap_or_else(|| item.clone()));
-            let Some(mut item) = clean else { continue };
+            let Ok(item) = doc.get_dictionary(bookmark.id) else {
+                continue;
+            };
+            let clean = self.without_dead(doc, item, true, copies)?;
+            let mut item = clean.unwrap_or_else(|| item.clone());
             // The tag it belongs to may be a removed page's.
             item.remove(b"SE");
             if !bookmark.leads {
@@ -221,7 +238,7 @@ impl<'a> Places<'a> {
             above.set("First", first.id);
             above.set("Last", last.id);
         }
-        shown
+        Ok(shown)
     }
 }
 
@@ -287,11 +304,12 @@ pub(super) fn flatten(doc: &Document, root: &Object) -> Result<Vec<(Vec<u8>, Obj
             continue;
         };
         let list = |key| node.get(key).ok().and_then(|l| resolve(doc, l)?.as_array().ok());
-        waiting.extend(list(b"Kids").into_iter().flatten());
-        if let Ok(names) = node.get(b"Names") {
-            copies.count(doc, names)?;
+        for key in [b"Kids".as_slice(), b"Names"] {
+            node.get(key).map_or(Ok(()), |list| copies.count(doc, list))?;
         }
+        waiting.extend(list(b"Kids").into_iter().flatten());
         for pair in list(b"Names").into_iter().flat_map(|names| names.chunks_exact(2)) {
+            copies.count(doc, &pair[0])?;
             if let Some(Ok(name)) = resolve(doc, &pair[0]).map(Object::as_str) {
                 found.push((name.to_vec(), pair[1].clone()));
             }

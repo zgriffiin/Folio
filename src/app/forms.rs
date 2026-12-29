@@ -10,7 +10,7 @@ use super::{App, Closing};
 use crate::doc::{Edit, PageRef, SourceId};
 use crate::engine::{Change, Field, FieldKind, Fill, FillValue, MarkupChange, Opened};
 use crate::worker::Command;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// The fields of a page of a source PDF.
@@ -158,33 +158,17 @@ impl App {
 
     /// `change_page` for the tab `tab`, which need not be the active one.
     pub(crate) fn change_tab_page(&mut self, tab: u64, page: PageRef, change: Change, signs: Option<PlaceKey>) {
-        let queue = self.changes.queues.entry(tab).or_default();
-        queue.push_back((page.source, change, signs));
-        if queue.len() == 1 {
-            self.send_change(tab);
-        }
-    }
-
-    fn send_change(&mut self, tab: u64) {
-        if let Some((source, change, _)) = self.changes.queues.get(&tab).and_then(|q| q.front()).cloned() {
-            self.worker.send(Command::Change { tab, source, change });
-        }
+        self.queue_change(tab, page.source, change, signs);
     }
 
     /// The worker made a changed copy of `from` for tab `tab`: show the tab's pages from it.
     pub(super) fn changed(&mut self, tab: u64, from: SourceId, result: Result<Opened, String>) {
-        let queue = self.changes.queues.entry(tab).or_default();
-        let (made, signs) = queue.pop_front().map(|(_, change, signs)| (change, signs)).unzip();
+        let (made, signs) = self.change_done(tab).unzip();
         match result {
             Ok(opened) => self.swap_in((tab, from, signs.flatten()), made.as_ref(), opened),
             Err(error) => self.change_failed(tab, &error),
         }
-        if self.changes.queues.get(&tab).is_some_and(VecDeque::is_empty) {
-            self.changes.queues.remove(&tab);
-            self.changes_made(tab);
-        } else {
-            self.send_change(tab);
-        }
+        self.next_step(tab);
         self.release_unused_sources();
     }
 
@@ -197,8 +181,7 @@ impl App {
         if !self.tabs.iter().any(|t| t.id == tab) {
             return;
         }
-        self.changes.undos.remove(&tab);
-        let waiting = self.changes.saves.remove(&tab).map_or(0, |paths| paths.len());
+        let waiting = self.changes.failed(tab);
         self.forget_waiting_saves(tab, waiting);
         self.print_after_changes.take_if(|t| *t == tab);
         self.close_after_save.remove(&tab);
@@ -255,12 +238,7 @@ impl App {
         self.signing.spots.carry(from, to);
         self.signing.signed.swapped(tab, from, to, signs);
         self.markups_swapped(tab, (from, to), made);
-        self.changes.copies_swapped(tab, from, to);
-        for (source, _, _) in self.changes.queues.get_mut(&tab).into_iter().flatten() {
-            if *source == from {
-                *source = to;
-            }
-        }
+        self.changes.swapped(tab, from, to);
     }
 
     pub(super) fn retain_field_sources(&mut self, used: &HashSet<SourceId>) {

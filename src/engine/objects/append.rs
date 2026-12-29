@@ -1,27 +1,61 @@
 //! Changing markups by adding to the end of a PDF, as the PDF standard's "incremental update" does.
 //!
 //! Everything already in the PDF stays byte for byte, so PDFium reads it as before, and nothing has
-//! to be written again. That needs a PDF that lopdf reads without repairing anything. For any other
-//! the whole PDF is written again (`markup::change_markups`), from what PDFium made of it.
+//! to be written again. That needs a PDF that follows the standard closely. One that is encrypted,
+//! or whose table of objects is written a little differently, is written again as a whole. A damaged
+//! one is written from what PDFium made of it (`markup::change_markups`).
 
 use super::markup::{MarkupEdit, edit};
-use super::{failed, pages_of};
+use super::{failed, pages_of, save};
+use lopdf::xref::XrefEntry;
 use lopdf::{Document, IncrementalDocument, LoadOptions, Object, ObjectId};
 use std::collections::{BTreeMap, HashSet};
 
 /// Makes the change in a PDF of `count` pages. Returns the new PDF, or an error when the PDF is
-/// not one to add to.
-pub(in crate::engine) fn append_markups(bytes: &[u8], change: MarkupEdit, count: usize) -> Result<Vec<u8>, String> {
-    let strict = LoadOptions {
-        strict: true,
+/// damaged.
+pub(in crate::engine) fn change_as_written(bytes: &[u8], change: MarkupEdit, count: usize) -> Result<Vec<u8>, String> {
+    let options = |strict| LoadOptions {
+        strict,
         ..LoadOptions::default()
     };
-    let mut doc = Document::load_mem_with_options(bytes, strict).map_err(failed)?;
     // The places in the added part count from the start of the file, not from a later "%PDF".
-    let plain = bytes.starts_with(b"%PDF-") && doc.encryption_state.is_none() && !doc.is_encrypted();
-    if !plain || doc.xref_recovery.is_some() {
-        return Err(failed("it is encrypted or damaged."));
+    if bytes.starts_with(b"%PDF-")
+        && let Ok(doc) = Document::load_mem_with_options(bytes, options(true))
+        && doc.xref_recovery.is_none()
+        && doc.encryption_state.is_none()
+        && !doc.is_encrypted()
+    {
+        return append(bytes, doc, change, count);
     }
+    let mut doc = Document::load_mem_with_options(bytes, options(false)).map_err(failed)?;
+    if doc.xref_recovery.is_some() || !is_whole(&doc) {
+        return Err(failed("it is damaged."));
+    }
+    let pages = pages_of(&doc, count)?;
+    edit(&mut doc, &pages, change)?;
+    save(&mut doc)
+}
+
+/// Whether every object that the PDF lists was read. lopdf leaves out one that it cannot read, which
+/// would then be missing from the new PDF without anyone knowing.
+fn is_whole(doc: &Document) -> bool {
+    let read = |id: ObjectId| {
+        // The key to an encrypted PDF is not kept among its objects.
+        let key = doc
+            .encryption_state
+            .as_ref()
+            .and_then(|state| state.encrypt_object_id());
+        doc.objects.contains_key(&id) || key == Some(id)
+    };
+    doc.reference_table.entries.iter().all(|(&id, entry)| match *entry {
+        XrefEntry::Normal { generation, .. } => read((id, generation)),
+        XrefEntry::Compressed { .. } => read((id, 0)),
+        XrefEntry::Free | XrefEntry::UnusableFree => true,
+    })
+}
+
+/// Adds the change to the end of the PDF `bytes`, which was read as `doc`.
+fn append(bytes: &[u8], mut doc: Document, change: MarkupEdit, count: usize) -> Result<Vec<u8>, String> {
     let last = doc.max_id;
     let pages = pages_of(&doc, count)?;
     let used_before = doc.traverse_objects(|_| {});

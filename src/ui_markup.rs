@@ -85,12 +85,16 @@ pub fn markup_layer(app: &mut App, ui: &mut Ui, rects: &[Rect], origin: Vec2, vi
             };
             if app.marking.refocus == Some((on.position, markup.annot)) {
                 app.marking.refocus = None;
-                resp.request_focus();
+                // The user may have gone on to another box, such as Search, since.
+                if ui.memory(|m| m.focused().is_none()) {
+                    resp.request_focus();
+                }
             }
             // The markup lies over the text, whose menu this is.
             ui_text::menu(app, &resp);
             if resp.clicked() {
-                app.open_markup(on.position, on.page, markup);
+                let by_keys = !ui.input(|i| i.pointer.any_released());
+                app.open_markup(on.position, on.page, markup, by_keys);
             }
         }
     }
@@ -116,7 +120,8 @@ fn existing(ui: &Ui, on: &Shown, markup: &Markup, p: &Palette) -> Option<Respons
     };
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, label()));
     if beside {
-        return None;
+        // The pointer can be in the menu of the markup, which stays.
+        return resp.context_menu_opened().then_some(resp);
     }
     let focused = resp.has_focus();
     if focused || resp.hovered() {

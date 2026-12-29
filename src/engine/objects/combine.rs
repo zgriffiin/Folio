@@ -7,7 +7,7 @@
 use super::copy::Copier;
 use super::fonts::Fonts;
 use super::rename::Names;
-use super::{MAX_DEPTH, failed, form_mut, page_ids, pages_of, resolve};
+use super::{Copies, MAX_DEPTH, failed, form_mut, page_ids, pages_of, resolve, size};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -47,7 +47,7 @@ impl Joined {
         form(doc).ok_or_else(|| failed("its form is damaged."))?;
         Ok(Self {
             pages: page_ids(doc),
-            names: Names::new(root_names(doc)),
+            names: Names::new(root_names(doc)?),
             fields: Vec::new(),
             worked_out: Vec::new(),
             need_looks: false,
@@ -66,7 +66,7 @@ impl Joined {
         }
         let last = doc.max_id;
         self.names.next_form();
-        let ids = self.copy(doc, (&from, form), &tree, pages);
+        let ids = self.copy(doc, (&from, form), &tree, pages)?;
         self.names.follow(doc, last);
         for widget in widgets.iter().filter(|w| ids.contains_key(&w.id)) {
             put(doc, widget, ids[&widget.id]);
@@ -88,10 +88,11 @@ impl Joined {
         (from, form): (&Document, &Dictionary),
         tree: &Tree,
         pages: HashMap<ObjectId, ObjectId>,
-    ) -> HashMap<ObjectId, ObjectId> {
+    ) -> Result<HashMap<ObjectId, ObjectId>, String> {
         let ids: HashMap<ObjectId, ObjectId> = tree.kids.keys().map(|&id| (id, doc.new_object_id())).collect();
         let mut copier = Copier::new(from, ids.clone().into_iter().chain(pages).collect());
         let mut fonts = Fonts::default();
+        let mut copies = Copies::default();
         for (&id, kids) in &tree.kids {
             let Ok(mut field) = from.get_dictionary(id).cloned() else {
                 continue;
@@ -100,8 +101,9 @@ impl Joined {
                 field.remove(key);
             }
             if !tree.above.contains_key(&id) {
-                as_root(&mut field, from, form, &mut self.names);
+                as_root(&mut field, from, form, (&mut self.names, &mut copies))?;
             }
+            field.get(b"DA").map_or(Ok(()), |look| copies.count(from, look))?;
             fonts.bring(&mut field, (from, form), doc, &mut copier);
             let mut field = copier.dictionary(doc, &field);
             if let Some(above) = tree.above.get(&id) {
@@ -113,7 +115,7 @@ impl Joined {
             doc.objects.insert(ids[&id], field.into());
         }
         copier.finish(doc);
-        ids
+        Ok(ids)
     }
 
     /// Lists the fields brought in in the form of `doc`.
@@ -262,28 +264,41 @@ fn path(doc: &Document, widget: ObjectId) -> Option<Vec<ObjectId>> {
 }
 
 /// The names of the fields at the top of a form.
-fn root_names(doc: &Document) -> HashSet<String> {
+fn root_names(doc: &Document) -> Result<HashSet<String>, String> {
     let fields = form(doc).map_or(&[][..], |form| form_list(doc, form, b"Fields"));
     let dicts = fields.iter().filter_map(|f| resolve(doc, f)?.as_dict().ok());
-    dicts.filter_map(|field| name(doc, field)).collect()
+    let mut copies = Copies::default();
+    let names = dicts.filter_map(|field| name(doc, field, &mut copies).transpose());
+    names.collect()
 }
 
-fn name(doc: &Document, field: &Dictionary) -> Option<String> {
-    lopdf::decode_text_string(resolve(doc, field.get(b"T").ok()?)?).ok()
+/// The name of a field, a text that `copies` counts, because fields can share it.
+fn name(doc: &Document, field: &Dictionary, copies: &mut Copies) -> Result<Option<String>, String> {
+    let Ok(name) = field.get(b"T") else { return Ok(None) };
+    copies.count(doc, name)?;
+    Ok(resolve(doc, name).and_then(|name| lopdf::decode_text_string(name).ok()))
 }
 
 /// Makes `field` stand at the top of another form: with what it takes from its own form, and with
 /// a name that is not in `names`, because fields with one name are one field.
-fn as_root(field: &mut Dictionary, from: &Document, form: &Dictionary, names: &mut Names) {
+fn as_root(
+    field: &mut Dictionary,
+    from: &Document,
+    form: &Dictionary,
+    (names, copies): (&mut Names, &mut Copies),
+) -> Result<(), String> {
     for key in [b"DA".as_slice(), b"Q"] {
         if let (false, Ok(value)) = (field.has(key), form.get(key)) {
+            copies.add(size(value))?;
             field.set(key, value.clone());
         }
     }
-    let Some(own) = name(from, field) else { return };
-    if let Some(free) = names.free(own) {
+    if let Some(own) = name(from, field, copies)?
+        && let Some(free) = names.free(own)
+    {
         field.set("T", lopdf::text_string(&free));
     }
+    Ok(())
 }
 
 /// Puts a copied widget on its page, in place of the one PDFium copied.

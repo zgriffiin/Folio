@@ -127,10 +127,18 @@ impl App {
         self.signing.signed.close_tab(id);
         self.marking.close_tab(id);
         // Saves that waited for the tab's changes will not run now.
-        let waiting = self.changes.close_tab(id);
+        let (waiting, copies) = self.changes.close_tab(id);
         self.forget_waiting_saves(id, waiting);
         if self.active > index || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
+        }
+        // Pages the user copied out of the tab are kept, as they are now.
+        for copy in copies {
+            let to = copy.to;
+            self.put_copy(copy);
+            if let Some((to, _)) = to {
+                self.changes_made(to);
+            }
         }
         self.release_unused_sources();
     }

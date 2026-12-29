@@ -343,6 +343,22 @@ fn mark_up_and_fill_and_sign_take_turns() {
     assert!(harness.query_by_label("Close Fill & Sign").is_none());
 }
 
+/// A click on text selects none of it. Highlight then asks for a selection, and does not say that the
+/// page has no text.
+#[test]
+fn highlighting_after_a_click_asks_for_a_selection() {
+    let (mut harness, _) = open("markup-click");
+    let place = at(&harness, 1, 100.0, 110.0);
+    harness.hover_at(place);
+    harness.run_steps(2);
+    click_at(&mut harness, place);
+    wait_until(&mut harness, "the click", |h| {
+        h.state().tab().unwrap().text_selection.is_some()
+    });
+    harness.state_mut().push_action(Action::HighlightText);
+    wait_for(&mut harness, "The highlight was not made. Select the text again.");
+}
+
 /// A page without text says why nothing was highlighted.
 #[test]
 fn highlighting_a_page_without_text_says_what_to_do() {

@@ -47,7 +47,7 @@ impl Background {
                     tab,
                     source,
                     change,
-                    way: Way::Append,
+                    way: Way::AsWritten,
                 };
                 answer(change::start(library, making, &self.back), replies, notify);
             }

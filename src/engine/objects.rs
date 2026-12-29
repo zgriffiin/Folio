@@ -12,7 +12,7 @@ mod resources;
 mod tags;
 mod tidy;
 
-pub(super) use append::append_markups;
+pub(super) use append::change_as_written;
 pub(super) use combine::Copied;
 pub(super) use fill::fill;
 use lopdf::{Dictionary, Document, Object, ObjectId};
@@ -25,6 +25,10 @@ const INHERITED: [&[u8]; 4] = [b"Resources", b"MediaBox", b"CropBox", b"Rotate"]
 
 /// How deep a page list may nest. A damaged PDF can make its page list a loop.
 const MAX_DEPTH: usize = 64;
+
+/// The most pages a page list may hold, as in PDFium. A small crafted PDF could name one long part
+/// of its list many times.
+const MAX_PAGES: usize = 1 << 20;
 
 /// About how many bytes the pages' own copies may take in all. Pages that share one long entry
 /// would each get a copy, so a small crafted PDF could otherwise ask for more memory than there is.
@@ -99,7 +103,8 @@ fn finished(bytes: &[u8], in_place: &[bool], removed: Option<&Removed>, copied: 
 }
 
 /// The pages of a PDF, in order. Like PDFium, it takes everything in the page list that has no
-/// `Kids` for a page, whatever type it says it has, so both give a page the same number.
+/// `Kids` for a page, whatever type it says it has, so both give a page the same number. None when
+/// they are too many to be true.
 fn page_ids(doc: &Document) -> Vec<ObjectId> {
     let top = doc
         .catalog()
@@ -120,6 +125,9 @@ fn page_ids(doc: &Document) -> Vec<ObjectId> {
             }
             Ok(_) => {}
         }
+        if waiting.len() + pages.len() > MAX_PAGES {
+            return Vec::new();
+        }
     }
     pages
 }
@@ -139,9 +147,13 @@ impl Copies {
         let Ok((Some(id), list)) = doc.dereference(list) else {
             return Ok(());
         };
-        if !self.seen.insert(id) {
-            self.copied += size(list);
-        }
+        let copied = if self.seen.insert(id) { 0 } else { size(list) };
+        self.add(copied)
+    }
+
+    /// Counts `bytes` that a copy takes.
+    fn add(&mut self, bytes: usize) -> Result<(), String> {
+        self.copied += bytes;
         match self.copied {
             ..=MAX_COPIED => Ok(()),
             _ => Err(failed("its parts share too much.")),
@@ -310,6 +322,24 @@ mod tests {
         let mut out = Vec::new();
         doc.save_to(&mut out).unwrap();
         out
+    }
+
+    /// Parts of a page list can share one long list of parts. Reading it stops, instead of gathering
+    /// millions of pages from a small file.
+    #[test]
+    fn a_page_list_that_names_itself_over_and_over_has_no_pages() {
+        let parts = 2000;
+        let mut doc = Document::with_version("1.7");
+        let list = doc.new_object_id();
+        let mut kids: Vec<Object> = (0..parts)
+            .map(|_| doc.add_object(dictionary! { "Type" => "Pages", "Kids" => list }).into())
+            .collect();
+        let top = kids[0].clone();
+        kids.push(doc.add_object(dictionary! { "Type" => "Page" }).into());
+        doc.objects.insert(list, kids.into());
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => top });
+        doc.trailer.set("Root", catalog);
+        assert!(page_ids(&doc).is_empty());
     }
 
     #[test]
