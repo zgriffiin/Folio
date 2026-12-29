@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::form::form_pdf;
+use common::form::{form_pdf, has_ink, summary};
 use common::raw_pdf::{contains, raw_pdf, stream};
 use egui::{Pos2, Rect, pos2};
 use folio::doc::{PageRef, SourceId};
@@ -285,4 +285,47 @@ fn a_markup_leaves_the_form_fields_as_they_are() {
     assert_eq!(lib.fields(deleted, 0).unwrap(), before);
     let again = Change::Markup(MarkupChange::Delete { index: 0, annot });
     assert!(lib.change(deleted, &again).is_err());
+}
+
+/// PDFium skips an entry whose object is missing. A markup on page 1 keeps what page 2 shows then.
+#[test]
+fn a_markup_leaves_what_refers_to_a_missing_part() {
+    let square = "/DeviceRGB cs 0 0 1 sc 100 100 200 200 re f";
+    let picture = "q 200 0 0 200 100 100 cm /I Do Q";
+    let cases = [
+        (
+            "opacity",
+            "/ExtGState << /G << /ca 99 0 R >> >>",
+            "/G gs 0 g 100 100 200 200 re f",
+        ),
+        ("colours", "/ColorSpace << /DefaultRGB 99 0 R >>", square),
+        ("picture", "/XObject << /I 7 0 R >>", picture),
+    ];
+    for (name, resources, content) in cases {
+        let mut lib = Library::new().unwrap();
+        let page =
+            format!("<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [6 0 R] /Resources << {resources} >> >>");
+        let image = "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+                     /ColorSpace /DeviceGray /Filter 99 0 R";
+        let bytes = raw_pdf(&[
+            b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [8 0 R] >> >>",
+            b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+            b"<< /Type /Page /Parent 2 0 R >>",
+            page.as_bytes(),
+            &stream("", content.as_bytes()),
+            b"<< /Type /Annot /Subtype /Widget /Parent 8 0 R /FT 99 0 R /T 99 0 R /V 99 0 R /F 4 /P 4 0 R \
+              /Rect [72 700 300 724] >>",
+            &stream(image, b"0"),
+            b"<< /FT /Tx /T (city) /V (Oslo) /Kids [6 0 R] >>",
+        ]);
+        let source = lib.open_bytes(bytes).unwrap().id;
+        let square = Rect::from_min_max(pos2(100.0, 492.0), pos2(300.0, 692.0));
+        assert!(has_ink(&lib, PageRef::new(source, 1), square), "{name}: is drawn");
+        let marked = add(&mut lib, source, 0, highlight(50.0, 50.0, 100.0, 60.0), "Remark");
+        let page_two = |id| lib.render(PageRef::new(id, 1), 300).unwrap().rgba;
+        assert!(page_two(marked) == page_two(source), "{name}: page 2 as before");
+        let fields = summary(&lib, source, 1);
+        assert_eq!(fields.len(), 1, "{name}: the field");
+        assert_eq!(summary(&lib, marked, 1), fields, "{name}: the field as before");
+    }
 }
