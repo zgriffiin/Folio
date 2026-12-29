@@ -212,6 +212,25 @@ fn a_new_markup_leaves_the_others_when_their_list_has_a_mistake() {
     }
 }
 
+/// Pages can share a list of annotations, and one of them can name it by a number that it does not
+/// quite have. A markup on the other page leaves its annotations.
+#[test]
+fn a_new_markup_leaves_the_list_that_another_page_uses() {
+    let pdf = raw_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots 6 0 R >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots 6 1 R >>",
+        b"<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (Note) >>",
+        b"[5 0 R]",
+    ]);
+    let mut lib = Library::new().unwrap();
+    let source = lib.open_bytes(pdf).unwrap().id;
+    let id = change(&mut lib, source, MarkupChange::Add(vec![remark(0, "New")]));
+    let counts = [0, 1].map(|page| lib.markups(id, page).unwrap().len());
+    assert_eq!(counts, [2, 1]);
+}
+
 /// A page can use the drawing of a markup through a part of the PDF that only PDFium can read. It
 /// keeps the drawing when the markup is deleted.
 #[test]

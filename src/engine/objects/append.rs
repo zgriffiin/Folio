@@ -35,8 +35,15 @@ pub(in crate::engine) fn append_markups(bytes: &[u8], change: MarkupEdit, count:
     let named = used_before.iter().map(|id| id.0).filter(|&n| n < MAX_NAMED);
     let last = named.fold(doc.max_id, u32::max);
     doc.max_id = last;
+    let only_adds = matches!(change, MarkupEdit::Add(_));
     let touched = edit(&mut doc, &pages, change)?;
-    let used: HashSet<ObjectId> = doc.traverse_objects(|_| {}).into_iter().collect();
+    // What only a deleted markup or an old comment used must not stay readable in the PDF.
+    let unused: Vec<ObjectId> = if only_adds {
+        Vec::new()
+    } else {
+        let used: HashSet<ObjectId> = doc.traverse_objects(|_| {}).into_iter().collect();
+        used_before.into_iter().filter(|id| !used.contains(id)).collect()
+    };
 
     let mut changed: BTreeMap<ObjectId, Object> = doc.objects.split_off(&(last + 1, 0));
     // New ones are there already. One that is named twice must not be taken out twice.
@@ -44,9 +51,7 @@ pub(in crate::engine) fn append_markups(bytes: &[u8], change: MarkupEdit, count:
     for id in touched {
         changed.insert(id, doc.objects.remove(&id).unwrap_or(Object::Null));
     }
-    // What only a deleted markup or an old comment used must not stay readable in the PDF.
-    let unused = used_before.into_iter().filter(|id| !used.contains(id));
-    changed.extend(unused.map(|id| (id, Object::Null)));
+    changed.extend(unused.into_iter().map(|id| (id, Object::Null)));
 
     // Lets go of the PDF's own objects before its bytes are copied.
     doc.objects.clear();
