@@ -190,6 +190,11 @@ fn markups_go_into_pdfs_however_they_are_written() {
             false,
         ),
         (
+            "a drawing with missing parts that have high numbers",
+            drawn_pdf_with(&[3_999_999, 4_000_000], None),
+            false,
+        ),
+        (
             "a drawing with a part that has a very high number",
             drawn_pdf_with(&[99_999_999], Some(99_999_999)),
             false,
