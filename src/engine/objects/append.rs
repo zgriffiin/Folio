@@ -11,6 +11,10 @@ use lopdf::xref::XrefEntry;
 use lopdf::{Document, IncrementalDocument, Object, ObjectId};
 use std::collections::{BTreeMap, HashSet};
 
+/// Numbers of objects from here on are not looked at, so that new objects stay below 4,194,304, the
+/// most that PDFium reads.
+const MAX_NAMED: u32 = 4_000_000;
+
 /// Makes the change in a PDF of `count` pages. Returns the new PDF, or an error when the PDF is not
 /// one to add to.
 pub(in crate::engine) fn append_markups(bytes: &[u8], change: MarkupEdit, count: usize) -> Result<Vec<u8>, String> {
@@ -21,12 +25,16 @@ pub(in crate::engine) fn append_markups(bytes: &[u8], change: MarkupEdit, count:
     if doc.xref_recovery.is_some() {
         return Err(failed("its table of objects is damaged."));
     }
-    let last = doc.max_id;
     let pages = pages_of(&doc, count)?;
-    if !can_make(&doc, &pages, &change) {
+    let used_before = doc.traverse_objects(|_| {});
+    if !can_make(&doc, &pages, &used_before, &change) {
         return Err(failed("a part of it that the change needs is damaged."));
     }
-    let used_before = doc.traverse_objects(|_| {});
+    // The table can leave out an object that a page uses, which PDFium finds all the same. A new one
+    // must not get its number.
+    let named = used_before.iter().map(|id| id.0).filter(|&n| n < MAX_NAMED);
+    let last = named.fold(doc.max_id, u32::max);
+    doc.max_id = last;
     let touched = edit(&mut doc, &pages, change)?;
     let used: HashSet<ObjectId> = doc.traverse_objects(|_| {}).into_iter().collect();
 
@@ -49,11 +57,12 @@ pub(in crate::engine) fn append_markups(bytes: &[u8], change: MarkupEdit, count:
     Ok(out)
 }
 
-/// Whether all that the change needs was read. lopdf leaves out an object that it cannot read.
-fn can_make(doc: &Document, pages: &[ObjectId], change: &MarkupEdit) -> bool {
+/// Whether all that the change needs was read. lopdf leaves out an object that it cannot read. `used`
+/// are the objects that the PDF refers to.
+fn can_make(doc: &Document, pages: &[ObjectId], used: &[ObjectId], change: &MarkupEdit) -> bool {
     let MarkupEdit::Add(new) = change else {
         // Any part of the PDF can use what the change takes out.
-        return is_whole(doc);
+        return is_whole(doc, used);
     };
     // Without its list, the page would lose the annotations that it has.
     new.iter().all(|new| {
@@ -63,16 +72,19 @@ fn can_make(doc: &Document, pages: &[ObjectId], change: &MarkupEdit) -> bool {
     })
 }
 
-/// Whether every object that the PDF lists was read.
-fn is_whole(doc: &Document) -> bool {
+/// Whether every object that the PDF lists or refers to was read. PDFium can find one that is not
+/// where the PDF says.
+fn is_whole(doc: &Document, used: &[ObjectId]) -> bool {
+    // The key to an encrypted PDF is not kept among its objects.
     let key = doc.encryption_state.as_ref().and_then(|s| s.encrypt_object_id());
-    doc.reference_table.entries.iter().all(|(&id, entry)| {
+    let is_read = |id: ObjectId| doc.objects.contains_key(&id) || key == Some(id);
+    let listed = doc.reference_table.entries.iter().all(|(&id, entry)| {
         let id = match *entry {
             XrefEntry::Normal { generation, .. } => (id, generation),
             XrefEntry::Compressed { .. } => (id, 0),
             XrefEntry::Free | XrefEntry::UnusableFree => return true,
         };
-        // The key to an encrypted PDF is not kept among its objects.
-        doc.objects.contains_key(&id) || key == Some(id)
-    })
+        is_read(id)
+    });
+    listed && used.iter().all(|&id| is_read(id))
 }

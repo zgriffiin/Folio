@@ -98,6 +98,16 @@ fn with_short_lines(bytes: &[u8]) -> Vec<u8> {
     [&bytes[..table], text.as_bytes()].concat()
 }
 
+/// `bytes`, a PDF of six objects as `with_short_lines` makes it, with the last one left out of the
+/// table.
+fn without_the_last_in_the_table(bytes: Vec<u8>) -> Vec<u8> {
+    let text = String::from_utf8(bytes).unwrap();
+    let text = text.replace("xref\n0 7\n", "xref\n0 6\n").replace("/Size 7", "/Size 6");
+    let end = text.rfind("\ntrailer").unwrap();
+    let last = text[..end].rfind('\n').unwrap();
+    [&text[..last], &text[end..]].concat().into_bytes()
+}
+
 /// A markup goes at the end of a PDF, unless the PDF is too damaged for that; then it is written
 /// again. Either way it can be added, changed and deleted, and the rest of the PDF stays as it was,
 /// also what only PDFium can read.
@@ -132,6 +142,11 @@ fn markups_go_into_pdfs_however_they_are_written() {
             with_short_lines(&drawn_pdf("1.0")),
             true,
         ),
+        (
+            "a drawing that is not in the table",
+            without_the_last_in_the_table(with_short_lines(&drawn_pdf("56"))),
+            true,
+        ),
         ("a damaged object", bad_object, true),
         ("after other bytes", after_other_bytes, true),
         ("wrong place of the table", wrong_place, false),
@@ -155,11 +170,13 @@ fn markups_go_into_pdfs_however_they_are_written() {
             annot: lib.markups(id, 0).unwrap()[0].annot,
         };
         let deleted = lib.markup_job(id, &delete, Way::Append).unwrap().run();
-        assert_eq!(
-            deleted.is_ok(),
-            name != "a damaged object",
-            "{name}: deleted at the end"
-        );
+        let parts_missing = [
+            "a drawing without its length",
+            "a drawing that is not in the table",
+            "a damaged object",
+        ];
+        let whole = !parts_missing.contains(&name);
+        assert_eq!(deleted.is_ok(), whole, "{name}: deleted at the end");
         change_and_delete_the_first(&mut lib, name, source, id);
     }
 }
@@ -199,27 +216,33 @@ fn a_new_markup_leaves_the_others_when_their_list_has_a_mistake() {
 /// keeps the drawing when the markup is deleted.
 #[test]
 fn a_deleted_markup_leaves_a_drawing_that_a_page_uses() {
-    let pdf = raw_pdf(&[
-        b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
-        b"<< /Type /Page /Parent 2 0 R /Annots [5 0 R] >>",
-        b"<< /Type /Page /Parent 2 0 R /Resources 6 0 R /Contents 7 0 R >>",
-        b"<< /Type /Annot /Subtype /Text /Rect [0 0 612 792] /Contents (Note) /AP << /N 8 0 R >> >>",
-        b"<< /XObject << /Square 8 0 R >> /Without_value >>",
-        &stream("", b"/Square Do"),
-        &stream(
-            "/Type /XObject /Subtype /Form /BBox [0 0 612 792]",
-            b"0 0 1 rg 100 100 200 200 re f",
-        ),
-    ]);
-    let mut lib = Library::new().unwrap();
-    let source = lib.open_bytes(pdf).unwrap().id;
-    let square = Rect::from_min_size(pos2(100.0, 492.0), vec2(200.0, 200.0));
-    let drawn = |lib: &Library, id, page| has_ink(lib, PageRef::new(id, page), square);
-    assert!(drawn(&lib, source, 0) && drawn(&lib, source, 1), "on both pages");
-    let deleted = change(&mut lib, source, MarkupChange::Delete { index: 0, annot: 0 });
-    assert!(!drawn(&lib, deleted, 0), "the note is deleted");
-    assert!(drawn(&lib, deleted, 1), "page 2 keeps the drawing");
+    // The second one names the drawing by a number that it does not quite have.
+    for resources in [
+        "<< /XObject << /Square 8 0 R >> /Without_value >>",
+        "<< /XObject << /Square 8 1 R >> >>",
+    ] {
+        let pdf = raw_pdf(&[
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+            b"<< /Type /Page /Parent 2 0 R /Annots [5 0 R] >>",
+            b"<< /Type /Page /Parent 2 0 R /Resources 6 0 R /Contents 7 0 R >>",
+            b"<< /Type /Annot /Subtype /Text /Rect [0 0 612 792] /Contents (Note) /AP << /N 8 0 R >> >>",
+            resources.as_bytes(),
+            &stream("", b"/Square Do"),
+            &stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 612 792]",
+                b"0 0 1 rg 100 100 200 200 re f",
+            ),
+        ]);
+        let mut lib = Library::new().unwrap();
+        let source = lib.open_bytes(pdf).unwrap().id;
+        let square = Rect::from_min_size(pos2(100.0, 492.0), vec2(200.0, 200.0));
+        let drawn = |lib: &Library, id, page| has_ink(lib, PageRef::new(id, page), square);
+        assert!(drawn(&lib, source, 0) && drawn(&lib, source, 1), "on both pages");
+        let deleted = change(&mut lib, source, MarkupChange::Delete { index: 0, annot: 0 });
+        assert!(!drawn(&lib, deleted, 0), "the note is deleted");
+        assert!(drawn(&lib, deleted, 1), "{resources}: page 2 keeps the drawing");
+    }
 }
 
 fn remark(index: u32, text: &str) -> NewMarkup {
@@ -233,7 +256,8 @@ fn remark(index: u32, text: &str) -> NewMarkup {
 /// Changes and deletes the markup on page 1 of `marked`, made from `source`, which has another one
 /// on page 2.
 fn change_and_delete_the_first(lib: &mut Library, name: &str, source: SourceId, marked: SourceId) {
-    let picture = |lib: &Library, id| lib.render(PageRef::new(id, 0), 300).unwrap().rgba;
+    let page = |lib: &Library, id, index| lib.render(PageRef::new(id, index), 300).unwrap().rgba;
+    let picture = |lib: &Library, id| page(lib, id, 0);
     let before = picture(lib, source);
     let annot = lib.markups(marked, 0).unwrap()[0].annot;
     let text = "Seen".to_string();
@@ -244,7 +268,8 @@ fn change_and_delete_the_first(lib: &mut Library, name: &str, source: SourceId, 
     let id = change(lib, seen, MarkupChange::Delete { index: 0, annot });
     assert!(lib.markups(id, 0).unwrap().is_empty(), "{name}: deleted");
     assert_eq!(lib.markups(id, 1).unwrap()[0].text, "On page two", "{name}");
-    assert_eq!(picture(lib, id), before, "{name}: page 1 as before");
+    assert!(picture(lib, id) == before, "{name}: page 1 as before");
+    assert!(page(lib, id, 1) == page(lib, marked, 1), "{name}: page 2 as before");
     assert_eq!(lib.fields(id, 0).unwrap(), lib.fields(source, 0).unwrap(), "{name}");
     let saved = lib.build(&[PageRef::new(id, 0), PageRef::new(id, 1)]).unwrap();
     for gone in ["Private remark", "Seen"] {

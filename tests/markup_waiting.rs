@@ -117,11 +117,9 @@ fn an_undo_that_waits_leaves_another_tabs_editor() {
     settle(&mut harness);
     assert!(editing(&harness), "the editor is still open");
     harness.key_press(Key::Tab);
-    settle(&mut harness);
-    assert!(
-        harness.state().tab().unwrap().doc.is_modified(),
-        "the name is filled in"
-    );
+    wait_until(&mut harness, "the name to be filled in", |h| {
+        h.state().tab().unwrap().doc.is_modified()
+    });
 }
 
 /// Two long files can both have a highlight that waits for text. Neither takes the other's place,
