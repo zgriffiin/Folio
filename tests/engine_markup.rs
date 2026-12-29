@@ -291,6 +291,7 @@ fn a_markup_leaves_the_form_fields_as_they_are() {
 #[test]
 fn a_markup_leaves_what_refers_to_a_missing_part() {
     let square = "/DeviceRGB cs 0 0 1 sc 100 100 200 200 re f";
+    let palette = "/P cs 0 sc 100 100 200 200 re f";
     let picture = "q 200 0 0 200 100 100 cm /I Do Q";
     let cases = [
         (
@@ -299,16 +300,22 @@ fn a_markup_leaves_what_refers_to_a_missing_part() {
             "/G gs 0 g 100 100 200 200 re f",
         ),
         ("colours", "/ColorSpace << /DefaultRGB 99 0 R >>", square),
+        (
+            "palette",
+            "/ColorSpace << /P [/Indexed /DeviceRGB 1 99 0 R] >>",
+            palette,
+        ),
         ("picture", "/XObject << /I 7 0 R >>", picture),
     ];
     for (name, resources, content) in cases {
         let mut lib = Library::new().unwrap();
-        let page =
-            format!("<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [6 0 R] /Resources << {resources} >> >>");
+        let page = format!(
+            "<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [6 0 R 9 0 R] /Resources << {resources} >> >>"
+        );
         let image = "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
                      /ColorSpace /DeviceGray /Filter 99 0 R";
         let bytes = raw_pdf(&[
-            b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [8 0 R] >> >>",
+            b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [8 0 R 9 0 R] >> >>",
             b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
             b"<< /Type /Page /Parent 2 0 R >>",
             page.as_bytes(),
@@ -317,10 +324,15 @@ fn a_markup_leaves_what_refers_to_a_missing_part() {
               /Rect [72 700 300 724] >>",
             &stream(image, b"0"),
             b"<< /FT /Tx /T (city) /V (Oslo) /Kids [6 0 R] >>",
+            b"<< /Type /Annot /Subtype /Widget /FT 99 0 R /T (agree) /AS /On /F 4 /P 4 0 R \
+              /Rect [72 50 90 68] /AP << /N << /On 10 0 R >> >> >>",
+            &stream("/Type /XObject /Subtype /Form /BBox [0 0 18 18]", b"0 g 0 0 18 18 re f"),
         ]);
         let source = lib.open_bytes(bytes).unwrap().id;
         let square = Rect::from_min_max(pos2(100.0, 492.0), pos2(300.0, 692.0));
         assert!(has_ink(&lib, PageRef::new(source, 1), square), "{name}: is drawn");
+        let check = Rect::from_min_max(pos2(72.0, 724.0), pos2(90.0, 742.0));
+        assert!(has_ink(&lib, PageRef::new(source, 1), check), "{name}: the check box");
         let marked = add(&mut lib, source, 0, highlight(50.0, 50.0, 100.0, 60.0), "Remark");
         let page_two = |id| lib.render(PageRef::new(id, 1), 300).unwrap().rgba;
         assert!(page_two(marked) == page_two(source), "{name}: page 2 as before");

@@ -5,14 +5,11 @@
 //! found. One that is too damaged for that is written again as a whole (`markup::change_markups`), from what
 //! PDFium made of it.
 
-use super::markup::{MarkupEdit, edit};
+use super::markup::{MarkupEdit, TOO_HIGH, edit};
 use super::{failed, pages_of};
 use lopdf::xref::XrefEntry;
 use lopdf::{Document, IncrementalDocument, Object, ObjectId};
 use std::collections::{BTreeMap, HashSet};
-
-/// PDFium reads no object with a number from 4,194,304 on, so new ones must stay below that.
-const TOO_HIGH: u32 = 4_000_000;
 
 /// Makes the change in a PDF of `count` pages. Returns the new PDF, or an error when the PDF is not
 /// one to add to.

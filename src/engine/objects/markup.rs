@@ -30,43 +30,19 @@ pub(in crate::engine) enum MarkupEdit {
 
 const GONE: &str = "It is no longer on the page.";
 
-/// The highest number of an object that PDFium reads.
-const HIGHEST: u32 = 4_194_303;
+/// New objects get numbers from below this one, as PDFium reads none from 4,194,304 on.
+pub(super) const TOO_HIGH: u32 = 4_000_000;
 
 /// Makes the change in a PDF of `count` pages, and writes the whole PDF again.
 pub(in crate::engine) fn change_markups(bytes: &[u8], change: MarkupEdit, count: usize) -> Result<Vec<u8>, String> {
     let mut doc = Document::load_mem(bytes).map_err(failed)?;
     let pages = pages_of(&doc, count)?;
-    drop_missing(&mut doc);
+    // A page can refer to an object that is not there. A new one must not get its number, or that
+    // page would show it too.
+    let used = doc.traverse_objects(|_| {}).into_iter().map(|id| id.0);
+    doc.max_id = used.filter(|&number| number < TOO_HIGH).fold(doc.max_id, u32::max);
     edit(&mut doc, &pages, change)?;
-    if doc.max_id > HIGHEST {
-        return Err(failed("its objects have numbers that are too high."));
-    }
     save(&mut doc)
-}
-
-/// Takes out the references to objects that are not there, so that none comes to mean a new object
-/// that gets the number. An entry goes as a whole: PDFium skips one whose object is missing, but takes
-/// a null for a value, such as an opacity of 0. In a list, a null keeps the places of the others.
-fn drop_missing(doc: &mut Document) {
-    let there: HashSet<ObjectId> = doc.objects.keys().copied().collect();
-    let is_missing = |object: &Object| object.as_reference().is_ok_and(|id| !there.contains(&id));
-    doc.traverse_objects(|object| {
-        let entries = match object {
-            Object::Dictionary(entries) => entries,
-            Object::Stream(stream) => &mut stream.dict,
-            other if is_missing(other) => {
-                *other = Object::Null;
-                return;
-            }
-            _ => return,
-        };
-        let missing = entries.iter().filter(|(_, value)| is_missing(value));
-        let missing: Vec<Vec<u8>> = missing.map(|(key, _)| key.clone()).collect();
-        for key in missing {
-            entries.remove(&key);
-        }
-    });
 }
 
 /// Makes the change in a PDF that has `pages`. Returns the objects changed, new ones left out.
