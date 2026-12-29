@@ -127,6 +127,11 @@ fn markups_go_into_pdfs_however_they_are_written() {
             with_short_lines(&drawn_pdf("99 0 R")),
             true,
         ),
+        (
+            "a drawing with a wrong length",
+            with_short_lines(&drawn_pdf("1.0")),
+            true,
+        ),
         ("a damaged object", bad_object, true),
         ("after other bytes", after_other_bytes, true),
         ("wrong place of the table", wrong_place, false),
