@@ -30,10 +30,17 @@ pub(in crate::engine) enum MarkupEdit {
 
 const GONE: &str = "It is no longer on the page.";
 
+/// New objects get numbers from below this one, as PDFium reads none from 4,194,304 on.
+pub(super) const TOO_HIGH: u32 = 4_000_000;
+
 /// Makes the change in a PDF of `count` pages, and writes the whole PDF again.
 pub(in crate::engine) fn change_markups(bytes: &[u8], change: MarkupEdit, count: usize) -> Result<Vec<u8>, String> {
     let mut doc = Document::load_mem(bytes).map_err(failed)?;
     let pages = pages_of(&doc, count)?;
+    // A page can refer to an object that is not there. A new one must not get its number, or that
+    // page would show it too.
+    let used = doc.traverse_objects(|_| {}).into_iter().map(|id| id.0);
+    doc.max_id = used.filter(|&number| number < TOO_HIGH).fold(doc.max_id, u32::max);
     edit(&mut doc, &pages, change)?;
     save(&mut doc)
 }

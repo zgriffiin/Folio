@@ -5,7 +5,7 @@
 //! found. One that is too damaged for that is written again as a whole (`markup::change_markups`), from what
 //! PDFium made of it.
 
-use super::markup::{MarkupEdit, edit};
+use super::markup::{MarkupEdit, TOO_HIGH, edit};
 use super::{failed, pages_of};
 use lopdf::xref::XrefEntry;
 use lopdf::{Document, IncrementalDocument, Object, ObjectId};
@@ -20,6 +20,9 @@ pub(in crate::engine) fn append_markups(bytes: &[u8], change: MarkupEdit, count:
     let mut doc = Document::load_mem(bytes).map_err(failed)?;
     if doc.xref_recovery.is_some() {
         return Err(failed("its table of objects is damaged."));
+    }
+    if doc.max_id >= TOO_HIGH {
+        return Err(failed("its objects have numbers that are too high."));
     }
     let pages = pages_of(&doc, count)?;
     let used_before = doc.traverse_objects(|_| {});

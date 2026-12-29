@@ -46,6 +46,18 @@ fn drawn_pdf(length: &str) -> Vec<u8> {
     ])
 }
 
+/// The PDF of `drawn_pdf`, in which page 2 also refers to the objects `more`, and `extra` is there.
+fn drawn_pdf_with(more: &[u32], extra: Option<u32>) -> Vec<u8> {
+    let mut doc = lopdf::Document::load_mem(&drawn_pdf("56")).unwrap();
+    let parts: Vec<lopdf::Object> = [&[6], more].concat().iter().map(|&id| (id, 0).into()).collect();
+    doc.get_dictionary_mut((4, 0)).unwrap().set("Contents", parts);
+    let stream = lopdf::Stream::new(lopdf::Dictionary::new(), Vec::new());
+    doc.objects.extend(extra.map(|id| ((id, 0), stream.into())));
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
 /// `bytes`, encrypted as a PDF is that opens without a password but restricts what may be done, and
 /// then with the last `cut` bytes of the drawing of page 2 gone.
 fn restricted(bytes: &[u8], aes: bool, cut: usize) -> Vec<u8> {
@@ -170,6 +182,16 @@ fn markups_go_into_pdfs_however_they_are_written() {
         (
             "a drawing in a list that is not in the table",
             hidden_drawing_pdf(),
+            false,
+        ),
+        (
+            "a drawing with missing parts",
+            drawn_pdf_with(&[7, 8, 9, 10], None),
+            false,
+        ),
+        (
+            "a drawing with a part that has a very high number",
+            drawn_pdf_with(&[99_999_999], Some(99_999_999)),
             false,
         ),
         ("a damaged object", bad_object, false),
