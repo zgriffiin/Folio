@@ -142,6 +142,27 @@ fn every_page_dragged_comes_before_the_save() {
     assert_eq!(pages_in(&form), 2, "one page deleted, one added");
 }
 
+/// A page that waits for an undo in the document it is dragged into comes there also when its own
+/// document is closed meanwhile.
+#[test]
+fn a_page_of_a_closed_document_comes_after_an_undo() {
+    let mut harness = start(vec![write_form("wait-closed"), slow_form("wait-closed", false)]);
+    settle(&mut harness);
+    show(&mut harness, "form.pdf");
+    let from = harness.state().tab().unwrap().id;
+    show(&mut harness, "broken.pdf");
+    let to = harness.state().tab().unwrap().id;
+    act(&mut harness, [Action::ToggleMarkup]);
+    draw(&mut harness, 300.0);
+    act(&mut harness, [Action::ChooseMarkupTool(None), Action::Undo]);
+    let pages = vec![0];
+    let dragged = Action::Drop { from, pages, to, at: 0 };
+    act(&mut harness, [dragged, Action::CloseTab(from), Action::Save]);
+    assert!(harness.state().is_busy(), "the drawing is still being put in");
+    wait_for(&mut harness, "Saved broken.pdf.");
+    assert_eq!(harness.state().tab().unwrap().doc.pages().len(), 6001);
+}
+
 /// Shows the tab named `name`.
 fn show(harness: &mut Harness<'_, App>, name: &str) {
     let tab = (0..3).find(|&tab| {

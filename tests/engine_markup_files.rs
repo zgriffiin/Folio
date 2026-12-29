@@ -4,7 +4,7 @@
 mod common;
 
 use common::form::{form_pdf, has_ink};
-use common::raw_pdf::{contains, raw_pdf};
+use common::raw_pdf::{contains, raw_pdf, stream};
 use egui::{Rect, pos2, vec2};
 use folio::doc::{PageRef, SourceId};
 use folio::engine::{Change, Library, MarkupChange, NewMarkup, Shape, Way};
@@ -145,8 +145,76 @@ fn markups_go_into_pdfs_however_they_are_written() {
         let page_two = |id| lib.render(PageRef::new(id, 1), 300).unwrap().rgba;
         assert!(page_two(id) == page_two(source), "{name}: page 2 as before");
         let id = change(&mut lib, id, MarkupChange::Add(vec![remark(1, "On page two")]));
+        let delete = MarkupChange::Delete {
+            index: 0,
+            annot: lib.markups(id, 0).unwrap()[0].annot,
+        };
+        let deleted = lib.markup_job(id, &delete, Way::Append).unwrap().run();
+        assert_eq!(
+            deleted.is_ok(),
+            name != "a damaged object",
+            "{name}: deleted at the end"
+        );
         change_and_delete_the_first(&mut lib, name, source, id);
     }
+}
+
+/// The list of annotations of a page can have a mistake that PDFium reads past. A new markup leaves
+/// the ones in it.
+#[test]
+fn a_new_markup_leaves_the_others_when_their_list_has_a_mistake() {
+    let lists = [
+        "[4 0 R 5 0 R]",
+        "[4 0 R 5 0 R >> ]",
+        "[4 0 R 5 0 R word]",
+        "[4 0 R 5 0 R",
+        "[4 0 R 5 0 R 1.2.3]",
+    ];
+    let note = b"<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (Note) >>";
+    for list in lists {
+        let pdf = raw_pdf(&[
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+            b"<< /Type /Page /Parent 2 0 R /Annots 6 0 R >>",
+            note,
+            note,
+            list.as_bytes(),
+        ]);
+        let mut lib = Library::new().unwrap();
+        let source = lib.open_bytes(pdf).unwrap().id;
+        let id = change(&mut lib, source, MarkupChange::Add(vec![remark(0, "New")]));
+        let saved = lib.build(&[PageRef::new(id, 0)]).unwrap();
+        let id = lib.open_bytes(saved).unwrap().id;
+        let texts: Vec<String> = lib.markups(id, 0).unwrap().into_iter().map(|m| m.text).collect();
+        assert_eq!(texts, ["Note", "Note", "New"], "{list}");
+    }
+}
+
+/// A page can use the drawing of a markup through a part of the PDF that only PDFium can read. It
+/// keeps the drawing when the markup is deleted.
+#[test]
+fn a_deleted_markup_leaves_a_drawing_that_a_page_uses() {
+    let pdf = raw_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+        b"<< /Type /Page /Parent 2 0 R /Annots [5 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /Resources 6 0 R /Contents 7 0 R >>",
+        b"<< /Type /Annot /Subtype /Text /Rect [0 0 612 792] /Contents (Note) /AP << /N 8 0 R >> >>",
+        b"<< /XObject << /Square 8 0 R >> /Without_value >>",
+        &stream("", b"/Square Do"),
+        &stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 612 792]",
+            b"0 0 1 rg 100 100 200 200 re f",
+        ),
+    ]);
+    let mut lib = Library::new().unwrap();
+    let source = lib.open_bytes(pdf).unwrap().id;
+    let square = Rect::from_min_size(pos2(100.0, 492.0), vec2(200.0, 200.0));
+    let drawn = |lib: &Library, id, page| has_ink(lib, PageRef::new(id, page), square);
+    assert!(drawn(&lib, source, 0) && drawn(&lib, source, 1), "on both pages");
+    let deleted = change(&mut lib, source, MarkupChange::Delete { index: 0, annot: 0 });
+    assert!(!drawn(&lib, deleted, 0), "the note is deleted");
+    assert!(drawn(&lib, deleted, 1), "page 2 keeps the drawing");
 }
 
 fn remark(index: u32, text: &str) -> NewMarkup {

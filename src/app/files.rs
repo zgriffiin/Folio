@@ -142,6 +142,7 @@ impl App {
         let mut used: HashSet<SourceId> = self.tabs.iter().flat_map(|t| t.doc.sources()).collect();
         // A print job still needs the pages it prints.
         used.extend(self.printing.iter().flat_map(|p| p.sources.iter().copied()));
+        used.extend(self.changes.copied_sources());
         self.texts.retain_sources(&used);
         self.retain_field_sources(&used);
         self.retain_spot_sources(&used);

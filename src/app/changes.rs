@@ -129,14 +129,24 @@ impl Changes {
         None
     }
 
-    /// Whether pages are still to be copied into `tab`.
-    fn copies_to(&self, tab: u64) -> bool {
+    /// The copies that are still to be put in a tab.
+    fn copies(&self) -> impl Iterator<Item = &PageCopy> {
         let queued = self.queues.values().flatten();
         let queued = queued.filter_map(|step| match step {
             Step::Copy(copy) => Some(copy),
             _ => None,
         });
-        queued.chain(&self.copies).any(|copy| copy.goes_to(tab))
+        queued.chain(&self.copies)
+    }
+
+    /// Whether pages are still to be copied into `tab`.
+    fn copies_to(&self, tab: u64) -> bool {
+        self.copies().any(|copy| copy.goes_to(tab))
+    }
+
+    /// The sources of the pages that are still to be copied. Their tab may be closed meanwhile.
+    pub(super) fn copied_sources(&self) -> impl Iterator<Item = SourceId> {
+        self.copies().flat_map(|copy| copy.pages.iter().map(|page| page.source))
     }
 
     /// The pages of `from` in tab `tab` are now those of `to`, its changed copy.

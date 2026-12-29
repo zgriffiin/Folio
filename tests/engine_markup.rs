@@ -7,7 +7,7 @@ use common::form::form_pdf;
 use common::raw_pdf::{contains, raw_pdf, stream};
 use egui::{Pos2, Rect, pos2};
 use folio::doc::{PageRef, SourceId};
-use folio::engine::{Change, Library, Markup, MarkupChange, MarkupKind, NewMarkup, PageSize, Shape};
+use folio::engine::{Change, Library, Markup, MarkupChange, MarkupKind, NewMarkup, PageSize, Shape, Way};
 
 const PAGE: PageSize = PageSize {
     width: 300.0,
@@ -166,21 +166,24 @@ fn markups_show_on_the_page_as_drawn() {
     }
 }
 
-/// Two pages that share one list of annotations: a highlight with a comment, its window, which names another
-/// annotation as after some saves, a reply
-/// to it, a reply to that one, a link, and a reply written in the list itself. The tags name the highlight too.
-fn commented_pdf() -> Vec<u8> {
+/// Two pages that share annotations: a highlight with a comment, its window, which names another
+/// annotation as after some saves, a reply to it, a reply to that one, a link, and a reply written
+/// in the list itself. The tags name the highlight too. The list is an object of its own, or, when
+/// `in_page`, written in the first page.
+fn commented_pdf(in_page: bool) -> Vec<u8> {
     let look = stream(
         "/Type /XObject /Subtype /Form /BBox [0 0 100 20]",
         b"1 1 0 rg 0 0 100 20 re f",
     );
+    let list = "[6 0 R 7 0 R 8 0 R 9 0 R 10 0 R \
+        << /Type /Annot /Subtype /Text /Rect [50 300 70 320] /Contents (Third reply) /IRT 6 0 R >>]";
+    let of_first = if in_page { list } else { "5 0 R" };
     raw_pdf(&[
         b"<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 11 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 300 400] >>",
+        format!("<< /Type /Page /Parent 2 0 R /Annots {of_first} >>").as_bytes(),
         b"<< /Type /Page /Parent 2 0 R /Annots 5 0 R >>",
-        b"<< /Type /Page /Parent 2 0 R /Annots 5 0 R >>",
-        b"[6 0 R 7 0 R 8 0 R 9 0 R 10 0 R \
-          << /Type /Annot /Subtype /Text /Rect [50 300 70 320] /Contents (Third reply) /IRT 6 0 R >>]",
+        list.as_bytes(),
         b"<< /Type /Annot /Subtype /Highlight /Rect [50 300 150 320] /QuadPoints [50 320 150 320 50 300 150 300] \
           /Contents (Private remark) /RC (<p>Private remark</p>) /Popup 7 0 R /AP << /N 12 0 R >> >>",
         b"<< /Type /Annot /Subtype /Popup /Rect [200 300 280 380] /Parent 10 0 R >>",
@@ -197,16 +200,27 @@ fn commented_pdf() -> Vec<u8> {
 #[test]
 fn a_changed_comment_takes_its_replies_along() {
     let mut lib = Library::new().unwrap();
-    let source = lib.open_bytes(commented_pdf()).unwrap().id;
-    let text = "Seen".to_string();
     let (index, annot) = (0, 0);
-    let changed = change(&mut lib, source, MarkupChange::SetText { index, annot, text });
-    let deleted = change(&mut lib, changed, MarkupChange::Delete { index, annot });
-    let page = lib.build(&[PageRef::new(deleted, 0)]).unwrap();
-    for gone in ["Seen", "First reply", "Second reply", "Third reply", "/Popup"] {
-        assert!(!contains(&page, gone.as_bytes()), "{gone} is gone from the page");
+    let set = MarkupChange::SetText {
+        index,
+        annot,
+        text: "Seen".into(),
+    };
+    let delete = MarkupChange::Delete { index, annot };
+    for in_page in [false, true] {
+        for changes in [vec![&set, &delete], vec![&delete]] {
+            let mut id = lib.open_bytes(commented_pdf(in_page)).unwrap().id;
+            for change in changes {
+                let made = lib.markup_job(id, change, Way::Append).unwrap().run().unwrap();
+                id = lib.open_made(made).expect("the PDF is whole").id;
+            }
+            let page = lib.build(&[PageRef::new(id, 0)]).unwrap();
+            for gone in ["Seen", "First reply", "Second reply", "Third reply", "/Popup"] {
+                assert!(!contains(&page, gone.as_bytes()), "{gone} is gone from the page");
+            }
+            assert!(contains(&page, b"Kept link"), "the link stays");
+        }
     }
-    assert!(contains(&page, b"Kept link"), "the link stays");
 }
 
 /// A markup of another program can be read, its comment changed, and the markup deleted with
@@ -214,7 +228,7 @@ fn a_changed_comment_takes_its_replies_along() {
 #[test]
 fn a_comment_of_another_program_can_be_changed_and_deleted() {
     let mut lib = Library::new().unwrap();
-    let source = lib.open_bytes(commented_pdf()).unwrap().id;
+    let source = lib.open_bytes(commented_pdf(false)).unwrap().id;
     let texts = |lib: &Library, source, index| -> Vec<String> {
         let found: Vec<Markup> = lib.markups(source, index).unwrap();
         found.into_iter().map(|m| m.text).collect()
@@ -243,7 +257,8 @@ fn a_comment_of_another_program_can_be_changed_and_deleted() {
     );
 
     // A PDF with one page, so nothing else can name what was deleted.
-    let single = String::from_utf8_lossy(&commented_pdf()).replace("[3 0 R 4 0 R] /Count 2", "[3 0 R]       /Count 1");
+    let single =
+        String::from_utf8_lossy(&commented_pdf(false)).replace("[3 0 R 4 0 R] /Count 2", "[3 0 R]       /Count 1");
     let source = lib.open_bytes(single.into_bytes()).unwrap().id;
     let deleted = change(&mut lib, source, MarkupChange::Delete { index: 0, annot: 0 });
     let path = common::test_folder("folio-test", "markup-deleted").join("d.pdf");
