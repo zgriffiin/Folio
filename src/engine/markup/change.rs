@@ -14,10 +14,11 @@ use std::sync::Arc;
 /// How a changed copy is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
-    /// From the PDF as it is written.
-    AsWritten,
-    /// From what PDFium made of it, for a damaged PDF. Pages are not drawn while PDFium writes that.
-    Repaired,
+    /// By adding the change to the end of the PDF.
+    Append,
+    /// By writing the whole PDF again, for a PDF too damaged to add to. PDFium repairs it first, and
+    /// no pages are drawn meanwhile.
+    Rewrite,
 }
 
 /// A change to markups, to make without PDFium.
@@ -40,8 +41,8 @@ pub struct MadeMarkup {
 impl MarkupJob {
     pub fn run(self) -> Result<MadeMarkup, String> {
         let make = match self.way {
-            Way::AsWritten => objects::change_as_written,
-            Way::Repaired => objects::change_markups,
+            Way::Append => objects::append_markups,
+            Way::Rewrite => objects::change_markups,
         };
         Ok(MadeMarkup {
             bytes: make(&self.bytes, self.edit, self.sizes.len())?,
@@ -64,9 +65,9 @@ impl Library {
             MarkupChange::Delete { index, annot } => objects::MarkupEdit::Delete { page: index, annot },
         };
         let bytes = match way {
-            Way::AsWritten => self.current_bytes(source)?,
+            Way::Append => self.current_bytes(source)?,
             // PDFium repairs what it writes.
-            Way::Repaired => Arc::new(self.source(source)?.save_to_bytes().map_err(|e| describe(&e))?),
+            Way::Rewrite => Arc::new(self.source(source)?.save_to_bytes().map_err(|e| describe(&e))?),
         };
         Ok(MarkupJob {
             bytes,
@@ -104,7 +105,7 @@ impl Library {
             let made = self.markup_job(source, change, way)?.run()?;
             self.open_made(made)
         };
-        make(Way::AsWritten).or_else(|_| make(Way::Repaired))
+        make(Way::Append).or_else(|_| make(Way::Rewrite))
     }
 
     /// The annotations for `list`, in the space of their pages.

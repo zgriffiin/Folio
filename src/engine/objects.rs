@@ -12,7 +12,7 @@ mod resources;
 mod tags;
 mod tidy;
 
-pub(super) use append::change_as_written;
+pub(super) use append::append_markups;
 pub(super) use combine::Copied;
 pub(super) use fill::fill;
 use lopdf::{Dictionary, Document, Object, ObjectId};
@@ -26,8 +26,8 @@ const INHERITED: [&[u8]; 4] = [b"Resources", b"MediaBox", b"CropBox", b"Rotate"]
 /// How deep a page list may nest. A damaged PDF can make its page list a loop.
 const MAX_DEPTH: usize = 64;
 
-/// The most pages a page list may hold, as in PDFium. A small crafted PDF could name one long part
-/// of its list many times.
+/// The most entries a page list may have in all, which is the most pages in PDFium. A small crafted
+/// PDF could name one long part of its list many times.
 const MAX_PAGES: usize = 1 << 20;
 
 /// About how many bytes the pages' own copies may take in all. Pages that share one long entry
@@ -113,6 +113,7 @@ fn page_ids(doc: &Document) -> Vec<ObjectId> {
     let mut waiting: Vec<ObjectId> = top.into_iter().collect();
     let mut seen = HashSet::new();
     let mut pages = Vec::new();
+    let mut named = 0;
     while let Some(id) = waiting.pop() {
         // A page that is missing counts, so a damaged page list does not pass for a shorter one.
         match doc.get_dictionary(id).and_then(|dict| dict.get(b"Kids")) {
@@ -120,13 +121,14 @@ fn page_ids(doc: &Document) -> Vec<ObjectId> {
             // A damaged page list can loop.
             Ok(kids) if seen.insert(id) => {
                 let kids = resolve(doc, kids).and_then(|k| k.as_array().ok());
+                named += kids.map_or(0, Vec::len);
+                if named > MAX_PAGES {
+                    return Vec::new();
+                }
                 let kids = kids.into_iter().flatten().rev();
                 waiting.extend(kids.filter_map(|kid| kid.as_reference().ok()));
             }
             Ok(_) => {}
-        }
-        if waiting.len() + pages.len() > MAX_PAGES {
-            return Vec::new();
         }
     }
     pages
@@ -337,8 +339,17 @@ mod tests {
         let top = kids[0].clone();
         kids.push(doc.add_object(dictionary! { "Type" => "Page" }).into());
         doc.objects.insert(list, kids.into());
-        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => top });
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => top.clone() });
         doc.trailer.set("Root", catalog);
+        assert!(page_ids(&doc).is_empty());
+        // The list can also name the same part, already read, each time.
+        let Ok(kids) = doc.get_object_mut(list).and_then(Object::as_array_mut) else {
+            panic!("the list");
+        };
+        let named = std::mem::replace(kids, vec![top.clone(); parts]);
+        doc.get_dictionary_mut(top.as_reference().unwrap())
+            .unwrap()
+            .set("Kids", named);
         assert!(page_ids(&doc).is_empty());
     }
 

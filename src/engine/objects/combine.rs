@@ -67,7 +67,7 @@ impl Joined {
         let last = doc.max_id;
         self.names.next_form();
         let ids = self.copy(doc, (&from, form), &tree, pages)?;
-        self.names.follow(doc, last);
+        self.names.follow(doc, last)?;
         for widget in widgets.iter().filter(|w| ids.contains_key(&w.id)) {
             put(doc, widget, ids[&widget.id]);
         }

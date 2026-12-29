@@ -69,6 +69,11 @@ pub struct FormUi {
 }
 
 impl FormUi {
+    /// Whether this state belongs to tab `tab`.
+    pub(super) fn is_of(&self, tab: u64) -> bool {
+        self.tab == tab
+    }
+
     /// Closes the editor and the list, and forgets where Tab was going.
     pub fn reset(&mut self) {
         *self = Self {

@@ -4,12 +4,17 @@
 
 use super::{Copies, MAX_DEPTH, failed, resolve};
 use lopdf::{Dictionary, Document, Object, ObjectId};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 /// The pages of a PDF, and where its named places lead.
 pub(super) struct Places<'a> {
     pages: &'a HashSet<ObjectId>,
     named: HashMap<Vec<u8>, bool>,
+    /// What `has_dead` and `any_dead` found for objects that many links can share, by object and
+    /// `own`.
+    known: RefCell<HashMap<(ObjectId, bool), bool>>,
+    known_lists: RefCell<HashMap<(ObjectId, bool), bool>>,
 }
 
 impl<'a> Places<'a> {
@@ -18,6 +23,8 @@ impl<'a> Places<'a> {
         let mut places = Self {
             pages,
             named: HashMap::new(),
+            known: RefCell::default(),
+            known_lists: RefCell::default(),
         };
         let old = old_names(doc).into_iter().flat_map(Dictionary::iter);
         let old = old.map(|(name, place)| (name.clone(), place.clone()));
@@ -59,6 +66,19 @@ impl<'a> Places<'a> {
 
     /// Whether an action, or one that follows it, is dead.
     fn has_dead(&self, doc: &Document, action: &Object, own: bool) -> bool {
+        once(&self.known, (action, own), || self.find_dead(doc, action, own))
+    }
+
+    /// Whether one of the actions in `list`, the actions of a link or a page by event, is dead.
+    fn any_dead(&self, doc: &Document, list: &Object, own: bool) -> bool {
+        once(&self.known_lists, (list, own), || {
+            let events = resolve(doc, list).and_then(|l| l.as_dict().ok());
+            events.is_some_and(|l| l.iter().any(|(_, action)| self.has_dead(doc, action, own)))
+        })
+    }
+
+    /// The work of `has_dead`.
+    fn find_dead(&self, doc: &Document, action: &Object, own: bool) -> bool {
         let mut seen = HashSet::new();
         let mut waiting = vec![action];
         while let Some(action) = waiting.pop() {
@@ -109,14 +129,12 @@ impl<'a> Places<'a> {
                 out.get_or_insert_with(|| dict.clone()).set(key, first);
             }
         }
-        let more = dict.get(b"AA").ok().and_then(|aa| resolve(doc, aa)?.as_dict().ok());
-        let live = more.map(|aa| {
-            let live = aa.iter().filter(|(_, action)| !self.has_dead(doc, action, own));
-            live.map(|(event, action)| (event.clone(), action.clone()))
-                .collect::<Dictionary>()
-        });
-        if let Some(live) = live.filter(|live| more.is_some_and(|aa| live.len() < aa.len())) {
-            copies.count(doc, dict.get(b"AA").map_err(failed)?)?;
+        if let Some(list) = dict.get(b"AA").ok().filter(|aa| self.any_dead(doc, aa, own)) {
+            copies.count(doc, list)?;
+            let events = resolve(doc, list).and_then(|l| l.as_dict().ok());
+            let live = events.into_iter().flat_map(Dictionary::iter);
+            let live = live.filter(|(_, action)| !self.has_dead(doc, action, own));
+            let live: Dictionary = live.map(|(event, action)| (event.clone(), action.clone())).collect();
             out.get_or_insert_with(|| dict.clone()).set("AA", live);
         }
         Ok(out)
@@ -240,6 +258,21 @@ impl<'a> Places<'a> {
         }
         Ok(shown)
     }
+}
+
+/// The answer of `find` about `object`, kept in `known` when it is an object of its own.
+fn once(
+    known: &RefCell<HashMap<(ObjectId, bool), bool>>,
+    (object, own): (&Object, bool),
+    find: impl FnOnce() -> bool,
+) -> bool {
+    let Ok(id) = object.as_reference() else { return find() };
+    let before = known.borrow().get(&(id, own)).copied();
+    before.unwrap_or_else(|| {
+        let found = find();
+        known.borrow_mut().insert((id, own), found);
+        found
+    })
 }
 
 /// A bookmark to keep.

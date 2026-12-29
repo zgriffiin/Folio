@@ -1,13 +1,13 @@
 //! The changes that tabs wait for, and what waits for them: an undo, a save, a print, and a copy of
-//! the pages. Undos and copies run in the order the user asked for them, between the changes; a
-//! save and a print wait for all of them.
+//! the pages. Undos, redos and copies run in the order the user asked for them, between the changes;
+//! a save and a print wait for all of them.
 
 use super::App;
 use super::signed::PlaceKey;
 use crate::doc::{Document, PageRef, SourceId};
 use crate::engine::Change;
 use crate::worker::Command;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 
 /// Pages of the tab `from` to put in another tab, at a position, or in a new tab.
@@ -40,16 +40,19 @@ pub(super) enum Step {
         change: Change,
         signs: Option<PlaceKey>,
     },
-    Undo,
+    /// Undo or redo.
+    History(fn(&mut Document) -> bool),
+    /// Put pages of this tab in another one, or those of another tab in this one.
     Copy(PageCopy),
 }
 
 impl Step {
-    fn swapped(&mut self, from: SourceId, to: SourceId) {
+    /// The pages of `from` in tab `tab`, whose step this is, are now those of `to`.
+    fn swapped(&mut self, tab: u64, from: SourceId, to: SourceId) {
         match self {
             Self::Change { source, .. } if *source == from => *source = to,
-            Self::Copy(copy) => copy.swapped(from, to),
-            Self::Change { .. } | Self::Undo => {}
+            Self::Copy(copy) if copy.from == tab => copy.swapped(from, to),
+            Self::Change { .. } | Self::Copy(_) | Self::History(_) => {}
         }
     }
 }
@@ -95,15 +98,35 @@ impl Changes {
             )
         };
         let queue = self.queues.get_mut(&tab).filter(|q| q.iter().any(is_markup));
-        queue.map(|q| q.push_back(Step::Undo)).is_some()
+        queue.map(|q| q.push_back(Step::History(Document::undo))).is_some()
     }
 
-    /// Takes back an undo that is kept for later. False when there is none, or a change came after
-    /// it.
-    fn redo_waiting_undo(&mut self, tab: u64) -> bool {
-        let queue = self.queues.get_mut(&tab);
-        let queue = queue.filter(|q| matches!(q.back(), Some(Step::Undo)));
-        queue.and_then(VecDeque::pop_back).is_some()
+    /// Whether an undo or a redo of `tab` is kept for later.
+    pub(super) fn undo_waits(&self, tab: u64) -> bool {
+        let queue = self.queues.get(&tab).into_iter().flatten();
+        queue.into_iter().any(|step| matches!(step, Step::History(_)))
+    }
+
+    /// Keeps a redo for after an undo that is kept for later. False when there is none, or a change
+    /// came after it.
+    fn redo_later(&mut self, tab: u64) -> bool {
+        let last = |q: &VecDeque<Step>| {
+            let mut steps = q.iter().rev();
+            let last = steps.find(|step| !matches!(step, Step::Copy(_)));
+            matches!(last, Some(Step::History(_)))
+        };
+        let queue = self.queues.get_mut(&tab).filter(|q| last(q));
+        queue.map(|q| q.push_back(Step::History(Document::redo))).is_some()
+    }
+
+    /// Keeps pages to put in tab `tab` until its undos so far are done. Gives them back when it has
+    /// none.
+    pub(super) fn put_later(&mut self, tab: u64, copy: PageCopy) -> Option<PageCopy> {
+        if !self.undo_waits(tab) {
+            return Some(copy);
+        }
+        self.queues.entry(tab).or_default().push_back(Step::Copy(copy));
+        None
     }
 
     /// Whether pages are still to be copied into `tab`.
@@ -119,16 +142,19 @@ impl Changes {
     /// The pages of `from` in tab `tab` are now those of `to`, its changed copy.
     pub(super) fn swapped(&mut self, tab: u64, from: SourceId, to: SourceId) {
         let steps = self.queues.get_mut(&tab).into_iter().flatten();
-        steps.for_each(|step| step.swapped(from, to));
+        steps.for_each(|step| step.swapped(tab, from, to));
         let copies = self.copies.iter_mut().filter(|c| c.from == tab);
         copies.for_each(|copy| copy.swapped(from, to));
     }
 
-    /// An undo in tab `tab` put the pages of `to` back in place of those of `from`. What comes after
-    /// the front step, which is being done, goes on with them.
+    /// An undo or redo in tab `tab` put the pages of `to` in place of those of `from`. What comes
+    /// after the front step, which is being done, goes on with them, and so do the copies that wait
+    /// for a highlight: an undo asked for after them would have dropped it.
     pub(super) fn undone(&mut self, tab: u64, from: SourceId, to: SourceId) {
         let steps = self.queues.get_mut(&tab).into_iter().flatten().skip(1);
-        steps.for_each(|step| step.swapped(from, to));
+        steps.for_each(|step| step.swapped(tab, from, to));
+        let copies = self.copies.iter_mut().filter(|c| c.from == tab);
+        copies.for_each(|copy| copy.swapped(from, to));
     }
 
     /// Keeps a save of `tab` to `path` until the tab's changes are made.
@@ -145,7 +171,7 @@ impl Changes {
     /// Returns how many saves waited.
     pub(super) fn failed(&mut self, tab: u64) -> usize {
         if let Some(queue) = self.queues.get_mut(&tab) {
-            queue.retain(|step| !matches!(step, Step::Undo));
+            queue.retain(|step| !matches!(step, Step::History(_)));
         }
         self.saves.remove(&tab).map_or(0, |saves| saves.len())
     }
@@ -185,7 +211,7 @@ impl App {
     pub(super) fn change_done(&mut self, tab: u64) -> Option<(Change, Option<PlaceKey>)> {
         match self.changes.queues.get_mut(&tab)?.pop_front()? {
             Step::Change { change, signs, .. } => Some((change, signs)),
-            Step::Undo | Step::Copy(_) => None,
+            Step::History(_) | Step::Copy(_) => None,
         }
     }
 
@@ -197,8 +223,12 @@ impl App {
                 Step::Change { source, change, .. } => {
                     return self.worker.send(Command::Change { tab, source, change });
                 }
-                Step::Undo => {
-                    self.history_of(tab, Document::undo);
+                Step::History(step) => {
+                    self.history_of(tab, step);
+                    None
+                }
+                Step::Copy(copy) if copy.goes_to(tab) => {
+                    self.insert_copy(copy);
                     None
                 }
                 Step::Copy(copy) => {
@@ -224,13 +254,7 @@ impl App {
             return;
         }
         let ready: Vec<PageCopy> = self.changes.copies.extract_if(.., |c| c.from == tab).collect();
-        for copy in ready {
-            let to = copy.to;
-            self.copy_pages(copy);
-            if let Some((to, _)) = to {
-                self.changes_made(to);
-            }
-        }
+        self.copy_all(ready);
         if !self.changing(tab) {
             self.send_waiting_saves(tab);
             self.print_waiting(tab);
@@ -248,11 +272,23 @@ impl App {
         }
     }
 
+    /// `copy_pages` for copies that nothing keeps track of any more. What waits for them goes on once
+    /// all are on their way.
+    pub(super) fn copy_all(&mut self, copies: Vec<PageCopy>) {
+        let tabs: BTreeSet<u64> = copies.iter().filter_map(|c| Some(c.to?.0)).collect();
+        for copy in copies {
+            self.copy_pages(copy);
+        }
+        for tab in tabs {
+            self.changes_made(tab);
+        }
+    }
+
     /// Redo. A change that is being made ends it, as any new change does.
     pub(super) fn redo(&mut self) {
         self.finish_markup();
         let Some(tab) = self.tab().map(|t| t.id) else { return };
-        if !self.changes.redo_waiting_undo(tab) && !self.changing(tab) {
+        if !self.changes.redo_later(tab) && !self.changing(tab) {
             self.history(Document::redo);
         }
     }

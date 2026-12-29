@@ -43,9 +43,10 @@ fn touches(change: &Change, index: u32) -> bool {
 
 impl App {
     /// The markups of a page, or `None` while the worker reads them, or while a change to them
-    /// is made: deleting one gives the others new positions in the list.
+    /// is made or an undo waits: deleting one, or taking that back, gives the others new positions
+    /// in the list.
     pub(crate) fn markups(&mut self, page: PageRef) -> Option<Arc<Vec<Markup>>> {
-        if self.changes.waiting(page.source).any(|c| touches(c, page.index)) {
+        if self.undo_waits() || self.changes.waiting(page.source).any(|c| touches(c, page.index)) {
             return None;
         }
         match self.marking.cache.pages.entry((page.source, page.index)) {

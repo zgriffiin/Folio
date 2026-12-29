@@ -97,10 +97,11 @@ impl App {
         if !self.fields.has_form(page.source) {
             return None;
         }
-        // As in `FieldCache::carry`: the positions change when the markup is deleted.
+        // As in `FieldCache::carry`: the positions change when the markup is deleted, and when an
+        // undo takes that back.
         let deletes =
             |c: &Change| matches!(c, Change::Markup(MarkupChange::Delete { index, .. }) if *index == page.index);
-        if self.changes.waiting(page.source).any(deletes) {
+        if self.undo_waits() || self.changes.waiting(page.source).any(deletes) {
             return None;
         }
         let key = (page.source, page.index);

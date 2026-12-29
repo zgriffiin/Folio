@@ -146,14 +146,14 @@ fn clean(
 }
 
 /// Makes the annotations that are written in a page's list objects of their own, so that every
-/// annotation is found by its number.
-fn annotations_as_objects(doc: &mut Document, page: ObjectId) {
-    let list = doc.get_dictionary(page).ok().and_then(|p| p.get(b"Annots").ok());
-    let Some(Ok((id, Object::Array(list)))) = list.map(|l| doc.dereference(l)) else {
-        return;
+/// annotation is found by its number. Returns the object that holds the list, when it changed.
+pub(super) fn annotations_as_objects(doc: &mut Document, page: ObjectId) -> Option<ObjectId> {
+    let list = doc.get_dictionary(page).ok()?.get(b"Annots").ok()?;
+    let Ok((id, Object::Array(list))) = doc.dereference(list) else {
+        return None;
     };
     if !list.iter().any(|a| a.as_dict().is_ok()) {
-        return;
+        return None;
     }
     let mut new = Vec::with_capacity(list.len());
     for annotation in list.clone() {
@@ -164,9 +164,10 @@ fn annotations_as_objects(doc: &mut Document, page: ObjectId) {
     }
     if let Some(id) = id {
         doc.objects.insert(id, new.into());
-    } else if let Ok(page) = doc.get_dictionary_mut(page) {
-        page.set("Annots", new);
+    } else {
+        doc.get_dictionary_mut(page).ok()?.set("Annots", new);
     }
+    Some(id.unwrap_or(page))
 }
 
 /// The annotations of the pages. Pages may share one list, so each list is read once.

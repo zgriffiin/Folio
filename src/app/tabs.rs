@@ -130,13 +130,30 @@ impl App {
 
     /// Applies an edit to the active tab. Returns false and shows why when it is rejected.
     pub(super) fn edit(&mut self, edit: &Edit) -> bool {
-        self.edit_tab(self.active, edit)
+        !self.undo_comes_first() && self.edit_tab(self.active, edit)
+    }
+
+    /// Whether an undo or a redo of the active tab is still to be done.
+    pub(super) fn undo_waits(&self) -> bool {
+        self.tab().is_some_and(|t| self.changes.undo_waits(t.id))
+    }
+
+    /// Whether an undo of the active tab is still to be done, which would take back an edit made now
+    /// instead of what the user meant. Tells the user so.
+    pub(super) fn undo_comes_first(&mut self) -> bool {
+        let waits = self.undo_waits();
+        if waits {
+            self.tell("The last undo is not finished yet. Try again in a moment.", false);
+        }
+        waits
     }
 
     /// Applies an edit to the tab at `index`. Returns false and shows why when it is rejected.
     pub(super) fn edit_tab(&mut self, index: usize, edit: &Edit) -> bool {
-        // Pages that had to wait can come while the user types in a field of the tab.
-        if index == self.active {
+        // Pages that had to wait can come while the user types in a field of the tab. The editor stays
+        // with its tab for a moment when another one is shown.
+        let is_edited = self.tabs.get(index).is_some_and(|t| self.form.is_of(t.id));
+        if is_edited {
             self.finish_editing(true);
         }
         self.finish_markup();
@@ -145,8 +162,10 @@ impl App {
         };
         match tab.doc.apply(edit) {
             Ok(affected) => {
-                if index == self.active {
+                if is_edited {
                     self.form.reset();
+                }
+                if index == self.active {
                     self.signing.stop();
                 }
                 select_after_edit(tab, affected);
@@ -222,14 +241,24 @@ impl App {
 
     /// Puts copied pages where they go.
     pub(super) fn put_copy(&mut self, copy: PageCopy) {
-        let Some((to, at)) = copy.to else {
+        let Some((to, _)) = copy.to else {
             let name = format!("Untitled {}", self.next_tab);
             return self.add_tab(None, name, Document::unsaved(copy.pages));
         };
+        if let Some(copy) = self.changes.put_later(to, copy) {
+            self.insert_copy(copy);
+        }
+    }
+
+    /// Puts copied pages in the tab they go to.
+    pub(super) fn insert_copy(&mut self, copy: PageCopy) {
+        let Some((to, at)) = copy.to else { return };
         let Some(target) = self.tabs.iter().position(|t| t.id == to) else {
             return;
         };
         let (count, pages) = (copy.pages.len(), copy.pages);
+        // Pages of the tab can have been deleted since.
+        let at = at.min(self.tabs[target].doc.pages().len());
         if !self.edit_tab(target, &Edit::Insert { pages, at }) {
             return;
         }

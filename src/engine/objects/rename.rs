@@ -1,6 +1,6 @@
 //! New names for the fields of a form that is brought into another one that has the same names.
 
-use super::{MAX_COPIED, resolve, size};
+use super::{Copies, resolve, size};
 use lopdf::{Document, Object, ObjectId};
 use std::collections::{HashMap, HashSet};
 
@@ -46,70 +46,75 @@ impl Names {
 
     /// Gives the buttons brought in the new names of their fields: without that, a button that
     /// clears its form would clear the fields of the other one. The objects brought in are the ones
-    /// numbered after `last`.
-    pub(super) fn follow(&self, doc: &mut Document, last: u32) {
+    /// numbered after `last`. An error when the lists of names that the buttons share get too long.
+    pub(super) fn follow(&self, doc: &mut Document, last: u32) -> Result<(), String> {
         if self.changed.is_empty() {
-            return;
+            return Ok(());
         }
         let new: Vec<ObjectId> = doc.objects.range((last + 1, 0)..).map(|(&id, _)| id).collect();
-        // The copies made of lists of names, which hold more than what they were made from.
-        let mut copied = 0;
+        let mut copies = Copies::default();
         for id in new {
             // Out of the PDF while it changes, because its fields can be listed in other objects.
             let Some(mut object) = doc.objects.remove(&id) else {
                 continue;
             };
-            self.follow_in(doc, &mut object, &mut copied);
+            self.follow_in(doc, &mut object, &mut copies)?;
             doc.objects.insert(id, object);
         }
+        Ok(())
     }
 
-    fn follow_in(&self, doc: &Document, object: &mut Object, copied: &mut usize) {
+    fn follow_in(&self, doc: &Document, object: &mut Object, copies: &mut Copies) -> Result<(), String> {
         let dict = match object {
-            Object::Array(list) => return list.iter_mut().for_each(|o| self.follow_in(doc, o, copied)),
+            Object::Array(list) => return list.iter_mut().try_for_each(|o| self.follow_in(doc, o, copies)),
             Object::Dictionary(dict) => dict,
             Object::Stream(stream) => &mut stream.dict,
-            _ => return,
+            _ => return Ok(()),
         };
         let fields: Option<&[u8]> = match dict.get(b"S").and_then(Object::as_name) {
             Ok(b"ResetForm" | b"SubmitForm") => Some(b"Fields"),
             Ok(b"Hide") => Some(b"T"),
             _ => None,
         };
-        if *copied <= MAX_COPIED
-            && let Some(fields) = fields.and_then(|key| dict.get_mut(key).ok())
-            && let Some(new) = self.renamed(doc, fields)
+        if let Some(fields) = fields.and_then(|key| dict.get_mut(key).ok())
+            && let Some(new) = self.renamed(doc, fields, copies)?
         {
-            // As for the pages' own entries: a small crafted PDF must not fill the memory.
-            *copied += size(&new);
             *fields = new;
         }
-        for (_, value) in dict.iter_mut() {
-            self.follow_in(doc, value, copied);
-        }
+        dict.iter_mut()
+            .try_for_each(|(_, value)| self.follow_in(doc, value, copies))
     }
 
     /// `fields`, a name or a list of them, with the new names; `None` when none changes. A name or
     /// list that is an object of its own is copied, because something else can use it too. A name
-    /// starts with that of the field at the top, up to a dot.
-    fn renamed(&self, doc: &Document, fields: &Object) -> Option<Object> {
-        let fields = resolve(doc, fields)?;
+    /// starts with that of the field at the top, up to a dot. `copies` counts what is copied.
+    fn renamed(&self, doc: &Document, fields: &Object, copies: &mut Copies) -> Result<Option<Object>, String> {
+        copies.count(doc, fields)?;
+        let Some(fields) = resolve(doc, fields) else {
+            return Ok(None);
+        };
         if let Object::Array(list) = fields {
             let new = |field: &Object| match resolve(doc, field) {
-                Some(Object::String(..)) => self.renamed(doc, field),
-                _ => None,
+                Some(Object::String(..)) => self.renamed(doc, field, copies),
+                _ => Ok(None),
             };
-            let news: Vec<Option<Object>> = list.iter().map(new).collect();
+            let news: Vec<Option<Object>> = list.iter().map(new).collect::<Result<_, _>>()?;
             let any = news.iter().any(Option::is_some);
             let all = news
                 .into_iter()
                 .zip(list)
                 .map(|(new, old)| new.unwrap_or_else(|| old.clone()));
-            return any.then(|| all.collect::<Vec<_>>().into());
+            return Ok(any.then(|| all.collect::<Vec<_>>().into()));
         }
-        let name = lopdf::decode_text_string(fields).ok()?;
+        let Ok(name) = lopdf::decode_text_string(fields) else {
+            return Ok(None);
+        };
         let (top, rest) = name.split_at(name.find('.').unwrap_or(name.len()));
-        let new = self.changed.get(top)?;
-        Some(lopdf::text_string(&format!("{new}{rest}")))
+        let Some(new) = self.changed.get(top) else {
+            return Ok(None);
+        };
+        let new = lopdf::text_string(&format!("{new}{rest}"));
+        copies.add(size(&new))?;
+        Ok(Some(new))
     }
 }

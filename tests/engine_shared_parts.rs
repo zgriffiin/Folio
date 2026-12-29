@@ -144,23 +144,32 @@ fn a_save_does_not_copy_a_shared_part_without_end() {
     }
 }
 
-/// The name or the look of many fields can be one long text. When their page is combined with
-/// another form, the fields stay as they look, and the saved file stays small.
+/// The name or the look of many fields can be one long text, and many buttons can clear one long list
+/// of fields. When their page is combined with another form, the fields stay as they look, and the
+/// saved file stays small.
 #[test]
-fn fields_that_share_a_text_do_not_make_a_large_file() {
+fn fields_that_share_a_part_do_not_make_a_large_file() {
     let fields = refs(11, PARTS);
     let long = "x".repeat(1 << 20);
-    for (what, form, field) in [
-        ("name", "", "/T 3 0 R"),
-        ("look", "", "/T (a) /DA 3 0 R"),
-        ("look of the form", "/DA (LONG)", "/T (a)"),
+    // The long text begins with the mark of UTF-8, which is the quickest to read.
+    let text = format!("(\\357\\273\\277{long})");
+    let names = format!("[{}]", "(a) ".repeat(20_000));
+    for (what, form, field, shared) in [
+        ("name", "", "/T 3 0 R", &text),
+        ("look", "", "/T (a) /DA 3 0 R", &text),
+        ("look of the form", "/DA (LONG)", "/T (a)", &text),
+        (
+            "fields to clear",
+            "",
+            "/T (a) /A << /S /ResetForm /Fields 3 0 R >>",
+            &names,
+        ),
     ] {
         let field = format!("<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [0 0 9 9] {field} >>");
         let form = form.replace("LONG", &long);
         let form = format!("/AcroForm << /Fields [{fields}] {form} >>");
         let page = format!("/Annots [{fields}]");
-        // The long text begins with the mark of UTF-8, which is the quickest to read.
-        let other = sharing(2, &form, &page, [&format!("(\\357\\273\\277{long})"), "null", &field]);
+        let other = sharing(2, &form, &page, [shared, "null", &field]);
         let mut lib = Library::new().unwrap();
         let first = lib.open_bytes(sharing(2, "", "", ["null", "null", "null"])).unwrap().id;
         let second = lib.open_bytes(other).unwrap().id;
@@ -168,7 +177,34 @@ fn fields_that_share_a_text_do_not_make_a_large_file() {
         let pages = [(first, 0), (first, 1), (second, 0)].map(|(id, i)| PageRef::new(id, i));
         let bytes = lib.build(&pages).unwrap();
         assert!(bytes.len() < 20 << 20, "{what}: {} bytes", bytes.len());
+        let doc = lopdf::Document::load_mem(&bytes).unwrap();
+        let form = doc
+            .catalog()
+            .unwrap()
+            .get_deref(b"AcroForm", &doc)
+            .unwrap()
+            .as_dict()
+            .unwrap();
+        let fields = form.get_deref(b"Fields", &doc).unwrap().as_array().unwrap();
+        assert!(fields.is_empty(), "{what}: the fields stay as they look");
     }
+}
+
+/// Many links can share one long list of actions. Each is looked at once, so a save does not take
+/// minutes.
+#[test]
+fn a_list_of_actions_that_many_links_share_is_read_once() {
+    let links = format!("/Annots [{}]", refs(11, PARTS));
+    let uri = "<< /S /URI /URI (x) >>";
+    let list: String = (0..40_000).map(|i| format!("/E{i} {uri} ")).collect();
+    let link = "<< /Type /Annot /Subtype /Link /Rect [0 0 9 9] /AA 3 0 R >>";
+    let mut lib = Library::new().unwrap();
+    let pdf = sharing(2, "", &links, [&format!("<< {list} >>"), "null", link]);
+    let id = lib.open_bytes(pdf).unwrap().id;
+    let start = std::time::Instant::now();
+    let saved = lib.build(&[PageRef::new(id, 0)]).unwrap();
+    assert!(contains(&saved, b"/E39999"), "the actions stay");
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
 /// The pages of a long form often share one list of fonts, of which each uses a few. Such a form can

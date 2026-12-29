@@ -1,5 +1,6 @@
 //! Adding, changing and deleting the annotations that hold highlights, notes and ink.
 
+use super::tidy::annotations_as_objects;
 use super::{annots, failed, page_at, pages_of, resolve, save};
 use eframe::egui::Rect;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
@@ -127,23 +128,19 @@ fn set_text(
     annot: usize,
     text: &str,
 ) -> Result<Vec<ObjectId>, String> {
+    // An annotation or a reply can be written in the list itself.
+    let mut changed = Vec::from_iter(annotations_as_objects(doc, page));
     let mut list = list(doc, page);
-    match list.get_mut(annot).ok_or(GONE)? {
-        Object::Reference(id) => {
-            let id = *id;
-            let shared = elsewhere(doc, pages, page).contains(&id);
-            let id = if shared { own_thread(doc, id, &mut list) } else { id };
-            comment(doc.get_dictionary_mut(id).map_err(failed)?, text);
-            if !shared {
-                return Ok(vec![id]);
-            }
-        }
-        // An annotation written in the list itself.
-        Object::Dictionary(annotation) => comment(annotation, text),
-        _ => return Err(GONE.into()),
+    let id = list.get(annot).and_then(|a| a.as_reference().ok()).ok_or(GONE)?;
+    let shared = elsewhere(doc, pages, page).contains(&id);
+    let id = if shared { own_thread(doc, id, &mut list) } else { id };
+    comment(doc.get_dictionary_mut(id).map_err(failed)?, text);
+    changed.push(id);
+    if shared {
+        set_list(doc, page, list)?;
+        changed.push(page);
     }
-    set_list(doc, page, list)?;
-    Ok(vec![page])
+    Ok(changed)
 }
 
 /// Gives a page, whose annotations are `list`, its own copy of annotation `id` and of what belongs
@@ -191,6 +188,7 @@ fn thread(doc: &Document, id: ObjectId, list: &[Object]) -> HashSet<ObjectId> {
 
 /// Deletes an annotation, its window and the replies to it.
 fn delete(doc: &mut Document, (pages, page): (&[ObjectId], ObjectId), annot: usize) -> Result<Vec<ObjectId>, String> {
+    let own = annotations_as_objects(doc, page);
     let mut list = list(doc, page);
     if annot >= list.len() {
         return Err(GONE.into());
@@ -206,6 +204,7 @@ fn delete(doc: &mut Document, (pages, page): (&[ObjectId], ObjectId), annot: usi
     }
     set_list(doc, page, list)?;
     changed.push(page);
+    changed.extend(own);
     Ok(changed)
 }
 

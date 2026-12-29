@@ -3,12 +3,15 @@
 
 mod common;
 
-use common::form::form_pdf;
+use common::form::{form_pdf, has_ink};
 use common::raw_pdf::{contains, raw_pdf};
-use egui::{Rect, pos2};
+use egui::{Rect, pos2, vec2};
 use folio::doc::{PageRef, SourceId};
 use folio::engine::{Change, Library, MarkupChange, NewMarkup, Shape, Way};
 use folio::worker::{Command, RenderKey, Reply, Worker};
+use lopdf::encryption::crypt_filters::{Aes128CryptFilter, CryptFilter};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 fn change(lib: &mut Library, source: SourceId, change: MarkupChange) -> SourceId {
@@ -27,19 +30,60 @@ fn packed_form() -> Vec<u8> {
     out
 }
 
-/// The form, encrypted as a PDF is that opens without a password but restricts what may be done.
-fn restricted_form() -> Vec<u8> {
-    let mut doc = lopdf::Document::load_mem(&form_pdf()).unwrap();
+/// Two pages with a blue square each, and a line after it that draws nothing. The length of the
+/// drawing of page 2 is `length`.
+fn drawn_pdf(length: &str) -> Vec<u8> {
+    let square = "stream\n0 0 1 rg 100 100 200 200 re f\n% The rest of the drawing\nendstream";
+    let pages = ["3 0 R 4 0 R", "5 0 R", "6 0 R", "56", length];
+    let [kids, one, two, first, second] = pages;
+    raw_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        format!("<< /Type /Pages /Kids [{kids}] /Count 2 /MediaBox [0 0 612 792] >>").as_bytes(),
+        format!("<< /Type /Page /Parent 2 0 R /Contents {one} >>").as_bytes(),
+        format!("<< /Type /Page /Parent 2 0 R /Contents {two} >>").as_bytes(),
+        format!("<< /Length {first} >>\n{square}").as_bytes(),
+        format!("<< /Length {second} >>\n{square}").as_bytes(),
+    ])
+}
+
+/// `bytes`, encrypted as a PDF is that opens without a password but restricts what may be done, and
+/// then with the last `cut` bytes of the drawing of page 2 gone.
+fn restricted(bytes: &[u8], aes: bool, cut: usize) -> Vec<u8> {
+    let mut doc = lopdf::Document::load_mem(bytes).unwrap();
     doc.trailer.set("ID", vec![lopdf::Object::string_literal("a"); 2]);
-    let version = lopdf::EncryptionVersion::V2 {
-        document: &doc,
-        owner_password: "owner",
-        user_password: "",
-        key_length: 128,
-        permissions: lopdf::Permissions::PRINTABLE,
+    let (owner_password, user_password) = ("owner", "");
+    let permissions = lopdf::Permissions::PRINTABLE;
+    let filter: Arc<dyn CryptFilter> = Arc::new(Aes128CryptFilter);
+    let version = if aes {
+        lopdf::EncryptionVersion::V4 {
+            document: &doc,
+            encrypt_metadata: true,
+            crypt_filters: BTreeMap::from([(b"StdCF".to_vec(), filter)]),
+            stream_filter: b"StdCF".to_vec(),
+            string_filter: b"StdCF".to_vec(),
+            owner_password,
+            user_password,
+            permissions,
+        }
+    } else {
+        lopdf::EncryptionVersion::V2 {
+            document: &doc,
+            owner_password,
+            user_password,
+            key_length: 128,
+            permissions,
+        }
     };
     let state = lopdf::EncryptionState::try_from(version).unwrap();
     doc.encrypt(&state).unwrap();
+    if cut > 0 {
+        let drawing = doc
+            .get_object_mut((6, 0))
+            .and_then(lopdf::Object::as_stream_mut)
+            .unwrap();
+        let left = drawing.content.len() - cut;
+        drawing.set_content(drawing.content[..left].to_vec());
+    }
     let mut out = Vec::new();
     doc.save_to(&mut out).unwrap();
     out
@@ -54,9 +98,9 @@ fn with_short_lines(bytes: &[u8]) -> Vec<u8> {
     [&bytes[..table], text.as_bytes()].concat()
 }
 
-/// A markup goes into a PDF as it is written, which a damaged PDF does not allow: that one is
-/// repaired first. Either way it can be added, changed and deleted, and the rest of the PDF stays
-/// as it was.
+/// A markup goes at the end of a PDF, unless the PDF is too damaged for that; then it is written
+/// again. Either way it can be added, changed and deleted, and the rest of the PDF stays as it was,
+/// also what only PDFium can read.
 #[test]
 fn markups_go_into_pdfs_however_they_are_written() {
     let form = form_pdf();
@@ -70,20 +114,36 @@ fn markups_go_into_pdfs_however_they_are_written() {
     let cases = [
         ("plain", form, true),
         ("packed", packed_form(), true),
-        ("restricted", restricted_form(), true),
+        ("restricted", restricted(&form_pdf(), false, 0), true),
+        ("restricted, newer", restricted(&form_pdf(), true, 0), true),
+        (
+            "restricted, with a drawing cut off",
+            restricted(&drawn_pdf("56"), true, 5),
+            true,
+        ),
         ("short lines in the table", with_short_lines(&form_pdf()), true),
-        ("a damaged object", bad_object, false),
+        (
+            "a drawing without its length",
+            with_short_lines(&drawn_pdf("99 0 R")),
+            true,
+        ),
+        ("a damaged object", bad_object, true),
         ("after other bytes", after_other_bytes, true),
         ("wrong place of the table", wrong_place, false),
         ("no end", no_end, false),
     ];
-    for (name, bytes, as_written) in cases {
+    for (name, bytes, at_end) in cases {
         let mut lib = Library::new().unwrap();
         let source = lib.open_bytes(bytes).unwrap().id;
+        let square = Rect::from_min_size(pos2(100.0, 492.0), vec2(200.0, 200.0));
+        let drawn = has_ink(&lib, PageRef::new(source, 1), square);
+        assert_eq!(drawn, name.contains("drawing"), "{name}");
         let first = MarkupChange::Add(vec![remark(0, "Private remark")]);
-        let job = lib.markup_job(source, &first, Way::AsWritten).unwrap();
-        assert_eq!(job.run().is_ok(), as_written, "{name}: as it is written");
+        let job = lib.markup_job(source, &first, Way::Append).unwrap();
+        assert_eq!(job.run().is_ok(), at_end, "{name}: added at the end");
         let id = change(&mut lib, source, first);
+        let page_two = |id| lib.render(PageRef::new(id, 1), 300).unwrap().rgba;
+        assert!(page_two(id) == page_two(source), "{name}: page 2 as before");
         let id = change(&mut lib, id, MarkupChange::Add(vec![remark(1, "On page two")]));
         change_and_delete_the_first(&mut lib, name, source, id);
     }

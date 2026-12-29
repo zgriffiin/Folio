@@ -133,13 +133,7 @@ impl App {
             self.active = self.active.saturating_sub(1);
         }
         // Pages the user copied out of the tab are kept, as they are now.
-        for copy in copies {
-            let to = copy.to;
-            self.put_copy(copy);
-            if let Some((to, _)) = to {
-                self.changes_made(to);
-            }
-        }
+        self.copy_all(copies);
         self.release_unused_sources();
     }
 
